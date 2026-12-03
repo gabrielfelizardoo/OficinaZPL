@@ -129,6 +129,7 @@ func titulo() graphic.Mono {
 const grossura = 6
 
 // engrossar alarga as letras (brancas na faixa preta) em r pontos para o título ficar bem negrito.
+// O alargamento é quadrado, para os cantos das letras continuarem retos (e não arredondados).
 func engrossar(m graphic.Mono, r int) graphic.Mono {
 	out := graphic.NewMono(m.W, m.H)
 	for y := 0; y < m.H; y++ {
@@ -136,9 +137,6 @@ func engrossar(m graphic.Mono, r int) graphic.Mono {
 			black := true
 			for dy := -r; dy <= r && black; dy++ {
 				for dx := -r; dx <= r; dx++ {
-					if dx*dx+dy*dy > r*r {
-						continue
-					}
 					xx, yy := x+dx, y+dy
 					if xx >= 0 && yy >= 0 && xx < m.W && yy < m.H && !m.At(xx, yy) {
 						black = false
