@@ -677,6 +677,9 @@ func (a *App) Candidates(fileID string, indices []int) ([]Candidate, error) {
 }
 
 func unitSize(l zpl.Label, cols zpl.Columns, size *zpl.Size, split bool) (float64, float64) {
+	if cols.Detected && split {
+		size = nil // o tamanho escolhido era de 1 coluna, mas o arquivo é de 2: mede pela coluna
+	}
 	if size != nil {
 		w := size.WidthMM
 		if size.Columns > 1 && split {

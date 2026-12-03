@@ -137,6 +137,62 @@ type Columns struct {
 	Count    int `json:"count"`
 	Boundary int `json:"boundary"` // onde começa a 2ª coluna
 	Pitch    int `json:"pitch"`    // quanto a 2ª coluna está deslocada em relação à 1ª
+	// Detected indica que as colunas vieram do conteúdo, apesar do tamanho escolhido ser de 1 coluna.
+	Detected bool `json:"detected"`
+}
+
+// mirroredRows diz se, em todas as linhas com a 2ª coluna preenchida, ela repete o desenho da 1ª
+// (mesmos comandos, mesma ordem, mesmo deslocamento horizontal com folga de 2 mm). O texto pode mudar.
+func mirroredRows(labels []Label, boundary int) bool {
+	const tol = 16 // 2 mm
+	found := false
+	for _, l := range labels {
+		if l.IsSeparator {
+			continue
+		}
+		var left, right []field
+		for _, f := range parse(l.Raw).fields {
+			if f.x >= boundary {
+				right = append(right, f)
+			} else {
+				left = append(left, f)
+			}
+		}
+		if len(right) == 0 {
+			continue
+		}
+		if len(left) != len(right) {
+			return false
+		}
+		dx0 := right[0].x - left[0].x
+		if dx0 < boundary/2 {
+			return false
+		}
+		for i := range left {
+			if abs(right[i].y-left[i].y) > tol || abs(right[i].x-left[i].x-dx0) > tol || fieldShape(left[i]) != fieldShape(right[i]) {
+				return false
+			}
+		}
+		found = true
+	}
+	return found
+}
+
+// fieldShape resume os comandos de um elemento sem coordenadas nem conteúdo (ex.: "BY BC FD FS").
+func fieldShape(f field) string {
+	var b strings.Builder
+	for _, c := range f.cmds[1:] {
+		b.WriteString(code(c))
+		b.WriteByte(' ')
+	}
+	return b.String()
+}
+
+func abs(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
 
 // GuessColumns olha as etiquetas do arquivo e tenta descobrir se cada linha tem 2 colunas.
@@ -147,6 +203,14 @@ func GuessColumns(labels []Label, size *Size) Columns {
 		return Columns{Count: size.Columns, Boundary: b, Pitch: pitchFor(labels, b, size.PitchDots())}
 	}
 	if size != nil {
+		// Tamanho de 1 coluna escolhido (ex.: "Envio 100 x 150" que ficou de outro serviço), mas o
+		// arquivo pode ser de 2 colunas. Só separa se as duas metades tiverem o mesmo desenho
+		// deslocado, para nunca cortar uma etiqueta larga de verdade.
+		for _, boundary := range []int{340, 400, 320} {
+			if mirroredRows(labels, boundary) {
+				return Columns{Count: 2, Boundary: boundary, Pitch: pitchFor(labels, boundary, 0), Detected: true}
+			}
+		}
 		return Columns{Count: 1}
 	}
 	// Sem tamanho escolhido: procura linhas com elementos dos dois lados de uma divisa

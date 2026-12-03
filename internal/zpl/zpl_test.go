@@ -167,3 +167,30 @@ func TestFieldsAndEdit(t *testing.T) {
 		t.Fatalf("QR mal classificado: %+v", f)
 	}
 }
+
+// Arquivo de 2 colunas sem ^PW, com o tamanho "Envio 100 x 150" (1 coluna) escolhido:
+// precisa separar mesmo assim. Uma etiqueta de envio larga não pode ser cortada.
+func TestColumnsDetectedWithOneColumnSize(t *testing.T) {
+	row := "^XA^CI28^LH0,0^FO30,15^BY2,,0^BCN,54,N,N^FDABC123^FS^FO105,75^A0N,20,25^FH^FDABC123^FS" +
+		"^FO16,115^A0N,18,18^FB300,2,2,L^FH^FDCaneca Azul^FS^FO16,172^A0N,18,18^FH^FDSKU: CN-1^FS" +
+		"^FO350,15^BY2,,0^BCN,54,N,N^FDABC123^FS^FO425,75^A0N,20,25^FH^FDABC123^FS" +
+		"^FO346,115^A0N,18,18^FB300,2,2,L^FH^FDCaneca Azul^FS^FO346,172^A0N,18,18^FH^FDSKU: CN-1^FS^XZ"
+	envio := &Size{WidthMM: 100, HeightMM: 150, Columns: 1}
+	doc := Parse(row + "\n" + row)
+	cols := GuessColumns(doc.Labels, envio)
+	if cols.Count != 2 || !cols.Detected {
+		t.Fatalf("esperava 2 colunas detectadas, veio %+v", cols)
+	}
+	units := Split(doc.Labels[0].Raw, cols)
+	if len(units) != 2 || units[0].Key != units[1].Key {
+		t.Fatalf("as duas colunas deviam virar a mesma etiqueta: %d unidades", len(units))
+	}
+	if strings.Contains(units[0].Raw, "^FO350") || strings.Contains(units[0].Raw, "^FO346") {
+		t.Fatal("a etiqueta separada ainda tem elementos da 2ª coluna")
+	}
+
+	ship, _ := os.ReadFile("../../exemplos/envio-ficticio-100x150.zpl")
+	if c := GuessColumns(Parse(string(ship)).Labels, envio); c.Count != 1 {
+		t.Fatalf("etiqueta de envio de 100 mm não pode ser separada: %+v", c)
+	}
+}
