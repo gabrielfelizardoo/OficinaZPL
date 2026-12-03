@@ -113,6 +113,7 @@ const T = [
   // configurações
   ['Impressoras de rede', 'Network printers', 'Impresoras de red'], ['Impressoras ligadas por cabo de rede ou Wi-Fi recebem as etiquetas direto pelo IP (porta 9100), sem instalar driver.', 'Printers on Ethernet or Wi-Fi receive labels directly by IP (port 9100), no driver needed.', 'Las impresoras en red reciben etiquetas por IP (puerto 9100), sin instalar driver.'],
   ['Nome (ex.: Expedição)', 'Name (e.g. Shipping)', 'Nombre (ej.: Despacho)'], ['IP (ex.: 192.168.0.50)', 'IP (e.g. 192.168.0.50)', 'IP (ej.: 192.168.0.50)'], ['Testar conexão', 'Test connection', 'Probar conexión'],
+  ['Gerando PDF…', 'Creating PDF…', 'Generando PDF…'],
   ['Cópia de segurança', 'Backup', 'Copia de seguridad'],
   ['A biblioteca é copiada sozinha uma vez por dia e as cópias dos últimos 30 dias ficam guardadas. Se o arquivo se estragar (queda de energia, disco cheio), o app recupera da cópia mais recente ao abrir.', 'The library is copied automatically once a day and the last 30 days of copies are kept. If the file gets damaged (power cut, full disk), the app restores the latest copy when it opens.', 'La biblioteca se copia sola una vez al día y se guardan las copias de los últimos 30 días. Si el archivo se daña (corte de luz, disco lleno), la app recupera la copia más reciente al abrir.'],
   ['Restaurar uma cópia…', 'Restore a copy…', 'Restaurar una copia…'],

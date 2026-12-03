@@ -446,33 +446,34 @@ func (a *App) Print(sel []Selection, copies int) Result {
 	return ok("%d etiqueta(s) enviada(s) para %s.", total, a.currentPrinter())
 }
 
-func (a *App) imagesFor(preamble string, raws []string, adj zpl.Adjust) ([]image.Image, error) {
-	imgs := make([]image.Image, len(raws))
-	errs := make([]error, len(raws))
-	var wg sync.WaitGroup
-	for i, raw := range raws {
-		wg.Add(1)
-		go func(i int, raw string) {
-			defer wg.Done()
-			a.sem <- struct{}{}
-			defer func() { <-a.sem }()
-			var l zpl.Label
-			if doc := zpl.Parse(raw); len(doc.Labels) > 0 {
-				l = doc.Labels[0]
-			}
-			imgs[i], errs[i] = render.Image(render.Request{Preamble: preamble, Raw: raw, Adjust: adj, Label: l})
-		}(i, raw)
+// pdfJob é uma etiqueta a desenhar no PDF.
+type pdfJob struct{ preamble, raw string }
+
+func jobsFor(preamble string, raws []string) []pdfJob {
+	jobs := make([]pdfJob, len(raws))
+	for i, r := range raws {
+		jobs[i] = pdfJob{preamble, r}
 	}
-	wg.Wait()
-	for _, e := range errs {
-		if e != nil {
-			return nil, e
-		}
-	}
-	return imgs, nil
+	return jobs
 }
 
-func (a *App) savePDF(imgs []image.Image, defaultName string) Result {
+func renderOne(preamble, raw string, adj zpl.Adjust) (image.Image, error) {
+	var l zpl.Label
+	if doc := zpl.Parse(raw); len(doc.Labels) > 0 {
+		l = doc.Labels[0]
+	}
+	return render.Image(render.Request{Preamble: preamble, Raw: raw, Adjust: adj, Label: l})
+}
+
+// Quantas etiquetas são desenhadas por vez antes de ir para o arquivo.
+const pdfChunk = 32
+
+// savePDF pergunta onde salvar e grava o PDF aos poucos: desenha um lote, grava, descarta.
+// A memória fica igual com 50 ou 50.000 etiquetas, e as repetidas são desenhadas uma vez só.
+func (a *App) savePDF(jobs []pdfJob, adj zpl.Adjust, defaultName string) Result {
+	if len(jobs) == 0 {
+		return fail("nenhuma etiqueta para exportar")
+	}
 	a.mu.Lock()
 	layout := a.settings.PDF
 	a.mu.Unlock()
@@ -487,14 +488,74 @@ func (a *App) savePDF(imgs []image.Image, defaultName string) Result {
 	if !strings.HasSuffix(strings.ToLower(path), ".pdf") {
 		path += ".pdf"
 	}
-	var buf bytes.Buffer
-	if err := pdf.Write(&buf, imgs, layout); err != nil {
-		return fail("não consegui gerar o PDF: %v", err)
-	}
-	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+	tmp := path + ".parcial"
+	f, err := os.Create(tmp)
+	if err != nil {
 		return fail("não consegui salvar o PDF: %v", err)
 	}
-	return ok("PDF salvo: %s (%d etiqueta(s)).", filepath.Base(path), len(imgs))
+	abort := func(format string, args ...any) Result {
+		f.Close()
+		os.Remove(tmp)
+		return fail(format, args...)
+	}
+	w, err := pdf.NewWriter(f, layout)
+	if err != nil {
+		return abort("%v", err)
+	}
+	key := func(j pdfJob) string { return j.preamble + "\x00" + j.raw }
+	for start := 0; start < len(jobs); start += pdfChunk {
+		chunk := jobs[start:min(start+pdfChunk, len(jobs))]
+		// desenha em paralelo só o que ainda não está no PDF
+		todo := map[string]pdfJob{}
+		for _, j := range chunk {
+			if k := key(j); !w.Has(k) {
+				todo[k] = j
+			}
+		}
+		imgs := make(map[string]image.Image, len(todo))
+		var mu sync.Mutex
+		var firstErr error
+		var wg sync.WaitGroup
+		for k, j := range todo {
+			wg.Add(1)
+			go func(k string, j pdfJob) {
+				defer wg.Done()
+				a.sem <- struct{}{}
+				defer func() { <-a.sem }()
+				img, err := renderOne(j.preamble, j.raw, adj)
+				mu.Lock()
+				defer mu.Unlock()
+				if err != nil && firstErr == nil {
+					firstErr = err
+				}
+				imgs[k] = img
+			}(k, j)
+		}
+		wg.Wait()
+		if firstErr != nil {
+			return abort("não consegui desenhar as etiquetas: %v", firstErr)
+		}
+		for _, j := range chunk {
+			if err := w.Add(key(j), imgs[key(j)]); err != nil {
+				return abort("não consegui gerar o PDF: %v", err)
+			}
+		}
+		if a.ctx != nil && len(jobs) > pdfChunk {
+			wruntime.EventsEmit(a.ctx, "progresso", w.Count(), len(jobs))
+		}
+	}
+	if err := w.Close(); err != nil {
+		return abort("não consegui gerar o PDF: %v", err)
+	}
+	if err := f.Close(); err != nil {
+		os.Remove(tmp)
+		return fail("não consegui salvar o PDF: %v", err)
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		os.Remove(tmp)
+		return fail("não consegui salvar o PDF: %v", err)
+	}
+	return ok("PDF salvo: %s (%d etiqueta(s)).", filepath.Base(path), len(jobs))
 }
 
 func (a *App) ExportPDF(sel []Selection) Result {
@@ -502,19 +563,13 @@ func (a *App) ExportPDF(sel []Selection) Result {
 	if err != nil {
 		return fail("%v", err)
 	}
-	var all []image.Image
+	var jobs []pdfJob
 	for _, p := range parts {
-		raws := make([]string, len(p.items))
-		for i, it := range p.items {
-			raws[i] = it.Raw
+		for _, it := range p.items {
+			jobs = append(jobs, pdfJob{p.preamble, it.Raw})
 		}
-		imgs, err := a.imagesFor(p.preamble, raws, adj)
-		if err != nil {
-			return fail("não consegui desenhar as etiquetas: %v", err)
-		}
-		all = append(all, imgs...)
 	}
-	return a.savePDF(all, "etiquetas.pdf")
+	return a.savePDF(jobs, adj, "etiquetas.pdf")
 }
 
 func (a *App) saveZPL(data string, defaultName string) Result {
@@ -960,11 +1015,7 @@ func (a *App) QueuePDF(queue []QueueItem) Result {
 	if err != nil {
 		return fail("%v", err)
 	}
-	imgs, err := a.imagesFor("", rows, adj)
-	if err != nil {
-		return fail("não consegui desenhar as etiquetas: %v", err)
-	}
-	return a.savePDF(imgs, "etiquetas.pdf")
+	return a.savePDF(jobsFor("", rows), adj, "etiquetas.pdf")
 }
 
 func (a *App) QueueZPL(queue []QueueItem) Result {
@@ -1251,11 +1302,7 @@ func (a *App) DesignPDF(d designer.Design, qty int, v designer.Values) Result {
 	if err != nil {
 		return fail("%v", err)
 	}
-	imgs, err := a.imagesFor("", rows, adj)
-	if err != nil {
-		return fail("não consegui desenhar as etiquetas: %v", err)
-	}
-	return a.savePDF(imgs, "etiquetas.pdf")
+	return a.savePDF(jobsFor("", rows), adj, "etiquetas.pdf")
 }
 
 func (a *App) DesignZPL(d designer.Design, qty int, v designer.Values) Result {

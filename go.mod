@@ -3,7 +3,6 @@ module github.com/gabrielfelizardoo/oficinazpl
 go 1.26.0
 
 require (
-	github.com/go-pdf/fpdf v0.9.0
 	github.com/ingridhq/zebrash v1.38.0
 	github.com/wailsapp/wails/v2 v2.17.1
 	golang.org/x/image v0.48.0

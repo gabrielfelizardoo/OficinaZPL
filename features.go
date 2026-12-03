@@ -559,11 +559,7 @@ func (a *App) RunSheet(job SheetJob) SheetResult {
 		res.Message = fmt.Sprintf("%d etiqueta(s) em %d linha(s) do rolo", units, len(rows))
 		return res
 	case "pdf":
-		imgs, err := a.imagesFor("", rows, adj)
-		if err != nil {
-			return SheetResult{Message: err.Error()}
-		}
-		r := a.savePDF(imgs, "etiquetas.pdf")
+		r := a.savePDF(jobsFor("", rows), adj, "etiquetas.pdf")
 		res.OK, res.Message = r.OK, r.Message
 	case "zpl":
 		r := a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")

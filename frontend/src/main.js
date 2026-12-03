@@ -191,6 +191,7 @@ window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.bod
 window.addEventListener('drop', () => document.body.classList.remove('dragging'));
 EventsOn('arquivos', (res) => afterAdd(res));
 EventsOn('pdfs', (paths) => openPaths(paths));
+EventsOn('progresso', (done, total) => toast(`${t('Gerando PDF…')} ${done.toLocaleString()} / ${total.toLocaleString()}`));
 
 // ---------- lista de arquivos e grade ----------
 const groupColor = (g) => (g < 0 ? 'transparent' : `hsl(${(g * 67) % 360} 70% 55%)`);

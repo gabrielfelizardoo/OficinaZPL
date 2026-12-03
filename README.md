@@ -115,7 +115,6 @@ Contribuições são bem-vindas: relatos de impressoras testadas, correções, t
 ## Créditos
 
 - Desenho das etiquetas: [zebrash](https://github.com/ingridhq/zebrash) (MIT)
-- PDF: [go-pdf/fpdf](https://github.com/go-pdf/fpdf) (MIT)
 - Leitura de PDF: [pdf.js](https://github.com/mozilla/pdf.js) (Apache 2.0)
 - Janela multiplataforma: [Wails](https://wails.io) (MIT)
 
