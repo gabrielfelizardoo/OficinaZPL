@@ -18,6 +18,7 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Salvar ZPL** já ajustado, **histórico** com reimpressão, e as ferramentas **imprimir teste**, **avançar etiqueta** e **calibrar**.
 - **Leve**: instalador de cerca de 10–15 MB. Usa o navegador embutido do sistema, não um navegador inteiro.
 - **Privada**: nada sai do seu computador. Não há conta, servidor ou coleta de dados.
+- **Livre**: código aberto sob a licença GPL v3.
 
 ## Instalação
 
@@ -94,11 +95,21 @@ Contribuições são bem-vindas: relatos de impressoras testadas, correções, t
 - PDF: [go-pdf/fpdf](https://github.com/go-pdf/fpdf) (MIT)
 - Janela multiplataforma: [Wails](https://wails.io) (MIT)
 
+Avisos completos em [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+
 ZPL é uma marca da Zebra Technologies. A OficinaZPL é um projeto independente, sem ligação com a Zebra ou com qualquer fabricante de impressoras.
 
 ## Licença
 
-[MIT](LICENSE)
+Copyright (C) 2026 gabrielfelizardoo e contribuidores da OficinaZPL.
+
+A OficinaZPL é software livre, distribuído sob a **[GNU GPL v3](LICENSE)**:
+
+- ✅ Qualquer pessoa ou empresa pode **usar** livremente, inclusive no trabalho e na produção.
+- ✅ Pode estudar, modificar e compartilhar.
+- ⚠️ Quem **distribuir** uma versão modificada, ou um programa que **incorpore** o código da OficinaZPL, precisa publicar o código completo também sob a GPL v3. Não é permitido embutir a OficinaZPL em software fechado.
+
+Interessado em usar o código num produto comercial fechado? Abra uma [issue](../../issues) para conversar sobre licenciamento.
 
 ---
 
@@ -119,4 +130,6 @@ ZPL é uma marca da Zebra Technologies. A OficinaZPL é um projeto independente,
 
 Download from [Releases](../../releases). Build with `wails build` (see above). Contributions are welcome. Please never attach real customer labels. The UI is currently in Brazilian Portuguese, and translations are welcome.
 
-ZPL is a trademark of Zebra Technologies. OficinaZPL is an independent project, not affiliated with Zebra or any printer manufacturer. Licensed under [MIT](LICENSE).
+ZPL is a trademark of Zebra Technologies. OficinaZPL is an independent project, not affiliated with Zebra or any printer manufacturer.
+
+Licensed under the **[GNU GPL v3](LICENSE)**: free to use (including commercially, in your own operation), study, modify and share. Anyone who distributes a modified version, or software that incorporates OficinaZPL code, must release the full source under GPL v3 too. Embedding it in closed-source software is not allowed. For other licensing, open an issue.

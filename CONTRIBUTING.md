@@ -33,4 +33,4 @@ Abra uma issue com:
 - Suporte a outros formatos de etiqueta (EPL, TSPL).
 - Editor simples de etiquetas para a biblioteca.
 
-Ao contribuir, você concorda que sua contribuição será distribuída sob a [licença MIT](LICENSE).
+Ao contribuir, você concorda que sua contribuição será distribuída sob a [licença GNU GPL v3](LICENSE).
