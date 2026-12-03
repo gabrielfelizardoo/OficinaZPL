@@ -174,3 +174,32 @@ func ContentSizeMM(raw string) (float64, float64) {
 	margin := float64(zpl.Dots(2)) / zpl.DotsPerMM
 	return float64(b.Dx())/zpl.DotsPerMM - margin, float64(b.Dy())/zpl.DotsPerMM - margin
 }
+
+// ContentBox devolve o retângulo (em mm) onde existe desenho na imagem; ok=false se estiver vazia.
+func ContentBox(img image.Image) (x, y, w, h float64, ok bool) {
+	b := img.Bounds()
+	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, -1, -1
+	for py := b.Min.Y; py < b.Max.Y; py++ {
+		for px := b.Min.X; px < b.Max.X; px++ {
+			if color.GrayModel.Convert(img.At(px, py)).(color.Gray).Y < 200 {
+				if px < minX {
+					minX = px
+				}
+				if py < minY {
+					minY = py
+				}
+				if px > maxX {
+					maxX = px
+				}
+				if py > maxY {
+					maxY = py
+				}
+			}
+		}
+	}
+	if maxX < 0 {
+		return 0, 0, 0, 0, false
+	}
+	k := zpl.DotsPerMM
+	return float64(minX-b.Min.X) / k, float64(minY-b.Min.Y) / k, float64(maxX-minX+1) / k, float64(maxY-minY+1) / k, true
+}

@@ -1,6 +1,7 @@
 import './style.css';
 import * as App from '../wailsjs/go/main/App';
 import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
+import { initDesigner } from './designer.js';
 
 // ---------- utilidades ----------
 const $ = (s) => document.querySelector(s);
@@ -58,15 +59,16 @@ let libItems = [];
 let libTag = '';
 
 // ---------- abas ----------
-document.querySelectorAll('.tab').forEach((b) => {
-  b.onclick = () => {
-    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
-    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + b.dataset.tab));
-    $('#actionbar').classList.toggle('hidden', b.dataset.tab !== 'arquivos' || files.length === 0);
-    if (b.dataset.tab === 'biblioteca') loadLibrary();
-    if (b.dataset.tab === 'historico') loadHistory();
-  };
-});
+let designer = null;
+function switchTab(name) {
+  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+  document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
+  $('#actionbar').classList.toggle('hidden', name !== 'arquivos' || files.length === 0);
+  if (name === 'biblioteca') loadLibrary();
+  if (name === 'historico') loadHistory();
+  if (name === 'criador' && designer) designer.show();
+}
+document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
 
 // ---------- impressoras e preferências ----------
 async function loadPrinters() {
@@ -433,7 +435,7 @@ function renderLibrary() {
     <div class="card lib-card" data-id="${it.id}">
       <div class="thumb" data-lib="${it.id}"><span class="loading">carregando…</span></div>
       <div class="name">${esc(it.name)}</div>
-      <div class="tags">${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
+      <div class="tags">${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
         <input type="number" min="1" value="1" class="qty" title="Quantidade">
@@ -474,7 +476,10 @@ $('#lib-grid').addEventListener('click', async (e) => {
     showResult(await App.DeleteItem(it.id));
     await loadLibrary();
   }
-  if (btn.dataset.a === 'edit') openEditor(it);
+  if (btn.dataset.a === 'edit') {
+    if (it.hasDesign) designer.load(it);
+    else openEditor(it);
+  }
 });
 
 // Editor: textos editáveis, códigos de barras e QR travados, prévia ao vivo.
@@ -541,6 +546,14 @@ async function openEditor(it) {
   box.querySelector('[data-a=new]').onclick = () => save(true);
 }
 
+// Para contar linhas antes de saber os valores reais, usa valores de exemplo.
+function sampleVars(q) {
+  const it = libItems.find((i) => i.id === q.id);
+  const out = { ...(q.vars || {}) };
+  if (it && it.hasDesign) it.vars.custom.forEach((v) => { if (!out[v]) out[v] = v.toUpperCase(); });
+  return out;
+}
+
 let queueTimer;
 function updateQueue() {
   $('#queue-list').innerHTML = queue.length
@@ -552,7 +565,7 @@ function updateQueue() {
   clearTimeout(queueTimer);
   queueTimer = setTimeout(async () => {
     if (!queue.length) { $('#queue-summary').textContent = ''; return; }
-    const s = await App.QueueSummary(queueArg());
+    const s = await App.QueueSummary(queueArg().map((q) => ({ ...q, vars: sampleVars(q) })));
     $('#queue-summary').textContent = s.error ? '⚠ ' + s.error : `${s.units} etiqueta(s) em ${s.rows} linha(s) no rolo atual`;
   }, 120);
 }
@@ -567,11 +580,57 @@ $('#queue-list').addEventListener('click', (e) => {
   queue.splice(parseInt(e.target.closest('.queue-item').dataset.i), 1);
   updateQueue();
 });
-const queueArg = () => queue.map(({ id, quantity }) => ({ id, quantity }));
+const queueArg = () => queue.map(({ id, quantity, vars, seqStart, seqDigits }) => ({ id, quantity, vars: vars || {}, seqStart: seqStart || 0, seqDigits: seqDigits || 0 }));
+const hasVars = (it) => it.hasDesign && (it.vars.custom.length || it.vars.usesSeq);
+
+// Pede os valores das variáveis das etiquetas da fila antes de imprimir.
+function askQueueValues(okLabel) {
+  return new Promise((resolve) => {
+    const need = queue.map((q) => ({ q, it: libItems.find((i) => i.id === q.id) })).filter(({ it }) => it && hasVars(it));
+    if (!need.length) { resolve(true); return; }
+    const box = openModal(`
+      <div class="modal-head"><h2>Valores das variáveis</h2><p>Algumas etiquetas da fila mudam a cada impressão.</p></div>
+      <div class="modal-body form">
+        ${need.map(({ q, it }) => `<fieldset class="qv" data-id="${it.id}"><legend>${esc(it.name)} · ${q.quantity} un.</legend>
+          ${it.vars.custom.map((v) => `<label>{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
+          ${it.vars.usesSeq ? `<div class="row2"><label>Número inicial<input type="number" min="0" data-k="seqStart" value="${(it.lastSeq || 0) + 1}"></label>
+            <label>Dígitos<input type="number" min="0" max="12" data-k="seqDigits" value="3"></label></div>
+            ${it.lastSeq ? `<p class="hint">Última impressa: ${it.lastSeq}</p>` : ''}` : ''}
+        </fieldset>`).join('')}
+      </div>
+      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small');
+    need.forEach(({ q }) => {
+      const fs = box.querySelector(`fieldset[data-id="${q.id}"]`);
+      fs.querySelectorAll('[data-var]').forEach((i) => { i.value = (q.vars || {})[i.dataset.var] || ''; });
+    });
+    box.querySelector('[data-a=c]').onclick = () => { closeModal(); resolve(false); };
+    box.querySelector('[data-a=ok]').onclick = () => {
+      let missing = [];
+      need.forEach(({ q, it }) => {
+        const fs = box.querySelector(`fieldset[data-id="${q.id}"]`);
+        q.vars = {};
+        fs.querySelectorAll('[data-var]').forEach((i) => {
+          q.vars[i.dataset.var] = i.value;
+          if (!i.value.trim()) missing.push(`${it.name}: {{${i.dataset.var}}}`);
+        });
+        const s = fs.querySelector('[data-k=seqStart]'), d = fs.querySelector('[data-k=seqDigits]');
+        if (s) { q.seqStart = parseInt(s.value) || 0; q.seqDigits = parseInt(d.value) || 0; }
+      });
+      if (missing.length) { toast('Preencha ' + missing.join(', '), 'error'); return; }
+      closeModal();
+      resolve(true);
+    };
+  });
+}
 $('#queue-clear').onclick = () => { queue = []; updateQueue(); };
-$('#queue-print').onclick = (e) => busy(e.target, () => App.PrintQueue(queueArg()));
-$('#queue-pdf').onclick = (e) => busy(e.target, () => App.QueuePDF(queueArg()));
-$('#queue-zpl').onclick = (e) => busy(e.target, () => App.QueueZPL(queueArg()));
+$('#queue-print').onclick = async (e) => {
+  const btn = e.target;
+  if (!(await askQueueValues('Imprimir'))) return;
+  await busy(btn, () => App.PrintQueue(queueArg()));
+  loadLibrary();
+};
+$('#queue-pdf').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Gerar PDF')) busy(btn, () => App.QueuePDF(queueArg())); };
+$('#queue-zpl').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Salvar ZPL')) busy(btn, () => App.QueueZPL(queueArg())); };
 $('#lib-export').onclick = async () => showResult(await App.ExportLibrary());
 $('#lib-import').onclick = async () => { showResult(await App.ImportLibrary()); loadLibrary(); };
 
@@ -603,6 +662,9 @@ $('#hist-clear').onclick = async () => {
     loadHistory();
   }
 };
+
+// ---------- criador ----------
+designer = initDesigner({ $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab });
 
 // ---------- início ----------
 (async () => {

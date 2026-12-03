@@ -1,0 +1,402 @@
+// Criador de etiquetas: elementos arrastáveis, propriedades e variáveis.
+import * as App from '../wailsjs/go/main/App';
+
+const SYMBOLOGIES = [
+  ['ean13', 'EAN-13 (produto / GTIN)'],
+  ['upca', 'UPC-A (produto importado)'],
+  ['ean8', 'EAN-8 (sem prévia na tela)'],
+  ['code128', 'Code 128 (SKU, lote, logística)'],
+  ['code39', 'Code 39 (indústria)'],
+  ['itf', 'ITF / 2 de 5 (caixa, ITF-14)'],
+  ['datamatrix', 'DataMatrix (peças pequenas)'],
+  ['pdf417', 'PDF417 (documentos)'],
+];
+const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa' };
+const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
+
+export function initDesigner(h) {
+  const { $, esc, toast, showResult, openModal, closeModal, busy } = h;
+
+  const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
+  let design = blank();
+  let selectedId = null;
+  let editing = { id: '', name: '', tags: '', lastSeq: 0 };
+  let test = { vars: {}, seqStart: 1, seqDigits: 3 };
+  let boxes = [];
+  let info = { custom: [], usesSeq: false, usesDate: false };
+  let scale = 8;
+  let nextId = 1;
+
+  const newId = () => 'e' + Date.now().toString(36) + (nextId++);
+  const sel = () => design.elements.find((e) => e.id === selectedId);
+  const r1 = (v) => Math.round(v * 2) / 2; // passos de 0,5 mm
+
+  // ---------- desenho ----------
+  let renderTimer, renderSeq = 0;
+  function scheduleRender(delay = 180) {
+    clearTimeout(renderTimer);
+    renderTimer = setTimeout(doRender, delay);
+  }
+  async function doRender() {
+    const mySeq = ++renderSeq;
+    const wrap = $('.dz-stage-wrap');
+    scale = Math.max(3, Math.min((wrap.clientWidth - 30) / design.widthMM, 460 / design.heightMM, 16));
+    const stage = $('#dz-stage');
+    stage.style.width = design.widthMM * scale + 'px';
+    stage.style.height = design.heightMM * scale + 'px';
+    try {
+      const res = await App.RenderDesign(design, test);
+      if (mySeq !== renderSeq) return;
+      $('#dz-img').src = res.image;
+      boxes = res.boxes;
+      info = res.vars;
+      drawOverlay();
+      const probs = res.problems || [];
+      $('#dz-problems').innerHTML = probs.map((p) => `<div class="dup small">⚠ ${esc(p.message)}</div>`).join('');
+      updateVarsSummary();
+      if (!selectedId) renderProps();
+    } catch (err) {
+      $('#dz-problems').innerHTML = `<div class="dup small">⚠ ${esc(String(err))}</div>`;
+    }
+  }
+
+  function drawOverlay() {
+    const ov = $('#dz-overlay');
+    ov.innerHTML = boxes.map((b, i) => {
+      const e = design.elements.find((x) => x.id === b.id);
+      if (!e) return '';
+      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}" data-id="${b.id}"
+        style="left:${b.x * scale - 2}px;top:${b.y * scale - 2}px;width:${b.w * scale + 4}px;height:${b.h * scale + 4}px">
+        <span class="dz-tag">${i + 1}</span></div>`;
+    }).join('');
+  }
+
+  function updateVarsSummary() {
+    const parts = [];
+    if (info.custom.length) parts.push('variáveis: ' + info.custom.map((v) => `{{${v}}}`).join(', '));
+    if (info.usesSeq) parts.push('numeração sequencial');
+    if (info.usesDate) parts.push('data/hora');
+    $('#dz-vars-summary').textContent = parts.length ? 'Esta etiqueta usa ' + parts.join(' · ') : '';
+    $('#dz-editing').textContent = editing.id ? `Editando “${editing.name}” da biblioteca` : '';
+  }
+
+  // ---------- arrastar e selecionar ----------
+  let drag = null;
+  $('#dz-overlay').addEventListener('pointerdown', (ev) => {
+    const box = ev.target.closest('.dz-box');
+    if (!box) return;
+    ev.preventDefault();
+    selectedId = box.dataset.id;
+    const e = sel();
+    drag = { id: e.id, sx: ev.clientX, sy: ev.clientY, ex: e.x, ey: e.y, el: box, bl: parseFloat(box.style.left), bt: parseFloat(box.style.top), moved: false };
+    box.setPointerCapture(ev.pointerId);
+    document.querySelectorAll('.dz-box').forEach((b) => b.classList.toggle('selected', b === box));
+    renderProps();
+  });
+  $('#dz-overlay').addEventListener('pointermove', (ev) => {
+    if (!drag) return;
+    const dx = (ev.clientX - drag.sx) / scale, dy = (ev.clientY - drag.sy) / scale;
+    const e = sel();
+    e.x = Math.max(0, r1(drag.ex + dx));
+    e.y = Math.max(0, r1(drag.ey + dy));
+    drag.el.style.left = drag.bl + (e.x - drag.ex) * scale + 'px';
+    drag.el.style.top = drag.bt + (e.y - drag.ey) * scale + 'px';
+    drag.moved = true;
+    syncXY();
+  });
+  $('#dz-overlay').addEventListener('pointerup', () => {
+    if (drag && drag.moved) scheduleRender(0);
+    drag = null;
+  });
+  $('#dz-stage').addEventListener('pointerdown', (ev) => {
+    if (ev.target.closest('.dz-box')) return;
+    selectedId = null;
+    drawOverlay();
+    renderProps();
+  });
+
+  document.addEventListener('keydown', (ev) => {
+    if (!$('#tab-criador').classList.contains('active') || !selectedId) return;
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    if (!$('#modal').classList.contains('hidden')) return;
+    const e = sel();
+    const step = ev.shiftKey ? 5 : 0.5;
+    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+    if (moves[ev.key]) {
+      ev.preventDefault();
+      e.x = Math.max(0, r1(e.x + moves[ev.key][0]));
+      e.y = Math.max(0, r1(e.y + moves[ev.key][1]));
+      syncXY();
+      scheduleRender(120);
+    } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      ev.preventDefault();
+      removeSelected();
+    }
+  });
+
+  function syncXY() {
+    const e = sel();
+    if (!e) return;
+    const x = $('#dz-props [data-k=x]'), y = $('#dz-props [data-k=y]');
+    if (x) x.value = e.x;
+    if (y) y.value = e.y;
+  }
+
+  // ---------- adicionar / remover ----------
+  function add(type) {
+    const W = design.widthMM, H = design.heightMM;
+    const base = { id: newId(), type, x: 2, y: 2, rotation: 0 };
+    const defaults = {
+      texto: { text: 'Texto', fontMM: 3, bold: false, blockMM: 0, lines: 1, align: 'L' },
+      codigo: { symbology: 'code128', text: '123456', heightMM: Math.min(10, H / 3), module: 2, showText: true },
+      qr: { text: 'https://', qrSize: 3 },
+      linha: { w: Math.max(5, W - 4), thickness: 0.3, y: H / 2 },
+      caixa: { x: 1, y: 1, w: W - 2, h: H - 2, thickness: 0.3 },
+    };
+    const e = { ...base, ...defaults[type] };
+    design.elements.push(e);
+    selectedId = e.id;
+    renderProps();
+    scheduleRender(0);
+  }
+  document.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => add(b.dataset.add); });
+
+  function removeSelected() {
+    design.elements = design.elements.filter((e) => e.id !== selectedId);
+    selectedId = null;
+    renderProps();
+    scheduleRender(0);
+  }
+
+  // ---------- painel de propriedades ----------
+  const num = (k, label, v, step = 0.5, min = 0) => `<label>${label}<input type="number" data-k="${k}" value="${v ?? 0}" step="${step}" min="${min}"></label>`;
+  const chk = (k, label, v) => `<label class="check-row"><input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}> ${label}</label>`;
+  const selOpt = (k, label, v, opts) => `<label>${label}<select data-k="${k}">${opts.map(([val, txt]) => `<option value="${val}" ${String(v) === String(val) ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select></label>`;
+  const textIn = (label) => `<label>${label}<input type="text" data-k="text"></label>
+    <div class="var-chips">${VAR_SNIPPETS.map(([s, t]) => `<button class="chip" data-ins="${esc(s)}" title="Inserir ${esc(s)}">+ ${esc(t)}</button>`).join('')}</div>`;
+
+  function renderProps() {
+    const p = $('#dz-props');
+    const e = sel();
+    if (!e) {
+      p.innerHTML = `<h4>Valores de teste</h4>
+        <p class="hint">A prévia usa estes valores. Na hora de imprimir você confirma ou troca.</p>
+        ${info.custom.length ? info.custom.map((v) => `<label>{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
+        ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
+        <h4>Dicas</h4>
+        <p class="hint">Clique num elemento para editar. Arraste para mover; setas movem 0,5 mm (Shift: 5 mm).</p>`;
+      p.querySelectorAll('[data-var]').forEach((i) => {
+        i.value = test.vars[i.dataset.var] || '';
+        i.oninput = () => { test.vars[i.dataset.var] = i.value; scheduleRender(); };
+      });
+      p.querySelectorAll('[data-k=seqStart],[data-k=seqDigits]').forEach((i) => {
+        i.oninput = () => { test[i.dataset.k] = parseInt(i.value) || 0; scheduleRender(); };
+      });
+      return;
+    }
+    const idx = design.elements.indexOf(e) + 1;
+    const rot = selOpt('rotation', 'Rotação', e.rotation, [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']]);
+    let body = '';
+    if (e.type === 'texto') {
+      body = textIn('Texto') + num('fontMM', 'Altura da letra (mm)', e.fontMM, 0.5, 1) + chk('bold', 'Negrito', e.bold) +
+        `<div class="row2">${num('blockMM', 'Largura do bloco (mm, 0 = livre)', e.blockMM)}${num('lines', 'Linhas', e.lines || 1, 1, 1)}</div>` +
+        selOpt('align', 'Alinhamento (com bloco)', e.align || 'L', [['L', 'Esquerda'], ['C', 'Centro'], ['R', 'Direita']]) + rot;
+    } else if (e.type === 'codigo') {
+      body = selOpt('symbology', 'Tipo', e.symbology, SYMBOLOGIES) + textIn('Conteúdo') +
+        `<div class="row2">${num('heightMM', 'Altura (mm)', e.heightMM, 0.5, 2)}${num('module', 'Largura da barra', e.module, 1, 1)}</div>` +
+        chk('showText', 'Mostrar número embaixo', e.showText) + rot;
+    } else if (e.type === 'qr') {
+      body = textIn('Conteúdo (link, texto…)') + num('qrSize', 'Tamanho (1 a 10)', e.qrSize, 1, 1);
+    } else if (e.type === 'linha') {
+      body = num('w', 'Comprimento (mm)', e.w) + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1) +
+        selOpt('rotation', 'Direção', e.rotation, [[0, 'Horizontal'], [90, 'Vertical']]);
+    } else if (e.type === 'caixa') {
+      body = `<div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1);
+    }
+    p.innerHTML = `<h4>${idx}. ${TYPE_NAMES[e.type]}</h4>
+      <div class="row2">${num('x', 'X (mm)', e.x)}${num('y', 'Y (mm)', e.y)}</div>
+      ${body}
+      <div class="row2 actions">
+        <button data-act="dup">Duplicar</button>
+        <button data-act="del" class="danger">Apagar</button>
+      </div>`;
+    const txt = p.querySelector('[data-k=text]');
+    if (txt) txt.value = e.text || '';
+    p.querySelectorAll('[data-k]').forEach((input) => {
+      const k = input.dataset.k;
+      const ev = input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input';
+      input.addEventListener(ev, () => {
+        if (input.type === 'checkbox') e[k] = input.checked;
+        else if (input.type === 'number') e[k] = parseFloat(input.value) || 0;
+        else if (k === 'rotation') e[k] = parseInt(input.value) || 0;
+        else e[k] = input.value;
+        scheduleRender();
+      });
+    });
+    p.querySelectorAll('[data-ins]').forEach((b) => {
+      b.onclick = () => {
+        const i = p.querySelector('[data-k=text]');
+        const s = i.selectionStart ?? i.value.length;
+        i.value = i.value.slice(0, s) + b.dataset.ins + i.value.slice(i.selectionEnd ?? s);
+        e.text = i.value;
+        i.focus();
+        scheduleRender();
+      };
+    });
+    p.querySelector('[data-act=del]').onclick = removeSelected;
+    p.querySelector('[data-act=dup]').onclick = () => {
+      const c = { ...e, id: newId(), x: e.x + 2, y: e.y + 2 };
+      design.elements.push(c);
+      selectedId = c.id;
+      renderProps();
+      scheduleRender(0);
+    };
+  }
+
+  // ---------- tamanho da etiqueta ----------
+  function fillSize() {
+    $('#dz-w').value = design.widthMM;
+    $('#dz-h').value = design.heightMM;
+    $('#dz-cols').value = String(design.columns || 1);
+    $('#dz-pitch').value = design.pitchMM || r1(design.widthMM + 2);
+    $('#dz-pitch-wrap').classList.toggle('hidden', (design.columns || 1) < 2);
+  }
+  ['dz-w', 'dz-h', 'dz-cols', 'dz-pitch'].forEach((id) => {
+    $('#' + id).addEventListener('change', () => {
+      design.widthMM = Math.max(10, parseFloat($('#dz-w').value) || 50);
+      design.heightMM = Math.max(5, parseFloat($('#dz-h').value) || 30);
+      design.columns = parseInt($('#dz-cols').value) || 1;
+      design.pitchMM = design.columns > 1 ? (parseFloat($('#dz-pitch').value) || design.widthMM + 2) : 0;
+      fillSize();
+      scheduleRender(0);
+    });
+  });
+
+  $('#dz-new').onclick = async () => {
+    if (design.elements.length && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
+    design = blank();
+    selectedId = null;
+    editing = { id: '', name: '', tags: '', lastSeq: 0 };
+    test = { vars: {}, seqStart: 1, seqDigits: 3 };
+    fillSize();
+    renderProps();
+    scheduleRender(0);
+  };
+
+  // ---------- imprimir / PDF / ZPL com variáveis ----------
+  function askValues(title, okLabel) {
+    return new Promise((resolve) => {
+      const needs = info.custom.length || info.usesSeq;
+      const qty = Math.max(1, parseInt($('#dz-qty').value) || 1);
+      if (!needs) { resolve({ qty, vals: { vars: {}, seqStart: 1, seqDigits: 0 } }); return; }
+      const box = openModal(`
+        <div class="modal-head"><h2>${esc(title)}</h2><p>Preencha os valores desta impressão.</p></div>
+        <div class="modal-body form">
+          <label>Quantidade de etiquetas<input id="pv-qty" type="number" min="1" value="${qty}"></label>
+          ${info.custom.map((v) => `<label>{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
+          ${info.usesSeq ? `<div class="row2"><label>Número inicial<input id="pv-seq" type="number" min="0"></label><label>Dígitos (ex.: 3 = 001)<input id="pv-dig" type="number" min="0" max="12"></label></div>
+          <p class="hint" id="pv-seq-hint"></p>` : ''}
+        </div>
+        <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small');
+      box.querySelectorAll('[data-var]').forEach((i) => { i.value = test.vars[i.dataset.var] || ''; });
+      if (info.usesSeq) {
+        const start = editing.lastSeq ? editing.lastSeq + 1 : test.seqStart;
+        box.querySelector('#pv-seq').value = start;
+        box.querySelector('#pv-dig').value = test.seqDigits;
+        const hint = () => {
+          const q = parseInt(box.querySelector('#pv-qty').value) || 1;
+          const s = parseInt(box.querySelector('#pv-seq').value) || 0;
+          const d = parseInt(box.querySelector('#pv-dig').value) || 0;
+          const f = (n) => String(n).padStart(d, '0');
+          box.querySelector('#pv-seq-hint').textContent = `Vai de ${f(s)} até ${f(s + q - 1)}.` + (editing.lastSeq ? ` (Última impressa: ${f(editing.lastSeq)})` : '');
+        };
+        box.querySelectorAll('input').forEach((i) => i.addEventListener('input', hint));
+        hint();
+      }
+      box.querySelector('[data-a=c]').onclick = () => { closeModal(); resolve(null); };
+      box.querySelector('[data-a=ok]').onclick = () => {
+        const vars = {};
+        box.querySelectorAll('[data-var]').forEach((i) => { vars[i.dataset.var] = i.value; test.vars[i.dataset.var] = i.value; });
+        const missing = Object.entries(vars).filter(([, v]) => !v.trim()).map(([k]) => `{{${k}}}`);
+        if (missing.length) { toast('Preencha ' + missing.join(', '), 'error'); return; }
+        const out = {
+          qty: Math.max(1, parseInt(box.querySelector('#pv-qty').value) || 1),
+          vals: { vars, seqStart: info.usesSeq ? parseInt(box.querySelector('#pv-seq').value) || 0 : 1, seqDigits: info.usesSeq ? parseInt(box.querySelector('#pv-dig').value) || 0 : 0 },
+        };
+        $('#dz-qty').value = out.qty;
+        closeModal();
+        resolve(out);
+      };
+    });
+  }
+
+  async function runOutput(btn, title, okLabel, fn) {
+    if (!design.elements.length) { toast('A etiqueta está vazia.', 'error'); return; }
+    const v = await askValues(title, okLabel);
+    if (!v) return;
+    await busy(btn, () => fn(design, v.qty, v.vals));
+  }
+  $('#dz-print').onclick = (e) => runOutput(e.target, 'Imprimir', 'Imprimir', App.PrintDesign);
+  $('#dz-pdf').onclick = (e) => runOutput(e.target, 'Exportar PDF', 'Gerar PDF', App.DesignPDF);
+  $('#dz-zpl').onclick = (e) => runOutput(e.target, 'Salvar ZPL', 'Salvar', App.DesignZPL);
+
+  // ---------- salvar na biblioteca ----------
+  $('#dz-save').onclick = () => {
+    if (!design.elements.length) { toast('A etiqueta está vazia.', 'error'); return; }
+    const box = openModal(`
+      <div class="modal-head"><h2>Salvar na biblioteca</h2>
+        <p>${editing.id ? 'Atualize a etiqueta que você abriu ou salve uma nova.' : 'Dê um nome e tags para achar depois.'}</p></div>
+      <div class="modal-body form">
+        <label>Nome<input id="sv-name"></label>
+        <label>Tags (separe por vírgula)<input id="sv-tags"></label>
+      </div>
+      <div class="modal-foot">
+        <button data-a="c">Cancelar</button>
+        <button data-a="new" class="${editing.id ? '' : 'primary'}">Salvar como nova</button>
+        ${editing.id ? '<button data-a="upd" class="primary">Atualizar etiqueta</button>' : ''}
+      </div>`, 'small');
+    box.querySelector('#sv-name').value = editing.name;
+    box.querySelector('#sv-tags').value = editing.tags;
+    const save = async (id) => {
+      const name = box.querySelector('#sv-name').value, tags = box.querySelector('#sv-tags').value;
+      const r = await App.SaveDesign(design, name, tags, id);
+      showResult(r);
+      if (r.ok) {
+        editing = { ...editing, id: r.id, name: name.trim(), tags };
+        closeModal();
+        updateVarsSummary();
+      }
+    };
+    box.querySelector('[data-a=c]').onclick = closeModal;
+    box.querySelector('[data-a=new]').onclick = () => save('');
+    const upd = box.querySelector('[data-a=upd]');
+    if (upd) upd.onclick = () => save(editing.id);
+  };
+
+  // ---------- abrir da biblioteca ----------
+  async function load(item) {
+    try {
+      const d = await App.LibraryDesign(item.id);
+      design = JSON.parse(JSON.stringify(d));
+      design.elements = design.elements || [];
+      selectedId = null;
+      editing = { id: item.id, name: item.name, tags: item.tags.join(', '), lastSeq: item.lastSeq || 0 };
+      test = { vars: {}, seqStart: (item.lastSeq || 0) + 1, seqDigits: 3 };
+      fillSize();
+      h.switchTab('criador');
+      renderProps();
+      scheduleRender(0);
+    } catch (err) {
+      toast(String(err), 'error');
+    }
+  }
+
+  window.addEventListener('resize', () => { if ($('#tab-criador').classList.contains('active')) scheduleRender(); });
+  fillSize();
+  renderProps();
+
+  return {
+    show() { scheduleRender(0); },
+    load,
+  };
+}

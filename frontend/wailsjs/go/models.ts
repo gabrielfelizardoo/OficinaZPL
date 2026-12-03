@@ -1,5 +1,163 @@
+export namespace designer {
+	
+	export class Element {
+	    id: string;
+	    type: string;
+	    x: number;
+	    y: number;
+	    rotation: number;
+	    text: string;
+	    fontMM: number;
+	    bold: boolean;
+	    blockMM: number;
+	    lines: number;
+	    align: string;
+	    symbology: string;
+	    heightMM: number;
+	    module: number;
+	    showText: boolean;
+	    qrSize: number;
+	    w: number;
+	    h: number;
+	    thickness: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Element(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.type = source["type"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.rotation = source["rotation"];
+	        this.text = source["text"];
+	        this.fontMM = source["fontMM"];
+	        this.bold = source["bold"];
+	        this.blockMM = source["blockMM"];
+	        this.lines = source["lines"];
+	        this.align = source["align"];
+	        this.symbology = source["symbology"];
+	        this.heightMM = source["heightMM"];
+	        this.module = source["module"];
+	        this.showText = source["showText"];
+	        this.qrSize = source["qrSize"];
+	        this.w = source["w"];
+	        this.h = source["h"];
+	        this.thickness = source["thickness"];
+	    }
+	}
+	export class Design {
+	    widthMM: number;
+	    heightMM: number;
+	    columns: number;
+	    pitchMM: number;
+	    elements: Element[];
+	
+	    static createFrom(source: any = {}) {
+	        return new Design(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.widthMM = source["widthMM"];
+	        this.heightMM = source["heightMM"];
+	        this.columns = source["columns"];
+	        this.pitchMM = source["pitchMM"];
+	        this.elements = this.convertValues(source["elements"], Element);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	
+	export class Info {
+	    custom: string[];
+	    usesSeq: boolean;
+	    usesDate: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Info(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.custom = source["custom"];
+	        this.usesSeq = source["usesSeq"];
+	        this.usesDate = source["usesDate"];
+	    }
+	}
+	export class Problem {
+	    elementId: string;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Problem(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.elementId = source["elementId"];
+	        this.message = source["message"];
+	    }
+	}
+	export class Values {
+	    vars: Record<string, string>;
+	    seqStart: number;
+	    seqDigits: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Values(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.vars = source["vars"];
+	        this.seqStart = source["seqStart"];
+	        this.seqDigits = source["seqDigits"];
+	    }
+	}
+
+}
+
 export namespace main {
 	
+	export class Box {
+	    id: string;
+	    x: number;
+	    y: number;
+	    w: number;
+	    h: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Box(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.w = source["w"];
+	        this.h = source["h"];
+	    }
+	}
 	export class Candidate {
 	    key: string;
 	    name: string;
@@ -19,6 +177,42 @@ export namespace main {
 	        this.splittable = source["splittable"];
 	        this.existingName = source["existingName"];
 	    }
+	}
+	export class DesignPreview {
+	    image: string;
+	    boxes: Box[];
+	    problems: designer.Problem[];
+	    vars: designer.Info;
+	
+	    static createFrom(source: any = {}) {
+	        return new DesignPreview(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.image = source["image"];
+	        this.boxes = this.convertValues(source["boxes"], Box);
+	        this.problems = this.convertValues(source["problems"], designer.Problem);
+	        this.vars = this.convertValues(source["vars"], designer.Info);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class FileView {
 	    id: string;
@@ -109,6 +303,9 @@ export namespace main {
 	    widthMM: number;
 	    heightMM: number;
 	    created: string;
+	    hasDesign: boolean;
+	    vars: designer.Info;
+	    lastSeq: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new LibItem(source);
@@ -122,11 +319,35 @@ export namespace main {
 	        this.widthMM = source["widthMM"];
 	        this.heightMM = source["heightMM"];
 	        this.created = source["created"];
+	        this.hasDesign = source["hasDesign"];
+	        this.vars = this.convertValues(source["vars"], designer.Info);
+	        this.lastSeq = source["lastSeq"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class QueueItem {
 	    id: string;
 	    quantity: number;
+	    vars: Record<string, string>;
+	    seqStart: number;
+	    seqDigits: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueItem(source);
@@ -136,6 +357,9 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.id = source["id"];
 	        this.quantity = source["quantity"];
+	        this.vars = source["vars"];
+	        this.seqStart = source["seqStart"];
+	        this.seqDigits = source["seqDigits"];
 	    }
 	}
 	export class QueueSummary {
@@ -166,6 +390,22 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.ok = source["ok"];
 	        this.message = source["message"];
+	    }
+	}
+	export class SaveDesignResult {
+	    ok: boolean;
+	    message: string;
+	    id: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SaveDesignResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	        this.id = source["id"];
 	    }
 	}
 	export class SaveRequest {

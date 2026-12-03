@@ -12,6 +12,7 @@
         <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="arquivos" role="tab">Arquivos</button>
             <button class="tab" data-tab="biblioteca" role="tab">Biblioteca</button>
+            <button class="tab" data-tab="criador" role="tab">Criador</button>
             <button class="tab" data-tab="historico" role="tab">Histórico</button>
         </nav>
         <div class="printer">
@@ -66,6 +67,56 @@
                         </div>
                         <button id="queue-clear" class="ghost small">Limpar fila</button>
                     </aside>
+                </div>
+            </section>
+
+            <!-- CRIADOR -->
+            <section id="tab-criador" class="pane">
+                <div class="toolbar">
+                    <button id="dz-new">Nova etiqueta</button>
+                    <span class="sep"></span>
+                    <label class="inline">Tamanho <input id="dz-w" type="number" step="0.5" min="10"> x <input id="dz-h" type="number" step="0.5" min="5"> mm</label>
+                    <label class="inline">Colunas no rolo
+                        <select id="dz-cols"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
+                    </label>
+                    <label class="inline" id="dz-pitch-wrap">Distância entre colunas <input id="dz-pitch" type="number" step="0.25" min="5"> mm</label>
+                    <span class="grow"></span>
+                    <span id="dz-editing" class="muted small"></span>
+                </div>
+                <div class="dz-layout">
+                    <div class="dz-tools">
+                        <h4>Adicionar</h4>
+                        <button data-add="texto"><b>T</b> Texto</button>
+                        <button data-add="codigo">▥ Código de barras</button>
+                        <button data-add="qr">▦ QR code</button>
+                        <button data-add="linha">― Linha</button>
+                        <button data-add="caixa">▭ Caixa</button>
+                        <h4>Variáveis</h4>
+                        <p class="hint">Use em textos e códigos:</p>
+                        <ul class="var-help">
+                            <li><code>{{data}}</code> hoje</li>
+                            <li><code>{{data+30}}</code> validade</li>
+                            <li><code>{{dia}}</code> <code>{{mes}}</code> <code>{{ano}}</code></li>
+                            <li><code>{{hora}}</code></li>
+                            <li><code>{{seq}}</code> número sequencial</li>
+                            <li><code>{{lote}}</code> ou qualquer <code>{{nome}}</code>: preenchido ao imprimir</li>
+                        </ul>
+                    </div>
+                    <div class="dz-stage-wrap">
+                        <div id="dz-stage" class="dz-stage"><img id="dz-img" alt=""><div id="dz-overlay"></div></div>
+                        <div id="dz-problems"></div>
+                        <p class="hint center">Arraste os elementos. Setas movem 0,5 mm (Shift: 5 mm). Delete apaga.</p>
+                    </div>
+                    <div class="dz-props form" id="dz-props"></div>
+                </div>
+                <div class="dz-actions">
+                    <span id="dz-vars-summary" class="muted small"></span>
+                    <span class="grow"></span>
+                    <label class="inline">Quantidade <input id="dz-qty" type="number" min="1" value="1"></label>
+                    <button id="dz-save">Salvar na biblioteca…</button>
+                    <button id="dz-zpl">Salvar ZPL</button>
+                    <button id="dz-pdf">PDF</button>
+                    <button id="dz-print" class="primary">Imprimir</button>
                 </div>
             </section>
 

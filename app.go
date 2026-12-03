@@ -17,6 +17,7 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/library"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
@@ -658,12 +659,15 @@ func (a *App) SaveCandidates(reqs []SaveRequest) []SaveResult {
 // ---------- biblioteca: listar, editar, excluir, exportar, imprimir ----------
 
 type LibItem struct {
-	ID       string   `json:"id"`
-	Name     string   `json:"name"`
-	Tags     []string `json:"tags"`
-	WidthMM  float64  `json:"widthMM"`
-	HeightMM float64  `json:"heightMM"`
-	Created  string   `json:"created"`
+	ID        string        `json:"id"`
+	Name      string        `json:"name"`
+	Tags      []string      `json:"tags"`
+	WidthMM   float64       `json:"widthMM"`
+	HeightMM  float64       `json:"heightMM"`
+	Created   string        `json:"created"`
+	HasDesign bool          `json:"hasDesign"`
+	Vars      designer.Info `json:"vars"`
+	LastSeq   int           `json:"lastSeq"`
 }
 
 func (a *App) LibraryItems() []LibItem {
@@ -673,8 +677,13 @@ func (a *App) LibraryItems() []LibItem {
 		if tags == nil {
 			tags = []string{}
 		}
-		out = append(out, LibItem{ID: it.ID, Name: it.Name, Tags: tags, WidthMM: it.WidthMM, HeightMM: it.HeightMM,
-			Created: it.CreatedAt.Format("02/01/2006")})
+		li := LibItem{ID: it.ID, Name: it.Name, Tags: tags, WidthMM: it.WidthMM, HeightMM: it.HeightMM,
+			Created: it.CreatedAt.Format("02/01/2006"), Vars: designer.Info{Custom: []string{}}, LastSeq: it.LastSeq}
+		if it.Design != nil {
+			li.HasDesign = true
+			li.Vars = designer.Variables(*it.Design)
+		}
+		out = append(out, li)
 	}
 	return out
 }
@@ -687,7 +696,11 @@ func (a *App) LibraryThumb(id string, width int) (string, error) {
 		return "", errors.New("etiqueta não encontrada")
 	}
 	width = clampWidth(width)
-	return a.drawPNG(fmt.Sprintf("l|%s|%d", it.Key, width), render.Request{Raw: it.Raw, Adjust: zpl.Adjust{Size: itemSize(it.WidthMM, it.HeightMM)}}, width)
+	raw := it.Raw
+	if it.Design != nil {
+		raw, _ = designer.Generate(*it.Design, designer.Sample(*it.Design, designer.Values{}))
+	}
+	return a.drawPNG(fmt.Sprintf("l|%s|%s|%d", it.Key, sig(it.Design), width), render.Request{Raw: raw, Adjust: zpl.Adjust{Size: itemSize(it.WidthMM, it.HeightMM)}}, width)
 }
 
 func (a *App) UpdateItem(id, name, tags string) Result {
@@ -807,8 +820,11 @@ func (a *App) ImportLibrary() Result {
 }
 
 type QueueItem struct {
-	ID       string `json:"id"`
-	Quantity int    `json:"quantity"`
+	ID        string            `json:"id"`
+	Quantity  int               `json:"quantity"`
+	Vars      map[string]string `json:"vars"`
+	SeqStart  int               `json:"seqStart"`
+	SeqDigits int               `json:"seqDigits"`
 }
 
 func (a *App) composeQueue(queue []QueueItem) ([]string, zpl.Adjust, int, error) {
@@ -828,11 +844,23 @@ func (a *App) composeQueue(queue []QueueItem) ([]string, zpl.Adjust, int, error)
 			c := it
 			first = &c
 		}
-		items = append(items, zpl.ComposeItem{Raw: it.Raw, Name: it.Name, Quantity: q.Quantity})
+		ci := zpl.ComposeItem{Raw: it.Raw, Name: it.Name, Quantity: q.Quantity}
+		if it.Design != nil {
+			raws, probs := designer.Batch(*it.Design, designer.Values{Vars: q.Vars, SeqStart: q.SeqStart, SeqDigits: q.SeqDigits}, q.Quantity)
+			if len(probs) > 0 {
+				return nil, adj, 0, fmt.Errorf("%s: %s", it.Name, probs[0].Message)
+			}
+			ci.Raws = raws
+		}
+		items = append(items, ci)
 		units += q.Quantity
 	}
 	if len(items) == 0 {
 		return nil, adj, 0, errors.New("coloque pelo menos uma etiqueta na fila, com quantidade")
+	}
+	if adj.Size == nil && first.Design != nil {
+		sz := first.Design.Size()
+		adj.Size = &sz
 	}
 	if adj.Size == nil {
 		// Tamanho em "automático": usa o formato do rolo de onde a 1ª etiqueta veio.
@@ -879,6 +907,7 @@ func (a *App) PrintQueue(queue []QueueItem) Result {
 	if err := a.send("Biblioteca", []byte(data), len(rows), 1); err != nil {
 		return fail("%v", err)
 	}
+	a.rememberSeq(queue)
 	return ok("%d etiqueta(s) em %d linha(s) enviadas para %s.", units, len(rows), a.currentPrinter())
 }
 
@@ -1026,3 +1055,161 @@ func (a *App) ClearHistory() { a.store.ClearHistory() }
 func (a *App) AppVersion() string { return Version }
 
 func newID() string { return fmt.Sprintf("%d", time.Now().UnixNano()) }
+
+// rememberSeq guarda o último {{seq}} usado por cada etiqueta do Criador.
+func (a *App) rememberSeq(queue []QueueItem) {
+	for _, q := range queue {
+		it, found := a.lib.Get(q.ID)
+		if !found || it.Design == nil || !designer.Variables(*it.Design).UsesSeq || q.Quantity <= 0 {
+			continue
+		}
+		a.lib.SetLastSeq(it.ID, q.SeqStart+q.Quantity-1)
+	}
+}
+
+// ---------- criador de etiquetas ----------
+
+type Box struct {
+	ID string  `json:"id"`
+	X  float64 `json:"x"`
+	Y  float64 `json:"y"`
+	W  float64 `json:"w"`
+	H  float64 `json:"h"`
+}
+
+type DesignPreview struct {
+	Image    string             `json:"image"`
+	Boxes    []Box              `json:"boxes"`
+	Problems []designer.Problem `json:"problems"`
+	Vars     designer.Info      `json:"vars"`
+}
+
+// RenderDesign desenha a etiqueta do Criador e mede a área de cada elemento (para selecionar e arrastar).
+func (a *App) RenderDesign(d designer.Design, v designer.Values) (DesignPreview, error) {
+	out := DesignPreview{Boxes: []Box{}, Problems: []designer.Problem{}, Vars: designer.Variables(d)}
+	if d.WidthMM < 5 || d.HeightMM < 5 {
+		return out, errors.New("tamanho da etiqueta inválido")
+	}
+	sample := designer.Sample(d, v)
+	raw, probs := designer.Generate(d, sample)
+	out.Problems = probs
+	size := d.UnitSize()
+	adj := zpl.Adjust{Size: &size}
+	a.sem <- struct{}{}
+	img, err := render.Image(render.Request{Raw: raw, Adjust: adj})
+	<-a.sem
+	if err != nil {
+		return out, err
+	}
+	data, err := render.PNG(img)
+	if err != nil {
+		return out, err
+	}
+	out.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+
+	boxes := make([]Box, len(d.Elements))
+	var wg sync.WaitGroup
+	for i, e := range d.Elements {
+		wg.Add(1)
+		go func(i int, e designer.Element) {
+			defer wg.Done()
+			a.sem <- struct{}{}
+			defer func() { <-a.sem }()
+			box := Box{ID: e.ID, X: e.X, Y: e.Y, W: 6, H: 4}
+			one := designer.GenerateOnly(d, sample, e.ID)
+			if im, err := render.Image(render.Request{Raw: one, Adjust: adj}); err == nil {
+				if x, y, w, h, found := render.ContentBox(im); found {
+					box = Box{ID: e.ID, X: x, Y: y, W: w, H: h}
+				}
+			}
+			boxes[i] = box
+		}(i, e)
+	}
+	wg.Wait()
+	out.Boxes = boxes
+	return out, nil
+}
+
+type SaveDesignResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+	ID      string `json:"id"`
+}
+
+// SaveDesign grava a etiqueta do Criador na biblioteca (nova, ou atualizando a de id informado).
+func (a *App) SaveDesign(d designer.Design, name, tags, id string) SaveDesignResult {
+	if len(d.Elements) == 0 {
+		return SaveDesignResult{Message: "a etiqueta está vazia"}
+	}
+	var it library.Item
+	var err error
+	if id != "" {
+		it, err = a.lib.UpdateDesign(id, name, []string{tags}, d)
+	} else {
+		it, err = a.lib.AddDesign(name, []string{tags}, d)
+	}
+	if err != nil {
+		return SaveDesignResult{Message: err.Error()}
+	}
+	return SaveDesignResult{OK: true, Message: fmt.Sprintf("Salva na biblioteca como %q.", it.Name), ID: it.ID}
+}
+
+// LibraryDesign abre uma etiqueta salva no Criador.
+func (a *App) LibraryDesign(id string) (*designer.Design, error) {
+	it, found := a.lib.Get(id)
+	if !found {
+		return nil, errors.New("etiqueta não encontrada")
+	}
+	if it.Design == nil {
+		return nil, errors.New("esta etiqueta não foi feita no Criador; use “Editar” para trocar os textos")
+	}
+	return it.Design, nil
+}
+
+func (a *App) composeDesign(d designer.Design, qty int, v designer.Values) ([]string, zpl.Adjust, error) {
+	if len(d.Elements) == 0 {
+		return nil, zpl.Adjust{}, errors.New("a etiqueta está vazia")
+	}
+	raws, probs := designer.Batch(d, v, qty)
+	if len(probs) > 0 {
+		return nil, zpl.Adjust{}, errors.New(probs[0].Message)
+	}
+	a.mu.Lock()
+	adj := a.settings.Adjust()
+	a.mu.Unlock()
+	size := d.Size()
+	adj.Size = &size
+	rows := zpl.Compose([]zpl.ComposeItem{{Raws: raws, Name: "Criador"}}, size, zpl.SeparatorNone)
+	return rows, adj, nil
+}
+
+func (a *App) PrintDesign(d designer.Design, qty int, v designer.Values) Result {
+	rows, adj, err := a.composeDesign(d, qty, v)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if err := a.send("Criador", []byte(zpl.Join("", rowsToItems(rows), adj, 1)), len(rows), 1); err != nil {
+		return fail("%v", err)
+	}
+	return ok("%d etiqueta(s) em %d linha(s) enviadas para %s.", qty, len(rows), a.currentPrinter())
+}
+
+func (a *App) DesignPDF(d designer.Design, qty int, v designer.Values) Result {
+	rows, adj, err := a.composeDesign(d, qty, v)
+	if err != nil {
+		return fail("%v", err)
+	}
+	imgs, err := a.imagesFor("", rows, adj)
+	if err != nil {
+		return fail("não consegui desenhar as etiquetas: %v", err)
+	}
+	return a.savePDF(imgs, "etiquetas.pdf")
+}
+
+func (a *App) DesignZPL(d designer.Design, qty int, v designer.Values) Result {
+	rows, adj, err := a.composeDesign(d, qty, v)
+	if err != nil {
+		return fail("%v", err)
+	}
+	return a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")
+}

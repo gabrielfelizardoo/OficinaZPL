@@ -38,6 +38,14 @@ export function DeleteItem(arg1) {
   return window['go']['main']['App']['DeleteItem'](arg1);
 }
 
+export function DesignPDF(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DesignPDF'](arg1, arg2, arg3);
+}
+
+export function DesignZPL(arg1, arg2, arg3) {
+  return window['go']['main']['App']['DesignZPL'](arg1, arg2, arg3);
+}
+
 export function ExportLibrary() {
   return window['go']['main']['App']['ExportLibrary']();
 }
@@ -74,6 +82,10 @@ export function ItemFields(arg1) {
   return window['go']['main']['App']['ItemFields'](arg1);
 }
 
+export function LibraryDesign(arg1) {
+  return window['go']['main']['App']['LibraryDesign'](arg1);
+}
+
 export function LibraryItems() {
   return window['go']['main']['App']['LibraryItems']();
 }
@@ -96,6 +108,10 @@ export function PreviewEdit(arg1, arg2) {
 
 export function Print(arg1, arg2) {
   return window['go']['main']['App']['Print'](arg1, arg2);
+}
+
+export function PrintDesign(arg1, arg2, arg3) {
+  return window['go']['main']['App']['PrintDesign'](arg1, arg2, arg3);
 }
 
 export function PrintQueue(arg1) {
@@ -126,12 +142,20 @@ export function RemoveFile(arg1) {
   return window['go']['main']['App']['RemoveFile'](arg1);
 }
 
+export function RenderDesign(arg1, arg2) {
+  return window['go']['main']['App']['RenderDesign'](arg1, arg2);
+}
+
 export function Reprint(arg1) {
   return window['go']['main']['App']['Reprint'](arg1);
 }
 
 export function SaveCandidates(arg1) {
   return window['go']['main']['App']['SaveCandidates'](arg1);
+}
+
+export function SaveDesign(arg1, arg2, arg3, arg4) {
+  return window['go']['main']['App']['SaveDesign'](arg1, arg2, arg3, arg4);
 }
 
 export function SaveEdit(arg1, arg2, arg3, arg4, arg5) {

@@ -279,6 +279,9 @@ type ComposeItem struct {
 	Raw      string
 	Name     string
 	Quantity int
+	// Raws, quando preenchido, traz uma etiqueta diferente para cada unidade
+	// (etiquetas com variáveis, como número sequencial). Nesse caso Quantity = len(Raws).
+	Raws []string
 }
 
 // Compose monta as linhas para imprimir, encaixando as unidades nas colunas do rolo.
@@ -317,16 +320,31 @@ func Compose(items []ComposeItem, size Size, sep SeparatorMode) []string {
 	}
 	first := true
 	for _, it := range items {
-		if it.Quantity <= 0 {
+		if it.Quantity <= 0 && len(it.Raws) == 0 {
 			continue
+		}
+		if len(it.Raws) > 0 {
+			it.Quantity = len(it.Raws)
 		}
 		if sep != SeparatorNone && !first {
 			flush()
 			rows = append(rows, SeparatorLabel(sep, Label{Title: it.Name}, it.Quantity, &size))
 		}
 		first = false
-		p := parse(it.Raw)
-		for q := 0; q < it.Quantity; q++ {
+		units := it.Raws
+		if len(units) == 0 {
+			units = make([]string, it.Quantity)
+			for q := range units {
+				units[q] = it.Raw
+			}
+		}
+		cache := map[string]parsed{}
+		for _, raw := range units {
+			p, ok := cache[raw]
+			if !ok {
+				p = parse(raw)
+				cache[raw] = p
+			}
 			row = append(row, p)
 			if len(row) == cols {
 				flush()

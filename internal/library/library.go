@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -30,6 +31,85 @@ type Item struct {
 	Columns   int       `json:"columns"`
 	PitchMM   float64   `json:"pitchMM"`
 	CreatedAt time.Time `json:"createdAt"`
+	// Design existe quando a etiqueta foi feita no Criador (pode ter variáveis).
+	Design *designer.Design `json:"design,omitempty"`
+	// LastSeq guarda o último {{seq}} impresso, para continuar a numeração.
+	LastSeq int `json:"lastSeq,omitempty"`
+}
+
+// keyFor calcula a chave de duplicidade. Etiquetas do Criador usam o modelo com as variáveis escritas.
+func keyFor(it Item) string {
+	if it.Design != nil {
+		tpl, _ := designer.Generate(*it.Design, designer.Values{Template: true})
+		return zpl.ContentKey(tpl)
+	}
+	return zpl.ContentKey(it.Raw)
+}
+
+func fromDesign(it *Item, d designer.Design) {
+	dc := d
+	it.Design = &dc
+	it.Raw, _ = designer.Generate(d, designer.Sample(d, designer.Values{}))
+	it.WidthMM, it.HeightMM = d.WidthMM, d.HeightMM
+	sz := d.Size()
+	it.Columns, it.PitchMM = sz.Columns, sz.PitchMM
+	it.Key = keyFor(*it)
+}
+
+// AddDesign salva uma etiqueta feita no Criador.
+func (l *Library) AddDesign(name string, tags []string, d designer.Design) (Item, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Item{}, errors.New("dê um nome para a etiqueta")
+	}
+	it := Item{ID: newID(), Name: name, Tags: CleanTags(tags), CreatedAt: time.Now()}
+	fromDesign(&it, d)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ex, ok := l.findByKeyLocked(it.Key); ok {
+		return Item{}, ErrDuplicate{Existing: ex}
+	}
+	l.items = append(l.items, it)
+	return it, l.saveLocked()
+}
+
+// UpdateDesign troca o desenho, o nome e as tags de uma etiqueta do Criador.
+func (l *Library) UpdateDesign(id, name string, tags []string, d designer.Design) (Item, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Item{}, errors.New("o nome não pode ficar vazio")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.items {
+		if l.items[i].ID != id {
+			continue
+		}
+		it := l.items[i]
+		fromDesign(&it, d)
+		for _, o := range l.items {
+			if o.Key == it.Key && o.ID != id {
+				return Item{}, ErrDuplicate{Existing: o}
+			}
+		}
+		it.Name, it.Tags = name, CleanTags(tags)
+		l.items[i] = it
+		return it, l.saveLocked()
+	}
+	return Item{}, errors.New("etiqueta não encontrada")
+}
+
+// SetLastSeq guarda o último número sequencial usado.
+func (l *Library) SetLastSeq(id string, n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.items {
+		if l.items[i].ID == id {
+			l.items[i].LastSeq = n
+			_ = l.saveLocked()
+			return
+		}
+	}
 }
 
 // ErrDuplicate é devolvido ao tentar salvar uma etiqueta que já existe.
@@ -234,7 +314,11 @@ func (l *Library) Import(path string) (ImportResult, error) {
 		if strings.TrimSpace(it.Raw) == "" {
 			continue
 		}
-		it.Key = zpl.ContentKey(it.Raw)
+		if it.Design != nil {
+			fromDesign(&it, *it.Design)
+		} else {
+			it.Key = zpl.ContentKey(it.Raw)
+		}
 		if ex, ok := l.findByKeyLocked(it.Key); ok {
 			res.Duplicates = append(res.Duplicates, fmt.Sprintf("%s (já salva como %q)", it.Name, ex.Name))
 			continue

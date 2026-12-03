@@ -13,6 +13,9 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Separador entre produtos**: quando o produto muda, entra uma etiqueta em branco ou com o nome do próximo produto.
 - **Rolos de 2 colunas**: detecta linhas com duas etiquetas lado a lado e mostra "74 etiquetas em 37 linhas".
 - **Biblioteca de etiquetas**: salve etiquetas fixas (produtos, avisos como "FRÁGIL") com nome e tags, sem duplicidade. Na hora de imprimir, escolha as quantidades e a OficinaZPL monta as linhas no formato do rolo.
+- **Criador de etiquetas**: monte etiquetas do zero arrastando textos, códigos de barras, QR codes, linhas e caixas, com prévia exata. Aceita **EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF (2 de 5), DataMatrix, PDF417 e QR code**, e confere o dígito verificador de EAN/UPC.
+- **Variáveis**: `{{data}}`, `{{data+30}}` (validade), `{{dia}}`, `{{mes}}`, `{{ano}}`, `{{hora}}`, `{{seq}}` (número sequencial que continua de onde parou) e qualquer `{{nome}}` (como `{{lote}}`), pedido na hora de imprimir. Funcionam em textos, códigos de barras e QR codes.
+- **Editar etiquetas salvas**: troque os textos com prévia ao vivo. Códigos de barras e QR codes ficam travados.
 - **Tamanho e posição**: corrige arquivos sem tamanho definido e ajusta a impressão para cima, para baixo ou para os lados, de 0,5 em 0,5 mm.
 - **Exportar PDF** em três formatos: uma por página no tamanho da etiqueta, uma por página em tamanho personalizado, ou várias por folha A4 com linhas de corte.
 - **Salvar ZPL** já ajustado, **histórico** com reimpressão, e as ferramentas **imprimir teste**, **avançar etiqueta** e **calibrar**.
@@ -52,6 +55,8 @@ A OficinaZPL envia o ZPL **direto para a impressora**, sem driver no meio (modo 
 
 **Biblioteca:** em um arquivo aberto, clique em **Salvar na biblioteca…**. Aparecem as etiquetas diferentes, já separadas das colunas. Marque as que quer guardar, dê nome e tags e salve. Se alguma já estiver salva, o app avisa com o nome usado. Para imprimir, vá na aba **Biblioteca**, adicione as etiquetas à fila com a quantidade e clique em **Imprimir**. Use **Exportar/Importar** para levar a biblioteca para outro computador.
 
+**Criador:** na aba **Criador**, escolha o tamanho da etiqueta (e se o rolo tem 2 colunas), adicione elementos e arraste para posicionar. As setas movem 0,5 mm (Shift: 5 mm). Use os botões **+ data**, **+ validade**, **+ nº seq.** e **+ lote** para inserir variáveis. Salve na biblioteca para reutilizar. Na hora de imprimir, o app pede os valores (lote, número inicial…) e mostra a faixa que vai sair (ex.: "de 001 até 050").
+
 **Dicas:**
 - Trocou o rolo? **Calibre**: pelo botão do app ou segurando FEED na impressora até a luz piscar.
 - Saiu deslocado? Use o **ajuste de posição** e confira com **Imprimir teste**.
@@ -81,6 +86,7 @@ internal/printer          imprimir em modo RAW (CUPS no macOS/Linux, spooler no 
 internal/library          biblioteca de etiquetas
 internal/store            preferências e histórico
 internal/files            ler .zpl/.txt/.prn/.zip
+internal/designer         criador de etiquetas: desenho → ZPL, códigos de barras e variáveis
 frontend/                 interface (HTML, CSS e JavaScript, sem framework)
 exemplos/                 etiquetas fictícias para testar
 ```
@@ -122,6 +128,8 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - Pick which labels to print (click, Shift-click, or ranges like `1-5, 8`).
 - Insert separator labels between different products.
 - Detects 2-column label rolls and splits rows into single labels.
+- **Label designer**: build labels from scratch (text, EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF, DataMatrix, PDF417, QR, lines, boxes) with drag-and-drop and exact preview; GTIN check digits are validated.
+- **Variables**: `{{data}}` (date), `{{data+30}}`, `{{hora}}`, `{{seq}}` (auto-continuing serial number) and any `{{name}}` asked at print time, also inside barcodes and QR codes.
 - **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection. Then print any quantity, and rows are rebuilt for your roll.
 - Fix missing label size and fine-tune position (0.5 mm steps).
 - Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.

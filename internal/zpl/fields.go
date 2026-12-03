@@ -146,7 +146,7 @@ func SetTexts(raw string, values map[int]string) (string, error) {
 		cmd := f.cmds[info.fdPos][:3]
 		var data string
 		if info.hasFH {
-			data = encodeFH(val)
+			data = EncodeFH(val)
 		} else {
 			data = strings.NewReplacer("^", " ", "~", " ").Replace(val)
 		}
@@ -166,8 +166,8 @@ func isASCII(s string) bool {
 	return true
 }
 
-// encodeFH escreve em hexadecimal (_XX) o que não pode ir direto: acentos, ^, ~ e _.
-func encodeFH(s string) string {
+// EncodeFH escreve em hexadecimal (_XX) o que não pode ir direto: acentos, ^, ~ e _.
+func EncodeFH(s string) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		c := s[i]
