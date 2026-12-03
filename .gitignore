@@ -5,3 +5,4 @@ frontend/dist
 *.tmp
 .impeccable/
 .claude/
+exemplos/zz-*/
