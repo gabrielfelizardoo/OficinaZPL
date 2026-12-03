@@ -65,7 +65,10 @@ OZPL_ASSINATURA="$PRIV" go run ./tools/assinar manifesto 9.9.9 "$tmp"/srv/* > "$
 python3 -m http.server 8765 --bind 127.0.0.1 --directory "$tmp/srv" >/dev/null 2>&1 &
 srv=$!
 trap 'kill $srv 2>/dev/null || true' EXIT
-sleep 2
+for i in $(seq 1 60); do
+  curl -sf -o /dev/null "http://127.0.0.1:8765/atualizacao.json" && break
+  sleep 1
+done
 
 marca="$tmp/versao-depois.txt"
 marca_nativa="$marca"
@@ -80,7 +83,17 @@ v="$(cat "$marca" 2>/dev/null || true)"
 echo "versão depois da atualização: ${v:-nenhuma}"
 if [ "$v" != "9.9.9" ]; then
   echo "--- diagnóstico ---"
-  [ -n "${LOCALAPPDATA:-}" ] && cat "$(cygpath -u "$LOCALAPPDATA")/OficinaZPL/atualizacao/atualizar.log" 2>/dev/null || true
+  if [ -n "${LOCALAPPDATA:-}" ]; then
+    cache="$(cygpath -u "$LOCALAPPDATA")/OficinaZPL/atualizacao"
+    ls -la "$cache" || true
+    cat "$cache/atualizar.log" 2>/dev/null || echo "(sem atualizar.log)"
+    if [ -f "$cache/atualizar.ps1" ] && [ ! -f "$cache/atualizar.log" ]; then
+      echo "--- rodando o script auxiliar à mão para ver o erro ---"
+      powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$(cygpath -w "$cache/atualizar.ps1")" 2>&1 | head -20 || true
+      cat "$cache/atualizar.log" 2>/dev/null || true
+      sleep 15; cat "$marca" 2>/dev/null && echo " <- versão depois de rodar à mão"
+    fi
+  fi
   ls -la "$(dirname "$exe")" 2>/dev/null || true
   command -v tasklist >/dev/null && tasklist | grep -iE "oficina|installer|powershell" || true
   exit 1
