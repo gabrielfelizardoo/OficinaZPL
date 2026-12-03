@@ -99,9 +99,25 @@ jobs:
           name: OficinaZPL-${{ matrix.name }}
           path: OficinaZPL-${{ matrix.name }}*
 
-      - name: Publicar na página de Releases
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  # Um único passo cria a versão: assim as notas não se repetem e cada arquivo
+  # aparece com o nome do sistema (o nome do arquivo, e portanto o link, não muda).
+  publicar:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: compilar
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
         with:
-          files: OficinaZPL-${{ matrix.name }}*
-          generate_release_notes: true
+          path: dist
+          merge-multiple: true
+      - name: Criar a versão
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l dist
+          gh release create "$GITHUB_REF_NAME" --title "OficinaZPL $GITHUB_REF_NAME" --notes-file .github/release-notes.md \
+            "dist/OficinaZPL-windows-amd64-installer.exe#Windows – instalador (.exe)" \
+            "dist/OficinaZPL-windows-amd64-portatil.zip#Windows – portátil, sem instalar (.zip)" \
+            "dist/OficinaZPL-macos-universal.zip#Mac – Intel e Apple Silicon (.zip)" \
+            "dist/OficinaZPL-linux-amd64.tar.gz#Linux – Ubuntu, Mint, Debian (.tar.gz)"
