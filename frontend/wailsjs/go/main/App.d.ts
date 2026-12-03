@@ -129,7 +129,9 @@ export function SetStationQty(arg1:number):Promise<void>;
 
 export function SetUpdatesOff(arg1:boolean):Promise<main.Result>;
 
-export function SetWatch(arg1:boolean,arg2:string):Promise<main.Result>;
+export function SetWatch(arg1:boolean,arg2:string,arg3:string):Promise<main.Result>;
+
+export function SetWatchPDFPrinter(arg1:string):Promise<main.Result>;
 
 export function StationFind(arg1:string):Promise<main.LibItem>;
 
@@ -142,3 +144,5 @@ export function TestNetPrinter(arg1:string,arg2:number):Promise<main.Result>;
 export function Thumb(arg1:string,arg2:number,arg3:number):Promise<string>;
 
 export function UpdateItem(arg1:string,arg2:string,arg3:string):Promise<main.Result>;
+
+export function WatchPending(arg1:string):Promise<number>;

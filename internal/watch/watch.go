@@ -16,9 +16,45 @@ var Extensions = map[string]bool{".zpl": true, ".txt": true, ".prn": true, ".zip
 
 // Pastas criadas dentro da pasta monitorada para guardar o que já foi processado.
 const (
-	DoneDir  = "impressos"
-	ErrorDir = "com-erro"
+	DoneDir    = "impressos"
+	ErrorDir   = "com-erro"
+	IgnoredDir = "ignorados" // arquivos que já estavam na pasta e a pessoa mandou deixar de lado
 )
+
+// Pending lista os arquivos de etiqueta que estão na pasta agora (seriam impressos ao monitorar).
+func Pending(dir string) []string {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, e := range entries {
+		name := e.Name()
+		if e.IsDir() || strings.HasPrefix(name, ".") || !Extensions[strings.ToLower(filepath.Ext(name))] {
+			continue
+		}
+		out = append(out, name)
+	}
+	return out
+}
+
+// SetAside move os arquivos pendentes para a subpasta "ignorados" (nada é apagado).
+func SetAside(dir string) (int, error) {
+	files := Pending(dir)
+	if len(files) == 0 {
+		return 0, nil
+	}
+	if err := os.MkdirAll(filepath.Join(dir, IgnoredDir), 0o755); err != nil {
+		return 0, err
+	}
+	n := 0
+	for _, name := range files {
+		if os.Rename(filepath.Join(dir, name), filepath.Join(dir, IgnoredDir, name)) == nil {
+			n++
+		}
+	}
+	return n, nil
+}
 
 // Handler imprime o arquivo e devolve uma mensagem para o registro.
 type Handler func(path string) (string, error)

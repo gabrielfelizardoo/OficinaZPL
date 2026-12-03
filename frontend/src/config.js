@@ -3,7 +3,7 @@ import * as App from '../wailsjs/go/main/App';
 import { EventsOn } from '../wailsjs/runtime/runtime';
 
 export function initConfig(h) {
-  const { $, esc, showResult, toast, t, reloadPrinters, confirmDialog } = h;
+  const { $, esc, showResult, toast, t, reloadPrinters, confirmDialog, openModal, closeModal } = h;
 
   async function load() {
     const s = await App.GetSettings();
@@ -19,6 +19,11 @@ export function initConfig(h) {
     const w = await App.GetWatchStatus();
     $('#cfg-watch-dir').value = w.dir || '';
     $('#cfg-watch-on').checked = w.enabled;
+    // impressoras do computador (as de rede por IP não imprimem PDF)
+    const local = printers.filter((p) => !p.startsWith('rede:'));
+    $('#cfg-watch-pdf').innerHTML = `<option value="">${esc(t('Ignorar os PDFs'))}</option>` +
+      local.map((p) => `<option value="${esc(p)}">${esc(t('Imprimir em'))} ${esc(p)}</option>`).join('');
+    $('#cfg-watch-pdf').value = local.includes(w.pdfPrinter) ? w.pdfPrinter : '';
     renderWatchLog(w.log || []);
     // servidor
     $('#cfg-srv-port').value = s.serverPort || 8787;
@@ -84,18 +89,51 @@ export function initConfig(h) {
   function renderWatchLog(log) {
     $('#cfg-watch-log').innerHTML = log.slice(0, 12).map((ev) => `<div class="${ev.ok ? 'ok' : 'err'}">${esc(ev.time)} · <b>${esc(ev.file)}</b> · ${esc(ev.message)}</div>`).join('');
   }
+  // Antes de ligar: se a pasta já tem arquivos, pergunta se imprime ou deixa de lado.
+  function askExisting(n) {
+    return new Promise((resolve) => {
+      const box = openModal(`
+        <div class="modal-head"><h2>${t('A pasta já tem arquivos')}</h2></div>
+        <div class="modal-body"><p>${n} ${t('arquivo(s) de etiqueta já estão nesta pasta. O que fazer com eles?')}</p>
+          <p class="hint">${t('"Deixar de lado" move para a subpasta "ignorados", sem imprimir e sem apagar. Só os arquivos que chegarem depois serão impressos.')}</p></div>
+        <div class="modal-foot">
+          <button data-a="no">${t('Cancelar')}</button>
+          <button data-a="ignorar">${t('Deixar de lado')}</button>
+          <button data-a="imprimir" class="primary">${t('Imprimir agora')}</button>
+        </div>`, 'small');
+      box.querySelectorAll('[data-a]').forEach((b) => {
+        b.onclick = () => { closeModal(); resolve(b.dataset.a === 'no' ? null : b.dataset.a); };
+      });
+    });
+  }
+  async function turnOn(dir) {
+    const n = dir ? await App.WatchPending(dir) : 0;
+    let existing = 'imprimir';
+    if (n > 0) {
+      existing = await askExisting(n);
+      if (!existing) return { ok: false, message: '' };
+    }
+    return App.SetWatch(true, dir, existing);
+  }
   $('#cfg-watch-choose').onclick = async () => {
     const dir = await App.ChooseWatchDir();
     if (dir) {
       $('#cfg-watch-dir').value = dir;
-      if ($('#cfg-watch-on').checked) showResult(await App.SetWatch(true, dir));
+      if ($('#cfg-watch-on').checked) {
+        const r = await turnOn(dir);
+        showResult(r);
+        if (!r.ok) { $('#cfg-watch-on').checked = false; await App.SetWatch(false, dir, ''); }
+      }
     }
   };
   $('#cfg-watch-on').onchange = async () => {
-    const r = await App.SetWatch($('#cfg-watch-on').checked, $('#cfg-watch-dir').value);
+    const on = $('#cfg-watch-on').checked;
+    const dir = $('#cfg-watch-dir').value;
+    const r = on ? await turnOn(dir) : await App.SetWatch(false, dir, '');
     showResult(r);
     if (!r.ok) $('#cfg-watch-on').checked = false;
   };
+  $('#cfg-watch-pdf').onchange = async () => showResult(await App.SetWatchPDFPrinter($('#cfg-watch-pdf').value));
   EventsOn('pasta', async () => renderWatchLog((await App.GetWatchStatus()).log || []));
 
   // servidor

@@ -18,6 +18,7 @@ import (
 	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/server"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/sheet"
@@ -28,17 +29,18 @@ import (
 // ---------- pasta monitorada ----------
 
 type WatchStatus struct {
-	Enabled bool          `json:"enabled"`
-	Dir     string        `json:"dir"`
-	Running bool          `json:"running"`
-	Log     []watch.Event `json:"log"`
+	PDFPrinter string        `json:"pdfPrinter"`
+	Enabled    bool          `json:"enabled"`
+	Dir        string        `json:"dir"`
+	Running    bool          `json:"running"`
+	Log        []watch.Event `json:"log"`
 }
 
 func (a *App) watchStatus() WatchStatus {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	log := append([]watch.Event{}, a.watchLog...)
-	return WatchStatus{Enabled: a.settings.WatchEnabled, Dir: a.settings.WatchDir, Running: a.watcher != nil, Log: log}
+	return WatchStatus{PDFPrinter: a.settings.WatchPDFPrinter, Enabled: a.settings.WatchEnabled, Dir: a.settings.WatchDir, Running: a.watcher != nil, Log: log}
 }
 
 func (a *App) GetWatchStatus() WatchStatus { return a.watchStatus() }
@@ -52,8 +54,28 @@ func (a *App) ChooseWatchDir() string {
 	return dir
 }
 
-// SetWatch liga ou desliga a pasta monitorada.
-func (a *App) SetWatch(enabled bool, dir string) Result {
+// SetWatchPDFPrinter escolhe a impressora dos PDFs que vierem dentro dos .zip ("" = ignorar).
+func (a *App) SetWatchPDFPrinter(queue string) Result {
+	if strings.HasPrefix(queue, printer.NetPrefix) {
+		return fail("PDF só pode ir para uma impressora instalada no computador, não por IP")
+	}
+	a.mu.Lock()
+	a.settings.WatchPDFPrinter = queue
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	if queue == "" {
+		return ok("PDFs dentro dos .zip serão ignorados.")
+	}
+	return ok("PDFs dentro dos .zip vão para %s.", queue)
+}
+
+// WatchPending diz quantos arquivos de etiqueta já estão na pasta (seriam impressos ao ligar).
+func (a *App) WatchPending(dir string) int { return len(watch.Pending(dir)) }
+
+// SetWatch liga ou desliga a pasta monitorada. existing diz o que fazer com os arquivos que já
+// estão lá: "imprimir" (o padrão) ou "ignorar" (vão para a subpasta "ignorados", sem imprimir).
+func (a *App) SetWatch(enabled bool, dir, existing string) Result {
 	a.stopWatch()
 	a.mu.Lock()
 	a.settings.WatchEnabled = enabled
@@ -64,10 +86,21 @@ func (a *App) SetWatch(enabled bool, dir string) Result {
 	if !enabled {
 		return ok("Pasta monitorada desligada.")
 	}
+	moved := 0
+	if existing == "ignorar" && strings.TrimSpace(dir) != "" {
+		var err error
+		if moved, err = watch.SetAside(dir); err != nil {
+			return fail("não consegui mover os arquivos que já estavam na pasta: %v", err)
+		}
+	}
 	if err := a.startWatch(); err != nil {
 		return fail("%v", err)
 	}
-	return ok("Monitorando %s. Arquivos impressos vão para a subpasta \"%s\".", dir, watch.DoneDir)
+	msg := fmt.Sprintf("Monitorando %s. Arquivos impressos vão para a subpasta \"%s\".", dir, watch.DoneDir)
+	if moved > 0 {
+		msg += fmt.Sprintf(" %d arquivo(s) que já estavam lá foram para \"%s\", sem imprimir.", moved, watch.IgnoredDir)
+	}
+	return ok("%s", msg)
 }
 
 func (a *App) startWatch() error {
@@ -118,6 +151,7 @@ func (a *App) printFromWatch(path string) (string, error) {
 	a.mu.Lock()
 	sep := a.settings.Separator
 	adj := a.settings.Adjust()
+	pdfPrinter := a.settings.WatchPDFPrinter
 	a.mu.Unlock()
 	total := 0
 	for _, l := range loaded {
@@ -129,7 +163,22 @@ func (a *App) printFromWatch(path string) (string, error) {
 		}
 		total += len(items)
 	}
-	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter()), nil
+	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter())
+	// PDFs que vêm junto no .zip (lista de separação, DANFE): na impressora escolhida, ou ignorados.
+	pdfs := files.ZipPDFs(path)
+	switch {
+	case len(pdfs) == 0:
+	case pdfPrinter == "":
+		msg += fmt.Sprintf(" · %d PDF(s) do .zip ignorado(s) (escolha uma impressora para eles)", len(pdfs))
+	default:
+		for _, p := range pdfs {
+			if err := printer.PrintPDF(pdfPrinter, "Pasta: "+p.Name, p.Data); err != nil {
+				return "", fmt.Errorf("etiquetas impressas, mas o PDF %s falhou: %v", p.Name, err)
+			}
+		}
+		msg += fmt.Sprintf(" · %d PDF(s) enviado(s) para %s", len(pdfs), pdfPrinter)
+	}
+	return msg, nil
 }
 
 // ---------- modo estação (leitor de código de barras) ----------

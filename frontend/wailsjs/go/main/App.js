@@ -250,8 +250,12 @@ export function SetUpdatesOff(arg1) {
   return window['go']['main']['App']['SetUpdatesOff'](arg1);
 }
 
-export function SetWatch(arg1, arg2) {
-  return window['go']['main']['App']['SetWatch'](arg1, arg2);
+export function SetWatch(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetWatch'](arg1, arg2, arg3);
+}
+
+export function SetWatchPDFPrinter(arg1) {
+  return window['go']['main']['App']['SetWatchPDFPrinter'](arg1);
 }
 
 export function StationFind(arg1) {
@@ -276,4 +280,8 @@ export function Thumb(arg1, arg2, arg3) {
 
 export function UpdateItem(arg1, arg2, arg3) {
   return window['go']['main']['App']['UpdateItem'](arg1, arg2, arg3);
+}
+
+export function WatchPending(arg1) {
+  return window['go']['main']['App']['WatchPending'](arg1);
 }

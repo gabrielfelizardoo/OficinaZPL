@@ -32,6 +32,9 @@ type Settings struct {
 	// Pasta monitorada: arquivos que chegarem nela são impressos sozinhos.
 	WatchEnabled bool   `json:"watchEnabled"`
 	WatchDir     string `json:"watchDir"`
+	// WatchPDFPrinter é a impressora (pelo driver) dos PDFs que vierem dentro de um .zip,
+	// como listas de separação. Vazio = ignorar esses PDFs.
+	WatchPDFPrinter string `json:"watchPdfPrinter,omitempty"`
 
 	// Servidor na rede local.
 	ServerEnabled bool   `json:"serverEnabled"`

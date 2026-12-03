@@ -621,6 +621,7 @@ export namespace main {
 	    }
 	}
 	export class WatchStatus {
+	    pdfPrinter: string;
 	    enabled: boolean;
 	    dir: string;
 	    running: boolean;
@@ -632,6 +633,7 @@ export namespace main {
 	
 	    constructor(source: any = {}) {
 	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.pdfPrinter = source["pdfPrinter"];
 	        this.enabled = source["enabled"];
 	        this.dir = source["dir"];
 	        this.running = source["running"];
@@ -728,6 +730,7 @@ export namespace store {
 	    languages: Record<string, PrinterLang>;
 	    watchEnabled: boolean;
 	    watchDir: string;
+	    watchPdfPrinter?: string;
 	    serverEnabled: boolean;
 	    serverPort: number;
 	    serverPin: string;
@@ -755,6 +758,7 @@ export namespace store {
 	        this.languages = this.convertValues(source["languages"], PrinterLang, true);
 	        this.watchEnabled = source["watchEnabled"];
 	        this.watchDir = source["watchDir"];
+	        this.watchPdfPrinter = source["watchPdfPrinter"];
 	        this.serverEnabled = source["serverEnabled"];
 	        this.serverPort = source["serverPort"];
 	        this.serverPin = source["serverPin"];

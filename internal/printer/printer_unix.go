@@ -133,3 +133,30 @@ func (j *cupsJob) Close() error {
 }
 
 func mmStr(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }
+
+// PrintPDF imprime um PDF comum (ex.: lista de separação em A4) pelo driver, ajustando à página.
+func PrintPDF(queue, title string, data []byte) error {
+	f, err := os.CreateTemp("", "oficinazpl-doc-*.pdf")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if _, err := f.Write(data); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	var stderr bytes.Buffer
+	cmd := exec.Command("lp", "-d", queue, "-t", title, "-o", "fit-to-page", f.Name())
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	return nil
+}

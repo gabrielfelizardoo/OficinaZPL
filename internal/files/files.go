@@ -98,3 +98,38 @@ func loadZip(path string) ([]Loaded, []string) {
 	}
 	return out, skipped
 }
+
+// PDFFile é um PDF encontrado dentro de um .zip (ex.: lista de separação, DANFE).
+type PDFFile struct {
+	Name string
+	Data []byte
+}
+
+// ZipPDFs devolve os PDFs de dentro de um .zip, em ordem alfabética.
+func ZipPDFs(path string) []PDFFile {
+	if !strings.EqualFold(filepath.Ext(path), ".zip") {
+		return nil
+	}
+	r, err := zip.OpenReader(path)
+	if err != nil {
+		return nil
+	}
+	defer r.Close()
+	var out []PDFFile
+	for _, f := range r.File {
+		if f.FileInfo().IsDir() || strings.Contains(f.Name, "__MACOSX") || !strings.EqualFold(filepath.Ext(f.Name), ".pdf") || f.UncompressedSize64 > maxFileSize {
+			continue
+		}
+		rc, err := f.Open()
+		if err != nil {
+			continue
+		}
+		data, err := io.ReadAll(io.LimitReader(rc, maxFileSize))
+		rc.Close()
+		if err == nil && len(data) > 4 && string(data[:4]) == "%PDF" {
+			out = append(out, PDFFile{Name: filepath.Base(f.Name), Data: data})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}

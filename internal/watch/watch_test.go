@@ -42,3 +42,27 @@ func TestWatchFolder(t *testing.T) {
 		t.Fatal("arquivo de outro tipo não deveria ser mexido")
 	}
 }
+
+// Arquivos que já estavam na pasta: Pending lista e SetAside move para "ignorados" sem apagar.
+func TestPendingAndSetAside(t *testing.T) {
+	dir := t.TempDir()
+	for _, n := range []string{"a.zpl", "b.zip", "nota.pdf", ".oculto.zpl"} {
+		os.WriteFile(filepath.Join(dir, n), []byte("^XA^XZ"), 0o644)
+	}
+	if got := Pending(dir); len(got) != 2 {
+		t.Fatalf("esperava 2 pendentes (a.zpl, b.zip), veio %v", got)
+	}
+	n, err := SetAside(dir)
+	if err != nil || n != 2 {
+		t.Fatalf("SetAside: %d %v", n, err)
+	}
+	if len(Pending(dir)) != 0 {
+		t.Fatal("ainda há pendentes")
+	}
+	if _, err := os.Stat(filepath.Join(dir, IgnoredDir, "a.zpl")); err != nil {
+		t.Fatal("a.zpl devia estar em ignorados")
+	}
+	if _, err := os.Stat(filepath.Join(dir, "nota.pdf")); err != nil {
+		t.Fatal("arquivos que não são de etiqueta ficam onde estão")
+	}
+}
