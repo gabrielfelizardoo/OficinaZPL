@@ -160,7 +160,8 @@ func (p *Writer) Add(key string, img image.Image) error {
 	return p.err
 }
 
-// writeImage grava a imagem em tons de cinza, comprimida.
+// writeImage grava a imagem em preto e branco puro (1 bit por ponto), comprimida.
+// É o que a impressora térmica imprime, e deixa o arquivo bem menor que em tons de cinza.
 func (p *Writer) writeImage(img image.Image) (xobj, error) {
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
@@ -168,16 +169,22 @@ func (p *Writer) writeImage(img image.Image) (xobj, error) {
 		return xobj{}, fmt.Errorf("etiqueta vazia")
 	}
 	var buf bytes.Buffer
-	zw, _ := zlib.NewWriterLevel(&buf, zlib.BestSpeed)
-	row := make([]byte, w)
+	zw, _ := zlib.NewWriterLevel(&buf, zlib.BestCompression)
+	row := make([]byte, (w+7)/8)
 	gray, isGray := img.(*image.Gray)
 	for y := 0; y < h; y++ {
-		if isGray {
-			start := (y+b.Min.Y-gray.Rect.Min.Y)*gray.Stride + (b.Min.X - gray.Rect.Min.X)
-			copy(row, gray.Pix[start:start+w])
-		} else {
-			for x := 0; x < w; x++ {
-				row[x] = color.GrayModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.Gray).Y
+		for i := range row {
+			row[i] = 0
+		}
+		for x := 0; x < w; x++ {
+			var v uint8
+			if isGray {
+				v = gray.Pix[(y+b.Min.Y-gray.Rect.Min.Y)*gray.Stride+(x+b.Min.X-gray.Rect.Min.X)]
+			} else {
+				v = color.GrayModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.Gray).Y
+			}
+			if v >= 128 { // 1 = branco, 0 = preto
+				row[x/8] |= 0x80 >> (x % 8)
 			}
 		}
 		if _, err := zw.Write(row); err != nil {
@@ -188,7 +195,7 @@ func (p *Writer) writeImage(img image.Image) (xobj, error) {
 		return xobj{}, err
 	}
 	num := p.newObj()
-	p.stream(num, fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode", w, h), buf.Bytes())
+	p.stream(num, fmt.Sprintf("/Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 1 /Filter /FlateDecode", w, h), buf.Bytes())
 	return xobj{num: num, wMM: float64(w) / zpl.DotsPerMM, hMM: float64(h) / zpl.DotsPerMM, resourceID: "I" + strconv.Itoa(num)}, p.err
 }
 

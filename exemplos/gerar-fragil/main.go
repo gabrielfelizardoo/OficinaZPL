@@ -110,19 +110,42 @@ func titulo() graphic.Mono {
 		panic(err)
 	}
 	text := "FRÁGIL"
-	for size := 240.0; size > 40; size -= 2 {
+	for size := 260.0; size > 40; size -= 2 {
 		face, _ := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
 		b, _ := font.BoundString(face, text)
-		tw, th := (b.Max.X - b.Min.X).Ceil(), (b.Max.Y - b.Min.Y).Ceil()
-		if tw > 640-2*grossura || th > 180-2*grossura {
+		// centraliza pelas maiúsculas (sem o acento), que é o que o olho percebe como o meio
+		caps, _ := font.BoundString(face, "FRAGIL")
+		tw, ch := (b.Max.X - b.Min.X).Ceil(), (caps.Max.Y - caps.Min.Y).Ceil()
+		if tw > 660-2*grossura || ch > 150-2*grossura {
 			continue
 		}
-		d := &font.Drawer{Dst: img, Src: image.NewUniform(color.White), Face: face}
-		d.Dot = fixed.P((w-tw)/2-b.Min.X.Floor(), (h-th)/2-b.Min.Y.Floor())
+		// mede onde as maiúsculas caíram de verdade e corrige a posição
+		origin := fixed.P((w-tw)/2-b.Min.X.Floor(), (h-ch)/2-caps.Min.Y.Floor())
+		probe := image.NewGray(image.Rect(0, 0, w, h))
+		pd := &font.Drawer{Dst: probe, Src: image.NewUniform(color.White), Face: face, Dot: origin}
+		pd.DrawString("FRAGIL")
+		x0, y0, x1, y1 := inkBox(probe)
+		origin = origin.Add(fixed.P((w-(x1-x0))/2-x0, (h-(y1-y0))/2-y0))
+		d := &font.Drawer{Dst: img, Src: image.NewUniform(color.White), Face: face, Dot: origin}
 		d.DrawString(text)
 		break
 	}
 	return engrossar(graphic.ToMono(img, 128, false), grossura)
+}
+
+// inkBox devolve o retângulo com tinta (pixels claros) da imagem.
+func inkBox(g *image.Gray) (x0, y0, x1, y1 int) {
+	b := g.Bounds()
+	x0, y0, x1, y1 = b.Max.X, b.Max.Y, 0, 0
+	for y := b.Min.Y; y < b.Max.Y; y++ {
+		for x := b.Min.X; x < b.Max.X; x++ {
+			if g.GrayAt(x, y).Y >= 128 {
+				x0, y0 = min(x0, x), min(y0, y)
+				x1, y1 = max(x1, x+1), max(y1, y+1)
+			}
+		}
+	}
+	return
 }
 
 // Quanto o traço das letras do título é engrossado (em pontos, de cada lado).

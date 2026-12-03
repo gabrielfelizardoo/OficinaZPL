@@ -4,6 +4,7 @@ import (
 	_ "embed"
 	"os/exec"
 	goruntime "runtime"
+	"strings"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -11,16 +12,36 @@ import (
 //go:embed exemplos/aviso-fragil-100x150.zpl
 var fragil100x150 string
 
+const fragilName = "FRÁGIL – 10 x 15"
+
 // seedLibrary coloca as etiquetas prontas na biblioteca uma única vez (também para quem já usava o app).
-// Se a pessoa apagar depois, elas não voltam.
+// Se a pessoa apagar depois, elas não voltam. Quando o desenho de uma etiqueta pronta melhora, a
+// versão antiga é trocada pela nova, desde que a pessoa não tenha editado a etiqueta.
 func (a *App) seedLibrary() {
-	const seedVersion = 1
+	const seedVersion = 2
 	if a.settings.Seeded >= seedVersion {
 		return
 	}
-	_, _ = a.lib.Add("FRÁGIL – 10 x 15", []string{"aviso", "frágil", "envio"}, fragil100x150, 100, 150, 1, 0)
+	found := false
+	for _, it := range a.lib.Items() {
+		if it.Name != fragilName {
+			continue
+		}
+		found = true
+		if isOldFragil(it.Raw) {
+			_, _ = a.lib.UpdateContent(it.ID, fragil100x150)
+		}
+	}
+	if !found && a.settings.Seeded < 1 {
+		_, _ = a.lib.Add(fragilName, []string{"aviso", "frágil", "envio"}, fragil100x150, 100, 150, 1, 0)
+	}
 	a.settings.Seeded = seedVersion
 	_ = a.store.SaveSettings(a.settings)
+}
+
+// isOldFragil reconhece a primeira versão da etiqueta FRÁGIL (setas de linha e título na fonte da impressora).
+func isOldFragil(raw string) bool {
+	return strings.Contains(raw, "^FDFRÁGIL^FS") && strings.Contains(raw, "^GD60,60,14,B,R") && !strings.Contains(raw, "^GFA")
 }
 
 // BackupStatus informa onde estão as cópias de segurança e se algo foi recuperado ao abrir.
