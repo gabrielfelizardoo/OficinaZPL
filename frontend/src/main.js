@@ -4,6 +4,7 @@ import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
 import { initDesigner } from './designer.js';
 import { initStation } from './station.js';
 import { initConfig } from './config.js';
+import { initUpdate } from './update.js';
 import { importPDF } from './pdfimport.js';
 import { t, initI18n } from './i18n.js';
 
@@ -689,6 +690,7 @@ const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confir
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);
+initUpdate(helpers);
 
 // ---------- início ----------
 (async () => {

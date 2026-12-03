@@ -19,6 +19,8 @@ export function CandidateThumb(arg1:string,arg2:number):Promise<string>;
 
 export function Candidates(arg1:string,arg2:Array<number>):Promise<Array<main.Candidate>>;
 
+export function CheckUpdate(arg1:boolean):Promise<main.UpdateInfo>;
+
 export function ChooseFiles():Promise<main.Result>;
 
 export function ChoosePaths():Promise<Array<string>>;
@@ -56,6 +58,8 @@ export function GetWatchStatus():Promise<main.WatchStatus>;
 export function History():Promise<Array<main.HistoryView>>;
 
 export function ImportLibrary():Promise<main.Result>;
+
+export function InstallUpdate():Promise<main.Result>;
 
 export function ItemFields(arg1:string):Promise<Array<zpl.EditField>>;
 
@@ -122,6 +126,8 @@ export function SetPrinterLanguage(arg1:string,arg2:string,arg3:boolean,arg4:num
 export function SetServer(arg1:boolean,arg2:number,arg3:string):Promise<main.Result>;
 
 export function SetStationQty(arg1:number):Promise<void>;
+
+export function SetUpdatesOff(arg1:boolean):Promise<main.Result>;
 
 export function SetWatch(arg1:boolean,arg2:string):Promise<main.Result>;
 

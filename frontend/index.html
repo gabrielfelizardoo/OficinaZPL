@@ -23,6 +23,13 @@
             <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras">⟳</button>
         </div>
     </header>
+    <div id="update-bar" class="update-bar hidden" role="status">
+        <span id="update-text"></span>
+        <span id="update-reason" class="small"></span>
+        <span class="grow"></span>
+        <button id="update-go" class="primary">Atualizar agora</button>
+        <button id="update-later" class="ghost">Depois</button>
+    </div>
 
     <div class="layout">
         <main class="content">
@@ -196,6 +203,14 @@
                         <label class="check-row"><input type="checkbox" id="cfg-srv-on"> Ligar servidor</label>
                         <div id="cfg-srv-info"></div>
                         <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão não é criptografada: use só em rede de confiança e com PIN.</p>
+                    </div>
+                    <div class="card-box">
+                        <h3>Atualizações</h3>
+                        <p id="cfg-upd-version" class="small muted"></p>
+                        <label class="check-row"><input type="checkbox" id="cfg-upd-on" checked> Procurar versões novas ao abrir</label>
+                        <div class="btn-row"><button id="cfg-upd-check">Procurar agora</button></div>
+                        <p id="cfg-upd-status" class="small muted"></p>
+                        <p class="hint">Cada versão é assinada: o app só instala o que veio da OficinaZPL. Nenhum dado seu ou das etiquetas é enviado. A atualização nunca acontece no meio de uma impressão.</p>
                     </div>
                     <div class="card-box">
                         <h3>Cópia de segurança</h3>

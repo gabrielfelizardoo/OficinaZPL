@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -26,6 +27,7 @@ import (
 	"github.com/gabrielfelizardoo/oficinazpl/internal/server"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/sheet"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/update"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/watch"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
@@ -65,6 +67,9 @@ type App struct {
 	srv        *server.Server
 	pendingPDF []string
 	sheet      *sheet.Table
+	// printing conta impressões em andamento (a atualização espera elas terminarem).
+	printing atomic.Int32
+	release  *update.Release
 }
 
 func NewApp() *App {
@@ -1320,6 +1325,8 @@ func (a *App) DesignZPL(d designer.Design, qty int, v designer.Values) Result {
 
 // deliver envia os dados para a impressora, convertendo de ZPL para TSPL/EPL quando ela não fala ZPL.
 func (a *App) deliver(queue, title string, data []byte) error {
+	a.printing.Add(1)
+	defer a.printing.Add(-1)
 	a.mu.Lock()
 	lang := a.settings.Languages[queue]
 	var np *store.NetPrinter

@@ -51,6 +51,8 @@ input[type=number] { width: 80px; }
 .printer select { max-width: 240px; }
 
 /* Corpo */
+.update-bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--accent-soft); border-bottom: 1px solid #c9dafc; font-weight: 600; }
+.update-bar .small { font-weight: 400; color: var(--muted); }
 .layout { flex: 1; display: flex; min-height: 0; }
 .content { flex: 1; overflow: auto; padding: 16px; min-width: 0; }
 .side { width: 290px; flex-shrink: 0; overflow: auto; padding: 14px 16px; background: var(--panel); border-left: 1px solid var(--line); }

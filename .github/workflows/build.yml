@@ -99,14 +99,57 @@ jobs:
           name: OficinaZPL-${{ matrix.name }}
           path: OficinaZPL-${{ matrix.name }}*
 
+  # Teste de verdade da atualização automática em cada sistema: uma versão antiga se troca
+  # sozinha por uma nova servida localmente (chave de teste; a chave oficial não é usada aqui).
+  atualizacao:
+    needs: testes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            cenario: mac
+          - os: ubuntu-22.04
+            cenario: linux
+          - os: windows-latest
+            cenario: windows-portatil
+          - os: windows-latest
+            cenario: windows-instalado
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Dependências do Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+      - name: NSIS (instalador do Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\NSIS"
+      - name: Instalar Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+      - name: Testar a atualização
+        shell: bash
+        run: tools/teste-atualizacao.sh ${{ matrix.cenario }}
+
   # Um único passo cria a versão: assim as notas não se repetem e cada arquivo
   # aparece com o nome do sistema (o nome do arquivo, e portanto o link, não muda).
   publicar:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: compilar
+    needs: [compilar, atualizacao]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
       - uses: actions/download-artifact@v4
         with:
           path: dist
@@ -114,10 +157,14 @@ jobs:
       - name: Criar a versão
         env:
           GH_TOKEN: ${{ github.token }}
+          OZPL_ASSINATURA: ${{ secrets.OZPL_ASSINATURA }}
         run: |
           ls -l dist
+          # dados da atualização automática, assinados com a chave que só existe neste segredo
+          OZPL_ASSINATURA="$OZPL_ASSINATURA" go run ./tools/assinar manifesto "$GITHUB_REF_NAME" dist/OficinaZPL-* > dist/atualizacao.json
           gh release create "$GITHUB_REF_NAME" --title "OficinaZPL $GITHUB_REF_NAME" --notes-file .github/release-notes.md \
             "dist/OficinaZPL-windows-amd64-installer.exe#Windows – instalador (.exe)" \
             "dist/OficinaZPL-windows-amd64-portatil.zip#Windows – portátil, sem instalar (.zip)" \
             "dist/OficinaZPL-macos-universal.zip#Mac – Intel e Apple Silicon (.zip)" \
-            "dist/OficinaZPL-linux-amd64.tar.gz#Linux – Ubuntu, Mint, Debian (.tar.gz)"
+            "dist/OficinaZPL-linux-amd64.tar.gz#Linux – Ubuntu, Mint, Debian (.tar.gz)" \
+            "dist/atualizacao.json#Dados da atualização automática (assinados)"

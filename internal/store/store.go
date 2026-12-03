@@ -45,6 +45,8 @@ type Settings struct {
 	StationQty int `json:"stationQty"`
 	// Seeded marca até qual pacote de etiquetas prontas já foi colocado na biblioteca.
 	Seeded int `json:"seeded,omitempty"`
+	// UpdatesOff desliga a procura de versões novas ao abrir o app.
+	UpdatesOff bool `json:"updatesOff,omitempty"`
 }
 
 // NetPrinter é uma impressora acessada direto pela rede.

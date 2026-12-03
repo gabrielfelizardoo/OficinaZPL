@@ -9,12 +9,27 @@ import (
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
 	"github.com/wailsapp/wails/v2/pkg/options/linux"
 	"github.com/wailsapp/wails/v2/pkg/options/mac"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/update"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	// Modos sem janela usados pelo teste de atualização da compilação do GitHub.
+	if len(os.Args) >= 4 && os.Args[1] == "--autoteste-atualizacao" {
+		os.Exit(selfTestUpdate(os.Args[2], os.Args[3]))
+	}
+	if len(os.Args) >= 3 && os.Args[1] == "--autoteste-confirmar" {
+		update.WaitForPrevious()
+		_ = os.WriteFile(os.Args[2], []byte(Version), 0o644)
+		os.Exit(0)
+	}
+	// Aberto por uma atualização: espera a versão anterior fechar e limpa o que sobrou.
+	update.WaitForPrevious()
+	update.Cleanup(updateCacheDir())
+
 	app := NewApp()
 
 	// Arquivos passados ao abrir o app ("Abrir com" no Windows e no Linux).

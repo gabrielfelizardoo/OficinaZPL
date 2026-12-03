@@ -596,6 +596,30 @@ export namespace main {
 	        this.rows = source["rows"];
 	    }
 	}
+	export class UpdateInfo {
+	    current: string;
+	    available: boolean;
+	    version: string;
+	    canInstall: boolean;
+	    reason: string;
+	    error: string;
+	    off: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new UpdateInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.current = source["current"];
+	        this.available = source["available"];
+	        this.version = source["version"];
+	        this.canInstall = source["canInstall"];
+	        this.reason = source["reason"];
+	        this.error = source["error"];
+	        this.off = source["off"];
+	    }
+	}
 	export class WatchStatus {
 	    enabled: boolean;
 	    dir: string;
@@ -710,6 +734,7 @@ export namespace store {
 	    language: string;
 	    stationQty: number;
 	    seeded?: number;
+	    updatesOff?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -736,6 +761,7 @@ export namespace store {
 	        this.language = source["language"];
 	        this.stationQty = source["stationQty"];
 	        this.seeded = source["seeded"];
+	        this.updatesOff = source["updatesOff"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

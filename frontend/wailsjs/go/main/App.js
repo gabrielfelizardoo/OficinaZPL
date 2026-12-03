@@ -30,6 +30,10 @@ export function Candidates(arg1, arg2) {
   return window['go']['main']['App']['Candidates'](arg1, arg2);
 }
 
+export function CheckUpdate(arg1) {
+  return window['go']['main']['App']['CheckUpdate'](arg1);
+}
+
 export function ChooseFiles() {
   return window['go']['main']['App']['ChooseFiles']();
 }
@@ -104,6 +108,10 @@ export function History() {
 
 export function ImportLibrary() {
   return window['go']['main']['App']['ImportLibrary']();
+}
+
+export function InstallUpdate() {
+  return window['go']['main']['App']['InstallUpdate']();
 }
 
 export function ItemFields(arg1) {
@@ -236,6 +244,10 @@ export function SetServer(arg1, arg2, arg3) {
 
 export function SetStationQty(arg1) {
   return window['go']['main']['App']['SetStationQty'](arg1);
+}
+
+export function SetUpdatesOff(arg1) {
+  return window['go']['main']['App']['SetUpdatesOff'](arg1);
 }
 
 export function SetWatch(arg1, arg2) {
