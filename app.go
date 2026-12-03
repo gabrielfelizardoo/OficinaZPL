@@ -697,6 +697,69 @@ func (a *App) UpdateItem(id, name, tags string) Result {
 	return ok("Etiqueta atualizada.")
 }
 
+// ---------- biblioteca: editar textos ----------
+
+// ItemFields lista os elementos da etiqueta salva (textos editáveis e códigos bloqueados).
+func (a *App) ItemFields(id string) ([]zpl.EditField, error) {
+	it, found := a.lib.Get(id)
+	if !found {
+		return nil, errors.New("etiqueta não encontrada")
+	}
+	return zpl.Fields(it.Raw), nil
+}
+
+func (a *App) editedRaw(id string, values map[int]string) (library.Item, string, error) {
+	it, found := a.lib.Get(id)
+	if !found {
+		return it, "", errors.New("etiqueta não encontrada")
+	}
+	raw, err := zpl.SetTexts(it.Raw, values)
+	return it, raw, err
+}
+
+// PreviewEdit desenha a etiqueta com os textos novos, sem salvar.
+func (a *App) PreviewEdit(id string, values map[int]string) (string, error) {
+	it, raw, err := a.editedRaw(id, values)
+	if err != nil {
+		return "", err
+	}
+	a.sem <- struct{}{}
+	defer func() { <-a.sem }()
+	img, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Size: itemSize(it.WidthMM, it.HeightMM)}})
+	if err != nil {
+		return "", err
+	}
+	data, err := render.PNG(render.Thumbnail(img, 640))
+	if err != nil {
+		return "", err
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+// SaveEdit grava os textos novos: na própria etiqueta ou como uma etiqueta nova (variação).
+func (a *App) SaveEdit(id string, values map[int]string, name, tags string, asNew bool) Result {
+	it, raw, err := a.editedRaw(id, values)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if asNew {
+		nw, err := a.lib.Add(name, []string{tags}, raw, it.WidthMM, it.HeightMM, it.Columns, it.PitchMM)
+		if err != nil {
+			return fail("%v", err)
+		}
+		return ok("Nova etiqueta salva: %s", nw.Name)
+	}
+	if raw != it.Raw {
+		if _, err := a.lib.UpdateContent(id, raw); err != nil {
+			return fail("%v", err)
+		}
+	}
+	if err := a.lib.Update(id, name, []string{tags}); err != nil {
+		return fail("%v", err)
+	}
+	return ok("Etiqueta atualizada.")
+}
+
 func (a *App) DeleteItem(id string) Result {
 	it, found := a.lib.Get(id)
 	if !found {

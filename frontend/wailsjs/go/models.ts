@@ -291,6 +291,26 @@ export namespace store {
 
 export namespace zpl {
 	
+	export class EditField {
+	    index: number;
+	    kind: string;
+	    text: string;
+	    editable: boolean;
+	    note: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new EditField(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.index = source["index"];
+	        this.kind = source["kind"];
+	        this.text = source["text"];
+	        this.editable = source["editable"];
+	        this.note = source["note"];
+	    }
+	}
 	export class Label {
 	    index: number;
 	    group: number;

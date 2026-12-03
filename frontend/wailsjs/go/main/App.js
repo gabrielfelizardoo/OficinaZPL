@@ -70,6 +70,10 @@ export function ImportLibrary() {
   return window['go']['main']['App']['ImportLibrary']();
 }
 
+export function ItemFields(arg1) {
+  return window['go']['main']['App']['ItemFields'](arg1);
+}
+
 export function LibraryItems() {
   return window['go']['main']['App']['LibraryItems']();
 }
@@ -84,6 +88,10 @@ export function LibraryThumb(arg1, arg2) {
 
 export function OpenFromOS(arg1) {
   return window['go']['main']['App']['OpenFromOS'](arg1);
+}
+
+export function PreviewEdit(arg1, arg2) {
+  return window['go']['main']['App']['PreviewEdit'](arg1, arg2);
 }
 
 export function Print(arg1, arg2) {
@@ -124,6 +132,10 @@ export function Reprint(arg1) {
 
 export function SaveCandidates(arg1) {
   return window['go']['main']['App']['SaveCandidates'](arg1);
+}
+
+export function SaveEdit(arg1, arg2, arg3, arg4, arg5) {
+  return window['go']['main']['App']['SaveEdit'](arg1, arg2, arg3, arg4, arg5);
 }
 
 export function SaveSettings(arg1) {

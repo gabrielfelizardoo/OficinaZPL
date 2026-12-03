@@ -149,6 +149,26 @@ func (l *Library) Update(id, name string, tags []string) error {
 	return errors.New("etiqueta não encontrada")
 }
 
+// UpdateContent troca o ZPL de uma etiqueta (edição de textos), recusando se ficar igual a outra.
+func (l *Library) UpdateContent(id, raw string) (Item, error) {
+	key := zpl.ContentKey(raw)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, it := range l.items {
+		if it.Key == key && it.ID != id {
+			return Item{}, ErrDuplicate{Existing: it}
+		}
+	}
+	for i := range l.items {
+		if l.items[i].ID == id {
+			l.items[i].Raw = raw
+			l.items[i].Key = key
+			return l.items[i], l.saveLocked()
+		}
+	}
+	return Item{}, errors.New("etiqueta não encontrada")
+}
+
 // Delete apaga uma etiqueta salva.
 func (l *Library) Delete(id string) error {
 	l.mu.Lock()

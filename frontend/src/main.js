@@ -439,7 +439,7 @@ function renderLibrary() {
         <input type="number" min="1" value="1" class="qty" title="Quantidade">
         <button data-a="add" class="primary">Adicionar</button>
         <span class="grow"></span>
-        <button data-a="edit" class="ghost" title="Editar nome e tags">✎</button>
+        <button data-a="edit" class="ghost" title="Editar nome, tags e textos">✎</button>
         <button data-a="del" class="ghost danger" title="Excluir da biblioteca">🗑</button>
       </div>
     </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
@@ -474,21 +474,72 @@ $('#lib-grid').addEventListener('click', async (e) => {
     showResult(await App.DeleteItem(it.id));
     await loadLibrary();
   }
-  if (btn.dataset.a === 'edit') {
-    const box = openModal(`<div class="modal-head"><h2>Editar etiqueta</h2></div>
-      <div class="modal-body form">
-        <label>Nome<input id="ed-name" value="${esc(it.name)}"></label>
-        <label>Tags (separe por vírgula)<input id="ed-tags" value="${esc(it.tags.join(', '))}"></label>
-      </div>
-      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="s" class="primary">Salvar</button></div>`, 'small');
-    box.querySelector('[data-a=c]').onclick = closeModal;
-    box.querySelector('[data-a=s]').onclick = async () => {
-      const r = await App.UpdateItem(it.id, box.querySelector('#ed-name').value, box.querySelector('#ed-tags').value);
-      showResult(r);
-      if (r.ok) { closeModal(); loadLibrary(); }
-    };
-  }
+  if (btn.dataset.a === 'edit') openEditor(it);
 });
+
+// Editor: textos editáveis, códigos de barras e QR travados, prévia ao vivo.
+async function openEditor(it) {
+  let fields;
+  try { fields = await App.ItemFields(it.id); } catch (err) { toast(String(err), 'error'); return; }
+  const lockLabel = { codigo: 'Código de barras', qr: 'QR code', 'codigo-texto': 'Número do código' };
+  let n = 0;
+  const rows = fields.map((f) => {
+    if (f.editable) {
+      n++;
+      return `<label>Texto ${n}<input class="ed-field" data-i="${f.index}" placeholder="(vazio)"></label>`;
+    }
+    return `<div class="locked" title="${esc(f.note)}"><span class="lock">🔒 ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
+  }).join('');
+  const box = openModal(`
+    <div class="modal-head"><h2>Editar etiqueta</h2>
+      <p>Só os textos podem mudar. Códigos de barras, QR codes, posições e imagens continuam iguais.</p></div>
+    <div class="modal-body edit-layout">
+      <div class="edit-preview"><div id="ed-img" class="muted">desenhando…</div><div id="ed-err" class="dup small"></div></div>
+      <div class="form">
+        <label>Nome<input id="ed-name"></label>
+        <label>Tags (separe por vírgula)<input id="ed-tags"></label>
+        <h4>Campos da etiqueta</h4>
+        ${rows || '<p class="muted small">Esta etiqueta não tem textos editáveis.</p>'}
+      </div>
+    </div>
+    <div class="modal-foot">
+      <button data-a="c">Cancelar</button>
+      <button data-a="new" title="Mantém a original e cria outra com estes textos">Salvar como nova</button>
+      <button data-a="s" class="primary">Salvar alterações</button>
+    </div>`);
+  box.querySelector('#ed-name').value = it.name;
+  box.querySelector('#ed-tags').value = it.tags.join(', ');
+  box.querySelectorAll('.ed-field').forEach((input) => {
+    const f = fields.find((x) => x.index === parseInt(input.dataset.i));
+    input.value = f.text;
+  });
+  const values = () => Object.fromEntries([...box.querySelectorAll('.ed-field')].map((i) => [i.dataset.i, i.value]));
+  let timer;
+  const refresh = () => {
+    clearTimeout(timer);
+    timer = setTimeout(async () => {
+      try {
+        const src = await App.PreviewEdit(it.id, values());
+        box.querySelector('#ed-img').innerHTML = `<img src="${src}" alt="">`;
+        box.querySelector('#ed-err').textContent = '';
+      } catch (err) {
+        box.querySelector('#ed-err').textContent = '⚠ ' + String(err);
+      }
+    }, 250);
+  };
+  box.querySelectorAll('.ed-field').forEach((i) => i.addEventListener('input', refresh));
+  refresh();
+  const save = async (asNew) => {
+    let name = box.querySelector('#ed-name').value.trim();
+    if (asNew && name === it.name) name += ' (variação)';
+    const r = await App.SaveEdit(it.id, values(), name, box.querySelector('#ed-tags').value, asNew);
+    showResult(r);
+    if (r.ok) { closeModal(); loadLibrary(); }
+  };
+  box.querySelector('[data-a=c]').onclick = closeModal;
+  box.querySelector('[data-a=s]').onclick = () => save(false);
+  box.querySelector('[data-a=new]').onclick = () => save(true);
+}
 
 let queueTimer;
 function updateQueue() {

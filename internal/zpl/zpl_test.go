@@ -121,3 +121,49 @@ func TestRealFile(t *testing.T) {
 	}
 	t.Logf("%d linhas, colunas=%+v, %d etiquetas, %d diferentes", len(doc.Labels), cols, units, len(unique))
 }
+
+func TestFieldsAndEdit(t *testing.T) {
+	doc := Parse(row("AAA111", "Caneca Azul", "EX_2DA"))
+	unit := Split(doc.Labels[0].Raw, GuessColumns(doc.Labels, nil))[0].Raw
+	fields := Fields(unit)
+	kinds := map[FieldKind]int{}
+	var nameIdx = -1
+	for _, f := range fields {
+		kinds[f.Kind]++
+		if f.Text == "Caneca Azul" {
+			nameIdx = f.Index
+			if !f.Editable {
+				t.Fatal("o nome deveria ser editável")
+			}
+		}
+		if (f.Kind == KindBarcode || f.Kind == KindBarcodeTxt) && f.Editable {
+			t.Fatalf("código de barras não pode ser editável: %+v", f)
+		}
+	}
+	if kinds[KindBarcode] != 1 || kinds[KindBarcodeTxt] != 1 || nameIdx < 0 {
+		t.Fatalf("classificação errada: %+v", fields)
+	}
+	edited, err := SetTexts(unit, map[int]string{nameIdx: "Caneca Rosa Ç", 0: "HACK"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(edited, "Caneca Rosa _C3_87") {
+		t.Fatalf("acento deveria ir em hexadecimal: %s", edited)
+	}
+	if strings.Contains(edited, "HACK") || !strings.Contains(edited, "^FDAAA111") {
+		t.Fatal("o código de barras não pode mudar")
+	}
+	if ContentKey(edited) == ContentKey(unit) {
+		t.Fatal("etiqueta editada deveria ter outra chave")
+	}
+	// Sem ^CI28 não aceita acento
+	plain := "^XA^FO10,10^A0N,30,30^FDTexto^FS^XZ"
+	if _, err := SetTexts(plain, map[int]string{0: "Ação"}); err != ErrNoAccents {
+		t.Fatalf("esperava erro de acento, veio %v", err)
+	}
+	qr := "^XA^CI28^FO10,10^BQN,2,5^FDQA,https://exemplo.com^FS^FO10,200^A0N,30,30^FDLeia o QR^FS^XZ"
+	f := Fields(qr)
+	if f[0].Kind != KindQR || f[0].Editable || f[0].Text != "https://exemplo.com" || !f[1].Editable {
+		t.Fatalf("QR mal classificado: %+v", f)
+	}
+}
