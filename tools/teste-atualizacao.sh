@@ -51,8 +51,10 @@ case "$cenario" in
     cp build/bin/*installer*.exe "$tmp/srv/OficinaZPL-windows-amd64-installer.exe"
     compilar 0.0.1 -platform windows/amd64 -nsis
     cp build/bin/*installer*.exe "$tmp/antigo-installer.exe"
-    "$tmp/antigo-installer.exe" /S
-    sleep 5
+    # instala a versão antiga em modo silencioso (com limite de tempo e diagnóstico se travar)
+    reg query "HKLM\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}" //v pv || echo "WebView2 (máquina): chave não encontrada"
+    instalador_win="$(cygpath -w "$tmp/antigo-installer.exe")"
+    powershell.exe -NoProfile -Command "\$p = Start-Process -FilePath '$instalador_win' -ArgumentList '/S' -PassThru; if (-not \$p.WaitForExit(240000)) { Get-Process | Sort-Object StartTime -ErrorAction SilentlyContinue | Select-Object -Last 12 Name,Id,StartTime | Format-Table | Out-String | Write-Host; exit 1 }; Write-Host ('instalador terminou: ' + \$p.ExitCode)"
     exe="/c/Program Files/OficinaZPL/OficinaZPL/OficinaZPL.exe"
     test -f "$exe"
     ;;

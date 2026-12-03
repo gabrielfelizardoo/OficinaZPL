@@ -103,6 +103,7 @@ jobs:
   # sozinha por uma nova servida localmente (chave de teste; a chave oficial não é usada aqui).
   atualizacao:
     needs: testes
+    timeout-minutes: 25
     strategy:
       fail-fast: false
       matrix:
