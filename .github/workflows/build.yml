@@ -54,7 +54,10 @@ jobs:
 
       - name: NSIS (instalador do Windows)
         if: runner.os == 'Windows'
-        run: choco install nsis -y
+        shell: pwsh
+        run: |
+          choco install nsis -y
+          Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\NSIS"
 
       - name: Instalar Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
