@@ -1,0 +1,161 @@
+// Package store guarda as preferências e o histórico de impressões na pasta de configuração do usuário.
+package store
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
+)
+
+// Settings são as preferências da tela.
+type Settings struct {
+	Printer   string            `json:"printer"`
+	Preset    string            `json:"preset"` // auto, envio, duas, uma, personalizado
+	CustomW   float64           `json:"customW"`
+	CustomH   float64           `json:"customH"`
+	CustomCol int               `json:"customCol"`
+	UpMM      float64           `json:"upMM"`
+	RightMM   float64           `json:"rightMM"`
+	Separator zpl.SeparatorMode `json:"separator"`
+	PDF       pdf.Layout        `json:"pdf"`
+}
+
+// Size converte o tamanho escolhido. nil = usar o do arquivo (ou automático).
+func (s Settings) Size() *zpl.Size {
+	switch s.Preset {
+	case "envio":
+		return &zpl.Size{WidthMM: 100, HeightMM: 150, Columns: 1}
+	case "duas":
+		return &zpl.Size{WidthMM: 85, HeightMM: 25, Columns: 2, PitchMM: 41.25}
+	case "uma":
+		return &zpl.Size{WidthMM: 40, HeightMM: 25, Columns: 1}
+	case "personalizado":
+		w, h, c := s.CustomW, s.CustomH, s.CustomCol
+		if w < 10 {
+			w = 10
+		}
+		if h < 5 {
+			h = 5
+		}
+		if c < 1 {
+			c = 1
+		}
+		return &zpl.Size{WidthMM: w, HeightMM: h, Columns: c}
+	}
+	return nil
+}
+
+// Adjust monta os ajustes aplicados às etiquetas.
+func (s Settings) Adjust() zpl.Adjust {
+	return zpl.Adjust{Size: s.Size(), UpMM: s.UpMM, RightMM: s.RightMM}
+}
+
+func defaults() Settings {
+	return Settings{Preset: "auto", CustomW: 100, CustomH: 150, CustomCol: 1, Separator: zpl.SeparatorNone,
+		PDF: pdf.Layout{Mode: "etiqueta", WidthMM: 100, HeightMM: 150}}
+}
+
+// HistoryItem é uma impressão feita.
+type HistoryItem struct {
+	ID      string    `json:"id"`
+	Date    time.Time `json:"date"`
+	Name    string    `json:"name"`
+	Labels  int       `json:"labels"`
+	Copies  int       `json:"copies"`
+	Printer string    `json:"printer"`
+}
+
+// Store lê e grava os dados em disco.
+type Store struct {
+	mu      sync.Mutex
+	dir     string
+	history []HistoryItem
+}
+
+const maxHistory = 200
+
+// Open usa a pasta de configuração do sistema (ex.: ~/Library/Application Support/OficinaZPL).
+func Open() *Store {
+	base, err := os.UserConfigDir()
+	if err != nil {
+		base = os.TempDir()
+	}
+	dir := filepath.Join(base, "OficinaZPL")
+	_ = os.MkdirAll(filepath.Join(dir, "historico"), 0o755)
+	s := &Store{dir: dir}
+	if data, err := os.ReadFile(filepath.Join(dir, "historico.json")); err == nil {
+		_ = json.Unmarshal(data, &s.history)
+	}
+	return s
+}
+
+func (s *Store) LoadSettings() Settings {
+	st := defaults()
+	if data, err := os.ReadFile(filepath.Join(s.dir, "preferencias.json")); err == nil {
+		_ = json.Unmarshal(data, &st)
+	}
+	return st
+}
+
+func (s *Store) SaveSettings(st Settings) error {
+	data, _ := json.MarshalIndent(st, "", "  ")
+	return os.WriteFile(filepath.Join(s.dir, "preferencias.json"), data, 0o644)
+}
+
+func (s *Store) History() []HistoryItem {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]HistoryItem{}, s.history...)
+}
+
+func (s *Store) jobPath(id string) string { return filepath.Join(s.dir, "historico", id+".zpl") }
+
+// AddHistory grava o conteúdo enviado para permitir reimprimir.
+func (s *Store) AddHistory(item HistoryItem, data []byte) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_ = os.WriteFile(s.jobPath(item.ID), data, 0o644)
+	s.history = append([]HistoryItem{item}, s.history...)
+	for len(s.history) > maxHistory {
+		old := s.history[len(s.history)-1]
+		_ = os.Remove(s.jobPath(old.ID))
+		s.history = s.history[:len(s.history)-1]
+	}
+	s.save()
+}
+
+func (s *Store) JobData(id string) ([]byte, error) { return os.ReadFile(s.jobPath(id)) }
+
+func (s *Store) Find(id string) (HistoryItem, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.history {
+		if h.ID == id {
+			return h, true
+		}
+	}
+	return HistoryItem{}, false
+}
+
+func (s *Store) ClearHistory() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.history {
+		_ = os.Remove(s.jobPath(h.ID))
+	}
+	s.history = nil
+	s.save()
+}
+
+func (s *Store) save() {
+	data, _ := json.Marshal(s.history)
+	_ = os.WriteFile(filepath.Join(s.dir, "historico.json"), data, 0o644)
+}
+
+// Dir é a pasta onde ficam os dados do app.
+func (s *Store) Dir() string { return s.dir }

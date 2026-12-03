@@ -1,0 +1,562 @@
+import './style.css';
+import * as App from '../wailsjs/go/main/App';
+import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
+
+// ---------- utilidades ----------
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const mm = (v) => (Math.round(v * 10) / 10).toString().replace('.', ',');
+
+let toastTimer;
+function toast(msg, kind = '') {
+  if (!msg) return;
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'toast ' + kind;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 4500);
+}
+function showResult(r) {
+  if (r && r.message) toast(r.message, r.ok ? 'ok' : 'error');
+}
+
+function openModal(html, cls = '') {
+  const box = $('#modal-box');
+  box.className = 'modal-box ' + cls;
+  box.innerHTML = html;
+  $('#modal').classList.remove('hidden');
+  return box;
+}
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  $('#modal-box').innerHTML = '';
+}
+$('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
+
+function confirmDialog(title, text, okLabel = 'Confirmar', danger = false) {
+  return new Promise((resolve) => {
+    const box = openModal(`
+      <div class="modal-head"><h2>${esc(title)}</h2></div>
+      <div class="modal-body"><p>${esc(text)}</p></div>
+      <div class="modal-foot">
+        <button data-a="no">Cancelar</button>
+        <button data-a="yes" class="${danger ? 'danger-fill' : 'primary'}">${esc(okLabel)}</button>
+      </div>`, 'small');
+    box.querySelector('[data-a=no]').onclick = () => { closeModal(); resolve(false); };
+    box.querySelector('[data-a=yes]').onclick = () => { closeModal(); resolve(true); };
+  });
+}
+
+// ---------- estado ----------
+let settings = null;
+let files = [];               // FileView[]
+const selected = new Map();   // fileId -> Set(index)
+let lastClicked = null;       // {fileId, index}
+let queue = [];               // [{id, name, quantity}]
+let libItems = [];
+let libTag = '';
+
+// ---------- abas ----------
+document.querySelectorAll('.tab').forEach((b) => {
+  b.onclick = () => {
+    document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x === b));
+    document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + b.dataset.tab));
+    $('#actionbar').classList.toggle('hidden', b.dataset.tab !== 'arquivos' || files.length === 0);
+    if (b.dataset.tab === 'biblioteca') loadLibrary();
+    if (b.dataset.tab === 'historico') loadHistory();
+  };
+});
+
+// ---------- impressoras e preferências ----------
+async function loadPrinters() {
+  const list = await App.Printers();
+  settings = await App.GetSettings();
+  const sel = $('#printer');
+  sel.innerHTML = list.length
+    ? list.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')
+    : '<option value="">Nenhuma impressora encontrada</option>';
+  sel.value = settings.printer || '';
+}
+$('#refresh-printers').onclick = loadPrinters;
+$('#printer').onchange = () => { settings.printer = $('#printer').value; save(); };
+
+function fillSettings() {
+  settings.pdf = settings.pdf || { mode: 'etiqueta', widthMM: 100, heightMM: 150 };
+  $('#preset').value = settings.preset || 'auto';
+  $('#custom-w').value = settings.customW;
+  $('#custom-h').value = settings.customH;
+  $('#custom-c').value = settings.customCol || 1;
+  $('#separator').value = settings.separator || 'nenhum';
+  $('#pdf-mode').value = settings.pdf.mode || 'etiqueta';
+  $('#pdf-w').value = settings.pdf.widthMM || 100;
+  $('#pdf-h').value = settings.pdf.heightMM || 150;
+  refreshSettingsUI();
+}
+
+function refreshSettingsUI() {
+  $('#custom-size').classList.toggle('hidden', settings.preset !== 'personalizado');
+  $('#pdf-custom').classList.toggle('hidden', settings.pdf.mode !== 'personalizado');
+  const up = settings.upMM || 0, right = settings.rightMM || 0;
+  $('#up-label').textContent = up === 0 ? 'Altura: sem ajuste' : (up > 0 ? `Subir ${mm(up)} mm` : `Descer ${mm(-up)} mm`);
+  $('#right-label').textContent = right === 0 ? 'Lado: sem ajuste' : (right > 0 ? `${mm(right)} mm p/ direita` : `${mm(-right)} mm p/ esquerda`);
+  $('#reset-adjust').classList.toggle('hidden', up === 0 && right === 0);
+  $('#preset-hint').textContent = settings.preset === 'auto'
+    ? 'Usa o tamanho que vem no arquivo. Se não houver, a prévia mostra só a área com conteúdo.'
+    : 'O tamanho vai junto com cada etiqueta (o do arquivo, se existir, continua valendo).';
+}
+
+let saveTimer;
+function save(redraw = false) {
+  refreshSettingsUI();
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(async () => {
+    await App.SaveSettings(settings);
+    if (redraw) {
+      await reloadFiles();
+      if ($('#tab-biblioteca').classList.contains('active')) updateQueue();
+    } else {
+      updateSummary();
+    }
+  }, 200);
+}
+
+$('#preset').onchange = () => { settings.preset = $('#preset').value; save(true); };
+['custom-w', 'custom-h', 'custom-c'].forEach((id) => {
+  $('#' + id).onchange = () => {
+    settings.customW = parseFloat($('#custom-w').value) || 100;
+    settings.customH = parseFloat($('#custom-h').value) || 150;
+    settings.customCol = parseInt($('#custom-c').value) || 1;
+    save(true);
+  };
+});
+document.querySelectorAll('[data-step]').forEach((b) => {
+  b.onclick = () => {
+    const key = b.dataset.step === 'up' ? 'upMM' : 'rightMM';
+    settings[key] = Math.max(-15, Math.min(15, Math.round(((settings[key] || 0) + parseFloat(b.dataset.delta)) * 10) / 10));
+    save(true);
+  };
+});
+$('#reset-adjust').onclick = () => { settings.upMM = 0; settings.rightMM = 0; save(true); };
+$('#separator').onchange = () => { settings.separator = $('#separator').value; save(); updateQueue(); };
+$('#pdf-mode').onchange = () => { settings.pdf.mode = $('#pdf-mode').value; save(); };
+['pdf-w', 'pdf-h'].forEach((id) => {
+  $('#' + id).onchange = () => {
+    settings.pdf.widthMM = parseFloat($('#pdf-w').value) || 100;
+    settings.pdf.heightMM = parseFloat($('#pdf-h').value) || 150;
+    save();
+  };
+});
+
+$('#tool-test').onclick = async () => showResult(await App.PrintTest());
+$('#tool-feed').onclick = async () => showResult(await App.FeedLabel());
+$('#tool-cal').onclick = async () => showResult(await App.Calibrate());
+
+// ---------- abrir arquivos ----------
+async function afterAdd(res) {
+  showResult(res);
+  await reloadFiles(true);
+}
+$('#choose-files').onclick = async () => afterAdd(await App.ChooseFiles());
+$('#choose-more').onclick = async () => afterAdd(await App.ChooseFiles());
+$('#clear-files').onclick = async () => { await App.ClearFiles(); selected.clear(); await reloadFiles(); };
+
+OnFileDrop((x, y, paths) => {
+  document.body.classList.remove('dragging');
+  if (paths && paths.length) App.AddPaths(paths).then(afterAdd);
+}, false);
+window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
+window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+window.addEventListener('drop', () => document.body.classList.remove('dragging'));
+EventsOn('arquivos', (res) => afterAdd(res));
+
+// ---------- lista de arquivos e grade ----------
+const groupColor = (g) => (g < 0 ? 'transparent' : `hsl(${(g * 67) % 360} 70% 55%)`);
+
+let observer = null;
+function onVisible(entries) {
+  for (const e of entries) {
+    if (!e.isIntersecting) continue;
+    const el = e.target;
+    observer.unobserve(el);
+    App.Thumb(el.dataset.file, parseInt(el.dataset.index), 340)
+      .then((src) => { el.innerHTML = `<img src="${src}" alt="">`; })
+      .catch(() => { el.innerHTML = '<span class="loading">não deu para desenhar</span>'; });
+  }
+}
+
+async function reloadFiles(selectNew = false) {
+  const prev = new Set(files.map((f) => f.id));
+  files = await App.Files();
+  for (const f of files) {
+    if (!selected.has(f.id)) {
+      selected.set(f.id, new Set(selectNew || !prev.has(f.id) ? f.labels.map((l) => l.index) : []));
+    }
+  }
+  for (const id of [...selected.keys()]) if (!files.find((f) => f.id === id)) selected.delete(id);
+  renderFiles();
+}
+
+function renderFiles() {
+  const has = files.length > 0;
+  $('#dropzone').classList.toggle('hidden', has);
+  $('#files-toolbar').classList.toggle('hidden', !has);
+  $('#actionbar').classList.toggle('hidden', !has || !$('#tab-arquivos').classList.contains('active'));
+  if (observer) observer.disconnect();
+  observer = new IntersectionObserver(onVisible, { root: $('.content'), rootMargin: '400px' });
+
+  let n = 0;
+  $('#files').innerHTML = files.map((f) => {
+    const stats = f.columns > 1
+      ? `${f.units} etiquetas em ${f.rows} linhas · ${f.unique} diferente(s) · ${f.columns} colunas`
+      : `${f.rows} etiqueta(s) · ${f.unique} diferente(s)`;
+    const seps = f.labels.filter((l) => l.isSeparator).length;
+    const cards = f.labels.map((l) => {
+      n++;
+      const sel = selected.get(f.id)?.has(l.index);
+      const title = l.isSeparator ? 'Separador' : (l.sku ? 'SKU ' + l.sku : l.title);
+      return `<div class="card${sel ? ' selected' : ''}" data-file="${f.id}" data-index="${l.index}" data-n="${n}" title="${esc(l.title)}">
+        <div class="check">${sel ? '✓' : ''}</div>
+        <div class="thumb" data-file="${f.id}" data-index="${l.index}"><span class="loading">carregando…</span></div>
+        <div class="meta"><span class="num">${n}</span><span class="title">${esc(title)}</span></div>
+        <div class="stripe" style="background:${groupColor(l.group)}"></div>
+      </div>`;
+    }).join('');
+    return `<section class="file" data-file="${f.id}">
+      <div class="file-head">
+        <span class="file-name" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span class="file-stats">${stats}</span>
+        ${seps ? `<span class="badge">${seps} separador(es)</span>` : ''}
+        ${!f.hasSize && settings.preset === 'auto' ? '<span class="badge warn" title="Escolha o tamanho do rolo no painel ao lado">sem tamanho no arquivo</span>' : ''}
+        <span class="grow"></span>
+        <button data-act="save" data-file="${f.id}">Salvar na biblioteca…</button>
+        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo">✕</button>
+      </div>
+      <div class="grid">${cards || '<div class="empty">Sem etiquetas</div>'}</div>
+    </section>`;
+  }).join('');
+  document.querySelectorAll('.card .thumb').forEach((el) => observer.observe(el));
+  updateSummary();
+}
+
+$('#files').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-act]');
+  if (btn) {
+    if (btn.dataset.act === 'remove') { await App.RemoveFile(btn.dataset.file); await reloadFiles(); }
+    if (btn.dataset.act === 'save') openSaveDialog(btn.dataset.file);
+    return;
+  }
+  const card = e.target.closest('.card');
+  if (!card) return;
+  const fileId = card.dataset.file, index = parseInt(card.dataset.index);
+  const set = selected.get(fileId);
+  if (e.shiftKey && lastClicked && lastClicked.fileId === fileId) {
+    const [a, b] = [lastClicked.index, index].sort((x, y) => x - y);
+    const on = !set.has(index);
+    for (let i = a; i <= b; i++) on ? set.add(i) : set.delete(i);
+  } else {
+    set.has(index) ? set.delete(index) : set.add(index);
+  }
+  lastClicked = { fileId, index };
+  syncCards();
+});
+
+$('#files').addEventListener('dblclick', async (e) => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  const f = files.find((x) => x.id === card.dataset.file);
+  const l = f.labels[parseInt(card.dataset.index)];
+  const box = openModal(`<div class="modal-head"><h2>Etiqueta ${card.dataset.n}</h2><p>${esc(f.name)}${l.sku ? ' · SKU ' + esc(l.sku) : ''}</p></div>
+    <div class="modal-body"><div class="muted">desenhando…</div></div>
+    <div class="modal-foot"><button data-a="close">Fechar</button></div>`, 'preview');
+  box.querySelector('[data-a=close]').onclick = closeModal;
+  try {
+    const src = await App.Thumb(f.id, l.index, 900);
+    box.querySelector('.modal-body').innerHTML = `<img src="${src}" alt="">`;
+  } catch {
+    box.querySelector('.modal-body').textContent = 'Não consegui desenhar esta etiqueta.';
+  }
+});
+
+function syncCards() {
+  document.querySelectorAll('.card[data-file]').forEach((c) => {
+    const on = selected.get(c.dataset.file)?.has(parseInt(c.dataset.index));
+    c.classList.toggle('selected', !!on);
+    c.querySelector('.check').textContent = on ? '✓' : '';
+  });
+  updateSummary();
+}
+
+function selection() {
+  return files.map((f) => ({ fileId: f.id, indices: [...(selected.get(f.id) || [])].sort((a, b) => a - b) }))
+    .filter((s) => s.indices.length);
+}
+
+let summaryTimer;
+function updateSummary() {
+  clearTimeout(summaryTimer);
+  summaryTimer = setTimeout(async () => {
+    const sel = selection();
+    const count = sel.reduce((n, s) => n + s.indices.length, 0);
+    if (!count) { $('#sel-summary').textContent = 'Nenhuma etiqueta selecionada'; return; }
+    const s = await App.Summary(sel);
+    $('#sel-summary').textContent = `${count} selecionada(s)` + (s.separators ? ` · +${s.separators} separador(es)` : '') +
+      ` · ${s.rows + s.separators} a imprimir por cópia`;
+  }, 120);
+}
+
+$('#sel-all').onclick = () => { files.forEach((f) => selected.set(f.id, new Set(f.labels.map((l) => l.index)))); syncCards(); };
+$('#sel-none').onclick = () => { files.forEach((f) => selected.set(f.id, new Set())); syncCards(); };
+$('#sel-range-apply').onclick = applyRange;
+$('#sel-range').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyRange(); });
+function applyRange() {
+  const txt = $('#sel-range').value.trim();
+  if (!txt) return;
+  const want = new Set();
+  for (const part of txt.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) { toast(`Não entendi "${part}". Use algo como 1-5, 8`, 'error'); return; }
+    const a = parseInt(m[1]), b = m[2] ? parseInt(m[2]) : a;
+    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) want.add(i);
+  }
+  let n = 0;
+  files.forEach((f) => {
+    const set = new Set();
+    f.labels.forEach((l) => { n++; if (want.has(n)) set.add(l.index); });
+    selected.set(f.id, set);
+  });
+  syncCards();
+}
+
+const copies = () => Math.max(1, parseInt($('#copies').value) || 1);
+async function busy(btn, fn) {
+  btn.disabled = true;
+  try { showResult(await fn()); } finally { btn.disabled = false; }
+}
+$('#act-print').onclick = (e) => busy(e.target, () => App.Print(selection(), copies()));
+$('#act-pdf').onclick = (e) => busy(e.target, () => App.ExportPDF(selection()));
+$('#act-zpl').onclick = (e) => busy(e.target, () => App.ExportZPL(selection(), copies()));
+
+// ---------- salvar na biblioteca ----------
+async function openSaveDialog(fileId) {
+  const f = files.find((x) => x.id === fileId);
+  const chosen = [...(selected.get(fileId) || [])];
+  const useSel = chosen.length > 0 && chosen.length < f.labels.length;
+  let cands;
+  try {
+    cands = await App.Candidates(fileId, useSel ? chosen : []);
+  } catch (err) { toast(String(err), 'error'); return; }
+  if (!cands.length) { toast('Não há etiquetas para salvar (só separadores?).', 'error'); return; }
+  const fresh = cands.filter((c) => !c.existingName).length;
+  const box = openModal(`
+    <div class="modal-head"><h2>Salvar na biblioteca</h2>
+      <p>${cands.length} etiqueta(s) diferente(s) ${useSel ? 'nas linhas selecionadas' : 'neste arquivo'}${f.columns > 1 ? ' (colunas já separadas)' : ''}. Marque as que quer salvar.</p></div>
+    <div class="modal-body">
+      <div class="field-row"><span class="muted small">Tags para todas:</span><input id="all-tags" placeholder="ex.: produto, moto"/></div>
+      ${cands.map((c) => `
+        <div class="cand${c.existingName ? ' disabled' : ''}" data-key="${esc(c.key)}">
+          <input type="checkbox" ${c.existingName ? 'disabled' : 'checked'}>
+          <div class="thumb" data-key="${esc(c.key)}"><span class="muted small">carregando…</span></div>
+          <div class="fields">
+            ${c.existingName ? `<div class="dup">⚠ Já está salva como “${esc(c.existingName)}”</div>` : ''}
+            <input class="name" value="${esc(c.name)}" placeholder="Nome da etiqueta" ${c.existingName ? 'disabled' : ''}>
+            <input class="tags" placeholder="Tags (separe por vírgula)" ${c.existingName ? 'disabled' : ''}>
+            <div class="info">Aparece ${c.count}x${c.splittable ? '' : ' · não deu para separar as colunas; a linha inteira será salva'}</div>
+            <div class="result small"></div>
+          </div>
+        </div>`).join('')}
+    </div>
+    <div class="modal-foot">
+      <span class="muted small grow">${fresh} nova(s) · ${cands.length - fresh} já salva(s)</span>
+      <button data-a="cancel">Cancelar</button>
+      <button data-a="save" class="primary" ${fresh ? '' : 'disabled'}>Salvar marcadas</button>
+    </div>`);
+  box.querySelectorAll('.thumb[data-key]').forEach((el) => {
+    App.CandidateThumb(el.dataset.key, 300).then((src) => { el.innerHTML = `<img src="${src}" alt="">`; }).catch(() => { el.textContent = '—'; });
+  });
+  box.querySelector('[data-a=cancel]').onclick = closeModal;
+  box.querySelector('[data-a=save]').onclick = async (e) => {
+    const all = box.querySelector('#all-tags').value;
+    const reqs = [...box.querySelectorAll('.cand')]
+      .filter((c) => c.querySelector('input[type=checkbox]').checked)
+      .map((c) => ({
+        key: c.dataset.key,
+        name: c.querySelector('.name').value,
+        tags: [c.querySelector('.tags').value, all].filter(Boolean).join(','),
+      }));
+    if (!reqs.length) { toast('Marque pelo menos uma etiqueta.', 'error'); return; }
+    e.target.disabled = true;
+    const results = await App.SaveCandidates(reqs);
+    let okN = 0;
+    results.forEach((r) => {
+      const row = box.querySelector(`.cand[data-key="${CSS.escape(r.key)}"]`);
+      if (!row) return;
+      const res = row.querySelector('.result');
+      res.textContent = (r.ok ? '✓ ' : '⚠ ') + r.message;
+      res.style.color = r.ok ? 'var(--ok)' : 'var(--danger)';
+      if (r.ok) {
+        okN++;
+        row.classList.add('disabled');
+        row.querySelectorAll('input').forEach((i) => { i.disabled = true; if (i.type === 'checkbox') i.checked = false; });
+      }
+    });
+    e.target.disabled = false;
+    toast(`${okN} etiqueta(s) salva(s) na biblioteca.`, okN ? 'ok' : 'error');
+    if (okN === reqs.length) setTimeout(closeModal, 900);
+  };
+}
+
+// ---------- biblioteca ----------
+async function loadLibrary() {
+  libItems = await App.LibraryItems();
+  const tags = await App.LibraryTags();
+  if (libTag && !tags.includes(libTag)) libTag = '';
+  $('#lib-tags').innerHTML = tags.length
+    ? [`<button class="chip${libTag ? '' : ' active'}" data-tag="">Todas</button>`,
+       ...tags.map((t) => `<button class="chip${t === libTag ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`)].join('')
+    : '';
+  queue = queue.filter((q) => libItems.find((i) => i.id === q.id));
+  renderLibrary();
+  updateQueue();
+}
+
+function renderLibrary() {
+  const q = $('#lib-search').value.trim().toLowerCase();
+  if (!libItems.length) {
+    $('#lib-grid').innerHTML = '<div class="empty">A biblioteca está vazia.<br>Abra um arquivo na aba <b>Arquivos</b> e use “Salvar na biblioteca…”.</div>';
+    return;
+  }
+  const list = libItems.filter((it) =>
+    (!libTag || it.tags.includes(libTag)) &&
+    (!q || it.name.toLowerCase().includes(q) || it.tags.some((t) => t.includes(q))));
+  $('#lib-grid').innerHTML = list.map((it) => `
+    <div class="card lib-card" data-id="${it.id}">
+      <div class="thumb" data-lib="${it.id}"><span class="loading">carregando…</span></div>
+      <div class="name">${esc(it.name)}</div>
+      <div class="tags">${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
+        ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
+      <div class="actions">
+        <input type="number" min="1" value="1" class="qty" title="Quantidade">
+        <button data-a="add" class="primary">Adicionar</button>
+        <span class="grow"></span>
+        <button data-a="edit" class="ghost" title="Editar nome e tags">✎</button>
+        <button data-a="del" class="ghost danger" title="Excluir da biblioteca">🗑</button>
+      </div>
+    </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
+  $('#lib-grid').querySelectorAll('[data-lib]').forEach((el) => {
+    App.LibraryThumb(el.dataset.lib, 320).then((src) => { el.innerHTML = `<img src="${src}" alt="">`; }).catch(() => { el.textContent = '—'; });
+  });
+}
+
+$('#lib-search').addEventListener('input', renderLibrary);
+$('#lib-tags').addEventListener('click', (e) => {
+  const c = e.target.closest('.chip');
+  if (!c) return;
+  libTag = c.dataset.tag;
+  document.querySelectorAll('#lib-tags .chip').forEach((x) => x.classList.toggle('active', x === c));
+  renderLibrary();
+});
+
+$('#lib-grid').addEventListener('click', async (e) => {
+  const btn = e.target.closest('button[data-a]');
+  if (!btn) return;
+  const card = btn.closest('.lib-card');
+  const it = libItems.find((i) => i.id === card.dataset.id);
+  if (btn.dataset.a === 'add') {
+    const qty = Math.max(1, parseInt(card.querySelector('.qty').value) || 1);
+    const ex = queue.find((q) => q.id === it.id);
+    if (ex) ex.quantity += qty; else queue.push({ id: it.id, name: it.name, quantity: qty });
+    updateQueue();
+  }
+  if (btn.dataset.a === 'del') {
+    const yes = await confirmDialog('Excluir etiqueta', `Excluir “${it.name}” da biblioteca? Isso não pode ser desfeito.`, 'Excluir', true);
+    if (!yes) return;
+    showResult(await App.DeleteItem(it.id));
+    await loadLibrary();
+  }
+  if (btn.dataset.a === 'edit') {
+    const box = openModal(`<div class="modal-head"><h2>Editar etiqueta</h2></div>
+      <div class="modal-body form">
+        <label>Nome<input id="ed-name" value="${esc(it.name)}"></label>
+        <label>Tags (separe por vírgula)<input id="ed-tags" value="${esc(it.tags.join(', '))}"></label>
+      </div>
+      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="s" class="primary">Salvar</button></div>`, 'small');
+    box.querySelector('[data-a=c]').onclick = closeModal;
+    box.querySelector('[data-a=s]').onclick = async () => {
+      const r = await App.UpdateItem(it.id, box.querySelector('#ed-name').value, box.querySelector('#ed-tags').value);
+      showResult(r);
+      if (r.ok) { closeModal(); loadLibrary(); }
+    };
+  }
+});
+
+let queueTimer;
+function updateQueue() {
+  $('#queue-list').innerHTML = queue.length
+    ? queue.map((q, i) => `<div class="queue-item" data-i="${i}">
+        <span class="name" title="${esc(q.name)}">${esc(q.name)}</span>
+        <input type="number" min="1" value="${q.quantity}">
+        <button class="ghost" data-a="rm" title="Tirar da fila">✕</button></div>`).join('')
+    : '<div class="muted small">Escolha etiquetas ao lado, a quantidade e clique em “Adicionar”.</div>';
+  clearTimeout(queueTimer);
+  queueTimer = setTimeout(async () => {
+    if (!queue.length) { $('#queue-summary').textContent = ''; return; }
+    const s = await App.QueueSummary(queueArg());
+    $('#queue-summary').textContent = s.error ? '⚠ ' + s.error : `${s.units} etiqueta(s) em ${s.rows} linha(s) no rolo atual`;
+  }, 120);
+}
+$('#queue-list').addEventListener('change', (e) => {
+  const row = e.target.closest('.queue-item');
+  if (!row) return;
+  queue[parseInt(row.dataset.i)].quantity = Math.max(1, parseInt(e.target.value) || 1);
+  updateQueue();
+});
+$('#queue-list').addEventListener('click', (e) => {
+  if (e.target.dataset.a !== 'rm') return;
+  queue.splice(parseInt(e.target.closest('.queue-item').dataset.i), 1);
+  updateQueue();
+});
+const queueArg = () => queue.map(({ id, quantity }) => ({ id, quantity }));
+$('#queue-clear').onclick = () => { queue = []; updateQueue(); };
+$('#queue-print').onclick = (e) => busy(e.target, () => App.PrintQueue(queueArg()));
+$('#queue-pdf').onclick = (e) => busy(e.target, () => App.QueuePDF(queueArg()));
+$('#queue-zpl').onclick = (e) => busy(e.target, () => App.QueueZPL(queueArg()));
+$('#lib-export').onclick = async () => showResult(await App.ExportLibrary());
+$('#lib-import').onclick = async () => { showResult(await App.ImportLibrary()); loadLibrary(); };
+
+// ---------- histórico ----------
+async function loadHistory() {
+  const list = await App.History();
+  if (!list.length) { $('#history').innerHTML = '<div class="empty">Nada impresso ainda.</div>'; return; }
+  let day = '';
+  $('#history').innerHTML = list.map((h) => {
+    const head = h.day !== day ? `<div class="hist-day">${esc((day = h.day))}</div>` : '';
+    return `${head}<div class="hist-row">
+      <span class="time">${esc(h.time)}</span>
+      <span class="name" title="${esc(h.name)}">${esc(h.name)}</span>
+      <span class="muted small">${h.labels} etiqueta(s)${h.copies > 1 ? ` × ${h.copies}` : ''} · ${esc(h.printer)}</span>
+      <button data-id="${h.id}">Reimprimir</button></div>`;
+  }).join('');
+}
+$('#history').addEventListener('click', async (e) => {
+  const id = e.target.dataset.id;
+  if (!id) return;
+  e.target.disabled = true;
+  showResult(await App.Reprint(id));
+  e.target.disabled = false;
+  loadHistory();
+});
+$('#hist-clear').onclick = async () => {
+  if (await confirmDialog('Limpar histórico', 'Apagar todo o histórico? As etiquetas já impressas não são afetadas, mas não dá mais para reimprimir por aqui.', 'Apagar', true)) {
+    await App.ClearHistory();
+    loadHistory();
+  }
+};
+
+// ---------- início ----------
+(async () => {
+  await loadPrinters();
+  fillSettings();
+  $('#version').textContent = 'OficinaZPL ' + (await App.AppVersion());
+  await reloadFiles(true);
+})();

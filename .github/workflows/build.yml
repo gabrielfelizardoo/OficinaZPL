@@ -1,0 +1,104 @@
+name: Testar e compilar
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  testes:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go vet ./internal/...
+      - run: go test ./internal/...
+      - name: Compila o código de impressão do Windows
+        run: GOOS=windows GOARCH=amd64 go build ./internal/...
+
+  compilar:
+    needs: testes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            platform: darwin/universal
+            name: macos-universal
+          - os: windows-latest
+            platform: windows/amd64
+            name: windows-amd64
+          - os: ubuntu-22.04
+            platform: linux/amd64
+            name: linux-amd64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Dependências do Linux
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libgtk-3-dev libwebkit2gtk-4.1-dev
+
+      - name: NSIS (instalador do Windows)
+        if: runner.os == 'Windows'
+        run: choco install nsis -y
+
+      - name: Instalar Wails
+        run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
+
+      - name: Versão
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          else
+            echo "VERSION=dev-${GITHUB_SHA::7}" >> "$GITHUB_ENV"
+          fi
+
+      - name: Compilar (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          wails build -platform ${{ matrix.platform }} -ldflags "-X main.Version=$VERSION"
+          cd build/bin && ditto -c -k --keepParent OficinaZPL.app "../../OficinaZPL-${{ matrix.name }}.zip"
+
+      - name: Compilar (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          wails build -platform ${{ matrix.platform }} -nsis -ldflags "-X main.Version=$VERSION"
+          ls build/bin
+          mv build/bin/*installer*.exe "OficinaZPL-${{ matrix.name }}-installer.exe"
+          (cd build/bin && 7z a "../../OficinaZPL-${{ matrix.name }}-portatil.zip" OficinaZPL.exe)
+
+      - name: Compilar (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          wails build -platform ${{ matrix.platform }} -tags webkit2_41 -ldflags "-X main.Version=$VERSION"
+          mkdir -p pkg/OficinaZPL
+          cp build/bin/OficinaZPL build/appicon.png build/linux/oficinazpl.desktop build/linux/instalar.sh pkg/OficinaZPL/
+          tar -czf "OficinaZPL-${{ matrix.name }}.tar.gz" -C pkg OficinaZPL
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: OficinaZPL-${{ matrix.name }}
+          path: OficinaZPL-${{ matrix.name }}*
+
+      - name: Publicar na página de Releases
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: OficinaZPL-${{ matrix.name }}*
+          generate_release_notes: true

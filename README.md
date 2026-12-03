@@ -1,0 +1,122 @@
+# OficinaZPL
+
+**Ferramenta aberta, leve e offline para visualizar, organizar e imprimir etiquetas ZPL** em impressoras térmicas (Zebra, Elgin, Argox, Tomate, Bematech e outras compatíveis com ZPL). Roda em **Windows, macOS e Linux**.
+
+Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abre o arquivo de etiquetas do Mercado Livre, do ERP ou do sistema de etiquetas de produto, mostra cada etiqueta desenhada e imprime só o que você escolher.
+
+> 🇺🇸 [English version below](#english)
+
+## O que ela faz
+
+- **Visualizar** arquivos `.zpl`, `.txt`, `.prn` e `.zip` (abre o .zip sozinho). Cada etiqueta aparece desenhada, sem internet.
+- **Escolher o que imprimir**: clique nas etiquetas, use Shift para selecionar um intervalo, ou digite `1-5, 8, 10-12`.
+- **Separador entre produtos**: quando o produto muda, entra uma etiqueta em branco ou com o nome do próximo produto.
+- **Rolos de 2 colunas**: detecta linhas com duas etiquetas lado a lado e mostra "74 etiquetas em 37 linhas".
+- **Biblioteca de etiquetas**: salve etiquetas fixas (produtos, avisos como "FRÁGIL") com nome e tags, sem duplicidade. Na hora de imprimir, escolha as quantidades e a OficinaZPL monta as linhas no formato do rolo.
+- **Tamanho e posição**: corrige arquivos sem tamanho definido e ajusta a impressão para cima, para baixo ou para os lados, de 0,5 em 0,5 mm.
+- **Exportar PDF** em três formatos: uma por página no tamanho da etiqueta, uma por página em tamanho personalizado, ou várias por folha A4 com linhas de corte.
+- **Salvar ZPL** já ajustado, **histórico** com reimpressão, e as ferramentas **imprimir teste**, **avançar etiqueta** e **calibrar**.
+- **Leve**: instalador de cerca de 10–15 MB. Usa o navegador embutido do sistema, não um navegador inteiro.
+- **Privada**: nada sai do seu computador. Não há conta, servidor ou coleta de dados.
+
+## Instalação
+
+Baixe a versão mais recente na página de [Releases](../../releases).
+
+| Sistema | Arquivo | Observação |
+|---|---|---|
+| **Windows 10/11** | `OficinaZPL-windows-amd64-installer.exe` | O Windows pode mostrar "O Windows protegeu o computador" (o app não tem certificado pago). Clique em **Mais informações → Executar assim mesmo**. |
+| **macOS 11+** | `OficinaZPL-macos-universal.zip` | Descompacte e arraste para Aplicativos. Na primeira vez: botão direito → **Abrir** → confirmar. |
+| **Linux** (Ubuntu 22.04+, Debian 12+) | `OficinaZPL-linux-amd64.tar.gz` | Precisa de `libwebkit2gtk-4.1` e `libgtk-3` (já vêm na maioria das distribuições com interface gráfica). |
+
+### Requisitos da impressora
+
+A OficinaZPL envia o ZPL **direto para a impressora**, sem driver no meio (modo RAW). Por isso:
+
+- **Windows**: a impressora precisa estar instalada. Qualquer driver serve, inclusive o "Genérico / Somente Texto", porque o ZPL passa direto.
+- **macOS / Linux**: precisa de uma fila no CUPS. Pode ser a do driver do fabricante ou uma fila "Raw". Para criar uma fila crua no Linux:
+  ```bash
+  sudo lpadmin -p Etiquetas -E -v usb://SUA/IMPRESSORA -m raw
+  ```
+  Use `lpinfo -v` para descobrir o endereço `usb://` da impressora.
+
+**Testado com:** Elgin L42DT (emulação ZPL) no macOS. Testou com outra impressora? Conte em uma [issue](../../issues) para entrar nesta lista.
+
+## Como usar
+
+1. Arraste os arquivos para a janela, ou clique em **Escolher arquivos…**.
+2. Confira as etiquetas. A faixa colorida embaixo de cada uma muda quando muda o produto.
+3. No painel da direita, escolha o **tamanho do rolo**. Arquivos que já trazem o tamanho funcionam no modo automático.
+4. Selecione o que imprimir e clique em **Imprimir**, **Exportar PDF** ou **Salvar ZPL**.
+
+**Biblioteca:** em um arquivo aberto, clique em **Salvar na biblioteca…**. Aparecem as etiquetas diferentes, já separadas das colunas. Marque as que quer guardar, dê nome e tags e salve. Se alguma já estiver salva, o app avisa com o nome usado. Para imprimir, vá na aba **Biblioteca**, adicione as etiquetas à fila com a quantidade e clique em **Imprimir**. Use **Exportar/Importar** para levar a biblioteca para outro computador.
+
+**Dicas:**
+- Trocou o rolo? **Calibre**: pelo botão do app ou segurando FEED na impressora até a luz piscar.
+- Saiu deslocado? Use o **ajuste de posição** e confira com **Imprimir teste**.
+
+## Compilar a partir do código
+
+Requisitos: [Go 1.23+](https://go.dev/dl/), [Node.js 20+](https://nodejs.org/) e o [Wails v2](https://wails.io/docs/gettingstarted/installation).
+
+```bash
+go install github.com/wailsapp/wails/v2/cmd/wails@latest
+wails doctor          # confere se falta alguma dependência do sistema
+wails dev             # abre em modo de desenvolvimento
+wails build           # gera o app em build/bin
+go test ./...         # testes
+```
+
+No Linux, instale antes `libgtk-3-dev` e `libwebkit2gtk-4.1-dev` e compile com `wails build -tags webkit2_41`.
+
+### Estrutura
+
+```
+main.go, app.go           janela e ligação entre a interface e o resto
+internal/zpl              separar etiquetas, grupos, colunas, separadores, ajustes
+internal/render           desenhar etiquetas (usa o zebrash)
+internal/pdf              exportar PDF
+internal/printer          imprimir em modo RAW (CUPS no macOS/Linux, spooler no Windows)
+internal/library          biblioteca de etiquetas
+internal/store            preferências e histórico
+internal/files            ler .zpl/.txt/.prn/.zip
+frontend/                 interface (HTML, CSS e JavaScript, sem framework)
+exemplos/                 etiquetas fictícias para testar
+```
+
+## Contribuindo
+
+Contribuições são bem-vindas: relatos de impressoras testadas, correções, traduções e novas funções. Leia o [CONTRIBUTING.md](CONTRIBUTING.md). **Nunca anexe etiquetas reais** com nome, endereço ou dados de clientes. Use os arquivos de `exemplos/` ou crie dados fictícios.
+
+## Créditos
+
+- Desenho das etiquetas: [zebrash](https://github.com/ingridhq/zebrash) (MIT)
+- PDF: [go-pdf/fpdf](https://github.com/go-pdf/fpdf) (MIT)
+- Janela multiplataforma: [Wails](https://wails.io) (MIT)
+
+ZPL é uma marca da Zebra Technologies. A OficinaZPL é um projeto independente, sem ligação com a Zebra ou com qualquer fabricante de impressoras.
+
+## Licença
+
+[MIT](LICENSE)
+
+---
+
+<a id="english"></a>
+## English
+
+**OficinaZPL** is a free, lightweight, offline desktop tool to **preview, organize and print ZPL labels** on thermal printers. It runs on Windows, macOS and Linux.
+
+- Preview `.zpl`, `.txt`, `.prn` and `.zip` files, with each label rendered locally.
+- Pick which labels to print (click, Shift-click, or ranges like `1-5, 8`).
+- Insert separator labels between different products.
+- Detects 2-column label rolls and splits rows into single labels.
+- **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection. Then print any quantity, and rows are rebuilt for your roll.
+- Fix missing label size and fine-tune position (0.5 mm steps).
+- Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.
+- Prints in RAW mode: CUPS on macOS/Linux, the Windows spooler on Windows. No driver conversion, so text and barcodes come out crisp.
+- Private by design: no account, no server, no telemetry.
+
+Download from [Releases](../../releases). Build with `wails build` (see above). Contributions are welcome. Please never attach real customer labels. The UI is currently in Brazilian Portuguese, and translations are welcome.
+
+ZPL is a trademark of Zebra Technologies. OficinaZPL is an independent project, not affiliated with Zebra or any printer manufacturer. Licensed under [MIT](LICENSE).

@@ -1,0 +1,965 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"image"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"sync"
+	"time"
+
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/library"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
+)
+
+// Version é preenchida na compilação (-ldflags "-X main.Version=...").
+var Version = "dev"
+
+type fileEntry struct {
+	ID   string
+	Name string
+	Doc  *zpl.Document
+}
+
+type candidate struct {
+	Raw      string
+	WidthMM  float64
+	HeightMM float64
+	Columns  int
+	PitchMM  float64
+}
+
+// App é a ponte entre a interface e o resto do programa.
+type App struct {
+	ctx      context.Context
+	mu       sync.Mutex
+	files    []*fileEntry
+	nextID   int
+	store    *store.Store
+	lib      *library.Library
+	settings store.Settings
+	cache    *render.Cache
+	cands    map[string]candidate
+	pending  []string
+	sem      chan struct{}
+}
+
+func NewApp() *App {
+	st := store.Open()
+	n := runtime.NumCPU()
+	if n > 4 {
+		n = 4
+	}
+	return &App{
+		store:    st,
+		lib:      library.Open(st.Dir()),
+		settings: st.LoadSettings(),
+		cache:    render.NewCache(400),
+		cands:    map[string]candidate{},
+		sem:      make(chan struct{}, n),
+	}
+}
+
+func (a *App) startup(ctx context.Context) {
+	a.mu.Lock()
+	a.ctx = ctx
+	pending := a.pending
+	a.pending = nil
+	a.mu.Unlock()
+	if len(pending) > 0 {
+		a.AddPaths(pending)
+	}
+}
+
+// OpenFromOS recebe arquivos abertos pelo sistema (ícone do app, "Abrir com", 2ª instância).
+func (a *App) OpenFromOS(paths []string) {
+	var valid []string
+	for _, p := range paths {
+		if st, err := os.Stat(p); err == nil && !st.IsDir() {
+			valid = append(valid, p)
+		}
+	}
+	if len(valid) == 0 {
+		return
+	}
+	a.mu.Lock()
+	if a.ctx == nil {
+		a.pending = append(a.pending, valid...)
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	res := a.AddPaths(valid)
+	wruntime.EventsEmit(a.ctx, "arquivos", res)
+	wruntime.WindowUnminimise(a.ctx)
+	wruntime.WindowShow(a.ctx)
+}
+
+// ---------- tipos trocados com a interface ----------
+
+type Result struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+func ok(msg string, args ...any) Result   { return Result{OK: true, Message: fmt.Sprintf(msg, args...)} }
+func fail(msg string, args ...any) Result { return Result{OK: false, Message: fmt.Sprintf(msg, args...)} }
+
+type FileView struct {
+	ID      string      `json:"id"`
+	Name    string      `json:"name"`
+	Labels  []zpl.Label `json:"labels"`
+	Columns int         `json:"columns"`
+	Rows    int         `json:"rows"`
+	Units   int         `json:"units"`
+	Unique  int         `json:"unique"`
+	HasSize bool        `json:"hasSize"`
+}
+
+type Selection struct {
+	FileID  string `json:"fileId"`
+	Indices []int  `json:"indices"`
+}
+
+type JobSummary struct {
+	Rows       int `json:"rows"`
+	Separators int `json:"separators"`
+}
+
+// ---------- arquivos ----------
+
+func (a *App) ChooseFiles() Result {
+	paths, err := wruntime.OpenMultipleFilesDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:   "Abrir etiquetas",
+		Filters: []wruntime.FileFilter{{DisplayName: "Etiquetas ZPL (*.zpl, *.txt, *.prn, *.zip)", Pattern: "*.zpl;*.txt;*.prn;*.zip"}},
+	})
+	if err != nil {
+		return fail("não consegui abrir a janela de arquivos: %v", err)
+	}
+	if len(paths) == 0 {
+		return ok("")
+	}
+	return a.AddPaths(paths)
+}
+
+func (a *App) AddPaths(paths []string) Result {
+	var added, skipped []string
+	for _, p := range paths {
+		loaded, sk := files.Load(p)
+		skipped = append(skipped, sk...)
+		for _, l := range loaded {
+			doc := zpl.Parse(l.Text)
+			a.mu.Lock()
+			a.nextID++
+			a.files = append(a.files, &fileEntry{ID: fmt.Sprintf("f%d", a.nextID), Name: l.Name, Doc: doc})
+			a.mu.Unlock()
+			added = append(added, l.Name)
+		}
+	}
+	msg := ""
+	if len(added) > 0 {
+		msg = fmt.Sprintf("%d arquivo(s) aberto(s).", len(added))
+	}
+	if len(skipped) > 0 {
+		msg = strings.TrimSpace(msg + " Não entrou: " + strings.Join(skipped, "; "))
+	}
+	return Result{OK: len(added) > 0, Message: msg}
+}
+
+func (a *App) Files() []FileView {
+	a.mu.Lock()
+	list := append([]*fileEntry(nil), a.files...)
+	size := a.settings.Size()
+	a.mu.Unlock()
+	out := []FileView{}
+	for _, f := range list {
+		cols := zpl.GuessColumns(f.Doc.Labels, size)
+		fv := FileView{ID: f.ID, Name: f.Name, Labels: f.Doc.Labels, Columns: cols.Count}
+		if fv.Labels == nil {
+			fv.Labels = []zpl.Label{}
+		}
+		unique := map[string]bool{}
+		for _, l := range f.Doc.Labels {
+			if l.WidthDots > 0 || l.HeightDots > 0 {
+				fv.HasSize = true
+			}
+			if l.IsSeparator {
+				continue
+			}
+			fv.Rows++
+			for _, u := range zpl.Split(l.Raw, cols) {
+				fv.Units++
+				unique[u.Key] = true
+			}
+		}
+		fv.Unique = len(unique)
+		out = append(out, fv)
+	}
+	return out
+}
+
+func (a *App) RemoveFile(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, f := range a.files {
+		if f.ID == id {
+			a.files = append(a.files[:i], a.files[i+1:]...)
+			return
+		}
+	}
+}
+
+func (a *App) ClearFiles() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.files = nil
+}
+
+func (a *App) file(id string) (*fileEntry, error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, f := range a.files {
+		if f.ID == id {
+			return f, nil
+		}
+	}
+	return nil, errors.New("arquivo não está mais aberto")
+}
+
+func (a *App) adjust() zpl.Adjust {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings.Adjust()
+}
+
+// ---------- miniaturas ----------
+
+func (a *App) drawPNG(key string, req render.Request, width int) (string, error) {
+	if v, found := a.cache.Get(key); found {
+		return "data:image/png;base64," + base64.StdEncoding.EncodeToString(v), nil
+	}
+	a.sem <- struct{}{}
+	defer func() { <-a.sem }()
+	img, err := render.Image(req)
+	if err != nil {
+		return "", err
+	}
+	data, err := render.PNG(render.Thumbnail(img, width))
+	if err != nil {
+		return "", err
+	}
+	a.cache.Put(key, data)
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data), nil
+}
+
+func sig(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+func clampWidth(w int) int {
+	if w < 120 || w > 1400 {
+		return 360
+	}
+	return w
+}
+
+// Thumb devolve a miniatura de uma linha do arquivo (largura em pixels).
+func (a *App) Thumb(fileID string, index int, width int) (string, error) {
+	f, err := a.file(fileID)
+	if err != nil {
+		return "", err
+	}
+	if index < 0 || index >= len(f.Doc.Labels) {
+		return "", errors.New("etiqueta inexistente")
+	}
+	width = clampWidth(width)
+	l := f.Doc.Labels[index]
+	adj := a.adjust()
+	key := fmt.Sprintf("f|%s|%d|%d|%s", fileID, index, width, sig(adj))
+	return a.drawPNG(key, render.Request{Preamble: f.Doc.Preamble, Raw: l.Raw, Adjust: adj, Label: l}, width)
+}
+
+// ---------- seleção, impressão, PDF e ZPL ----------
+
+func pick(labels []zpl.Label, idx []int) []zpl.Label {
+	want := map[int]bool{}
+	for _, i := range idx {
+		want[i] = true
+	}
+	var out []zpl.Label
+	for _, l := range labels {
+		if want[l.Index] {
+			out = append(out, l)
+		}
+	}
+	return out
+}
+
+type part struct {
+	name     string
+	preamble string
+	items    []zpl.JobItem
+}
+
+func (a *App) buildParts(sel []Selection) ([]part, zpl.Adjust, error) {
+	a.mu.Lock()
+	sep := a.settings.Separator
+	adj := a.settings.Adjust()
+	a.mu.Unlock()
+	var parts []part
+	for _, s := range sel {
+		f, err := a.file(s.FileID)
+		if err != nil {
+			continue
+		}
+		labels := pick(f.Doc.Labels, s.Indices)
+		if len(labels) == 0 {
+			continue
+		}
+		items := zpl.BuildJob(labels, zpl.JobOptions{Separator: sep, Adjust: adj})
+		parts = append(parts, part{name: f.Name, preamble: f.Doc.Preamble, items: items})
+	}
+	if len(parts) == 0 {
+		return nil, adj, errors.New("selecione pelo menos uma etiqueta")
+	}
+	return parts, adj, nil
+}
+
+// Summary conta o que vai sair: linhas escolhidas e separadores adicionados.
+func (a *App) Summary(sel []Selection) JobSummary {
+	var s JobSummary
+	parts, _, err := a.buildParts(sel)
+	if err != nil {
+		return s
+	}
+	for _, p := range parts {
+		for _, it := range p.items {
+			if it.Generated {
+				s.Separators++
+			} else {
+				s.Rows++
+			}
+		}
+	}
+	return s
+}
+
+func (a *App) currentPrinter() string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings.Printer
+}
+
+func (a *App) send(name string, data []byte, labels, copies int) error {
+	q := a.currentPrinter()
+	if q == "" {
+		return errors.New("escolha uma impressora")
+	}
+	if err := printer.SendRaw(q, name, data); err != nil {
+		return err
+	}
+	a.store.AddHistory(store.HistoryItem{ID: newID(), Date: time.Now(), Name: name, Labels: labels, Copies: copies, Printer: q}, data)
+	return nil
+}
+
+func (a *App) Print(sel []Selection, copies int) Result {
+	parts, adj, err := a.buildParts(sel)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if copies < 1 {
+		copies = 1
+	}
+	total := 0
+	var errs []string
+	for _, p := range parts {
+		data := zpl.Join(p.preamble, p.items, adj, copies)
+		if err := a.send(p.name, []byte(data), len(p.items), copies); err != nil {
+			errs = append(errs, fmt.Sprintf("%s: %v", p.name, err))
+			continue
+		}
+		total += len(p.items) * copies
+	}
+	if len(errs) > 0 {
+		return fail("%s", strings.Join(errs, "\n"))
+	}
+	return ok("%d etiqueta(s) enviada(s) para %s.", total, a.currentPrinter())
+}
+
+func (a *App) imagesFor(preamble string, raws []string, adj zpl.Adjust) ([]image.Image, error) {
+	imgs := make([]image.Image, len(raws))
+	errs := make([]error, len(raws))
+	var wg sync.WaitGroup
+	for i, raw := range raws {
+		wg.Add(1)
+		go func(i int, raw string) {
+			defer wg.Done()
+			a.sem <- struct{}{}
+			defer func() { <-a.sem }()
+			var l zpl.Label
+			if doc := zpl.Parse(raw); len(doc.Labels) > 0 {
+				l = doc.Labels[0]
+			}
+			imgs[i], errs[i] = render.Image(render.Request{Preamble: preamble, Raw: raw, Adjust: adj, Label: l})
+		}(i, raw)
+	}
+	wg.Wait()
+	for _, e := range errs {
+		if e != nil {
+			return nil, e
+		}
+	}
+	return imgs, nil
+}
+
+func (a *App) savePDF(imgs []image.Image, defaultName string) Result {
+	a.mu.Lock()
+	layout := a.settings.PDF
+	a.mu.Unlock()
+	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
+		Title:           "Salvar PDF",
+		DefaultFilename: defaultName,
+		Filters:         []wruntime.FileFilter{{DisplayName: "PDF (*.pdf)", Pattern: "*.pdf"}},
+	})
+	if err != nil || path == "" {
+		return ok("")
+	}
+	if !strings.HasSuffix(strings.ToLower(path), ".pdf") {
+		path += ".pdf"
+	}
+	var buf bytes.Buffer
+	if err := pdf.Write(&buf, imgs, layout); err != nil {
+		return fail("não consegui gerar o PDF: %v", err)
+	}
+	if err := os.WriteFile(path, buf.Bytes(), 0o644); err != nil {
+		return fail("não consegui salvar o PDF: %v", err)
+	}
+	return ok("PDF salvo: %s (%d etiqueta(s)).", filepath.Base(path), len(imgs))
+}
+
+func (a *App) ExportPDF(sel []Selection) Result {
+	parts, adj, err := a.buildParts(sel)
+	if err != nil {
+		return fail("%v", err)
+	}
+	var all []image.Image
+	for _, p := range parts {
+		raws := make([]string, len(p.items))
+		for i, it := range p.items {
+			raws[i] = it.Raw
+		}
+		imgs, err := a.imagesFor(p.preamble, raws, adj)
+		if err != nil {
+			return fail("não consegui desenhar as etiquetas: %v", err)
+		}
+		all = append(all, imgs...)
+	}
+	return a.savePDF(all, "etiquetas.pdf")
+}
+
+func (a *App) saveZPL(data string, defaultName string) Result {
+	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
+		Title:           "Salvar ZPL",
+		DefaultFilename: defaultName,
+		Filters:         []wruntime.FileFilter{{DisplayName: "ZPL (*.zpl)", Pattern: "*.zpl"}},
+	})
+	if err != nil || path == "" {
+		return ok("")
+	}
+	if err := os.WriteFile(path, []byte(data), 0o644); err != nil {
+		return fail("não consegui salvar: %v", err)
+	}
+	return ok("Arquivo salvo: %s", filepath.Base(path))
+}
+
+func (a *App) ExportZPL(sel []Selection, copies int) Result {
+	parts, adj, err := a.buildParts(sel)
+	if err != nil {
+		return fail("%v", err)
+	}
+	var b strings.Builder
+	for _, p := range parts {
+		b.WriteString(zpl.Join(p.preamble, p.items, adj, copies))
+	}
+	return a.saveZPL(b.String(), "etiquetas.zpl")
+}
+
+// ---------- biblioteca: salvar a partir de um arquivo ----------
+
+type Candidate struct {
+	Key          string `json:"key"`
+	Name         string `json:"name"`
+	Count        int    `json:"count"`
+	Splittable   bool   `json:"splittable"`
+	ExistingName string `json:"existingName"`
+}
+
+// Candidates lista as etiquetas diferentes das linhas escolhidas (todas, se nenhuma).
+func (a *App) Candidates(fileID string, indices []int) ([]Candidate, error) {
+	f, err := a.file(fileID)
+	if err != nil {
+		return nil, err
+	}
+	a.mu.Lock()
+	size := a.settings.Size()
+	a.mu.Unlock()
+	labels := f.Doc.Labels
+	if len(indices) > 0 {
+		labels = pick(labels, indices)
+	}
+	cols := zpl.GuessColumns(f.Doc.Labels, size)
+	var order []string
+	byKey := map[string]*Candidate{}
+	for _, l := range labels {
+		if l.IsSeparator {
+			continue
+		}
+		for _, u := range zpl.Split(l.Raw, cols) {
+			if c, found := byKey[u.Key]; found {
+				c.Count++
+				continue
+			}
+			name := l.Title
+			if l.SKU != "" {
+				name = strings.TrimSpace(l.Title + " – " + l.SKU)
+			}
+			if name == "" {
+				name = fmt.Sprintf("Etiqueta %d", l.Index+1)
+			}
+			c := &Candidate{Key: u.Key, Name: name, Count: 1, Splittable: u.Splittable}
+			if ex, found := a.lib.FindByKey(u.Key); found {
+				c.ExistingName = ex.Name
+			}
+			byKey[u.Key] = c
+			order = append(order, u.Key)
+			w, h := unitSize(l, cols, size, u.Splittable)
+			if w <= 0 || h <= 0 {
+				cw, ch := render.ContentSizeMM(u.Raw)
+				if w <= 0 {
+					w = roundUp(cw, 5)
+				}
+				if h <= 0 {
+					h = roundUp(ch, 5)
+				}
+			}
+			nc, pitch := 1, w
+			if u.Splittable && cols.Count > 1 {
+				nc, pitch = cols.Count, float64(cols.Pitch)/zpl.DotsPerMM
+			}
+			if size != nil && size.Columns > 1 && u.Splittable {
+				nc, pitch = size.Columns, float64(size.PitchDots())/zpl.DotsPerMM
+			}
+			a.mu.Lock()
+			a.cands[u.Key] = candidate{Raw: u.Raw, WidthMM: w, HeightMM: h, Columns: nc, PitchMM: pitch}
+			a.mu.Unlock()
+		}
+	}
+	out := make([]Candidate, 0, len(order))
+	for _, k := range order {
+		out = append(out, *byKey[k])
+	}
+	return out, nil
+}
+
+func unitSize(l zpl.Label, cols zpl.Columns, size *zpl.Size, split bool) (float64, float64) {
+	if size != nil {
+		w := size.WidthMM
+		if size.Columns > 1 && split {
+			w = size.WidthMM/float64(size.Columns) - 2.5
+		}
+		return w, size.HeightMM
+	}
+	var w, h float64
+	if l.HeightDots > 0 {
+		h = float64(l.HeightDots) / zpl.DotsPerMM
+	}
+	if cols.Count > 1 && split {
+		w = float64(cols.Pitch)/zpl.DotsPerMM - 1
+	} else if l.WidthDots > 0 {
+		w = float64(l.WidthDots) / zpl.DotsPerMM
+	}
+	return w, h
+}
+
+// roundUp arredonda para cima até o próximo múltiplo (ex.: 23,7 mm -> 25 mm).
+func roundUp(v, step float64) float64 {
+	if v <= 0 {
+		return 0
+	}
+	n := float64(int(v/step + 0.999))
+	return n * step
+}
+
+func itemSize(w, h float64) *zpl.Size {
+	if w > 0 && h > 0 {
+		return &zpl.Size{WidthMM: w, HeightMM: h, Columns: 1}
+	}
+	return nil
+}
+
+func (a *App) CandidateThumb(key string, width int) (string, error) {
+	a.mu.Lock()
+	c, found := a.cands[key]
+	a.mu.Unlock()
+	if !found {
+		return "", errors.New("etiqueta não encontrada")
+	}
+	width = clampWidth(width)
+	return a.drawPNG(fmt.Sprintf("c|%s|%d", key, width), render.Request{Raw: c.Raw, Adjust: zpl.Adjust{Size: itemSize(c.WidthMM, c.HeightMM)}}, width)
+}
+
+type SaveRequest struct {
+	Key  string `json:"key"`
+	Name string `json:"name"`
+	Tags string `json:"tags"`
+}
+
+type SaveResult struct {
+	Key     string `json:"key"`
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+}
+
+func (a *App) SaveCandidates(reqs []SaveRequest) []SaveResult {
+	out := []SaveResult{}
+	for _, r := range reqs {
+		a.mu.Lock()
+		c, found := a.cands[r.Key]
+		a.mu.Unlock()
+		if !found {
+			out = append(out, SaveResult{Key: r.Key, Message: "etiqueta não encontrada"})
+			continue
+		}
+		it, err := a.lib.Add(r.Name, []string{r.Tags}, c.Raw, c.WidthMM, c.HeightMM, c.Columns, c.PitchMM)
+		if err != nil {
+			out = append(out, SaveResult{Key: r.Key, Message: err.Error()})
+			continue
+		}
+		out = append(out, SaveResult{Key: r.Key, OK: true, Message: "salva como " + it.Name})
+	}
+	return out
+}
+
+// ---------- biblioteca: listar, editar, excluir, exportar, imprimir ----------
+
+type LibItem struct {
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Tags     []string `json:"tags"`
+	WidthMM  float64  `json:"widthMM"`
+	HeightMM float64  `json:"heightMM"`
+	Created  string   `json:"created"`
+}
+
+func (a *App) LibraryItems() []LibItem {
+	out := []LibItem{}
+	for _, it := range a.lib.Items() {
+		tags := it.Tags
+		if tags == nil {
+			tags = []string{}
+		}
+		out = append(out, LibItem{ID: it.ID, Name: it.Name, Tags: tags, WidthMM: it.WidthMM, HeightMM: it.HeightMM,
+			Created: it.CreatedAt.Format("02/01/2006")})
+	}
+	return out
+}
+
+func (a *App) LibraryTags() []string { return a.lib.Tags() }
+
+func (a *App) LibraryThumb(id string, width int) (string, error) {
+	it, found := a.lib.Get(id)
+	if !found {
+		return "", errors.New("etiqueta não encontrada")
+	}
+	width = clampWidth(width)
+	return a.drawPNG(fmt.Sprintf("l|%s|%d", it.Key, width), render.Request{Raw: it.Raw, Adjust: zpl.Adjust{Size: itemSize(it.WidthMM, it.HeightMM)}}, width)
+}
+
+func (a *App) UpdateItem(id, name, tags string) Result {
+	if err := a.lib.Update(id, name, []string{tags}); err != nil {
+		return fail("%v", err)
+	}
+	return ok("Etiqueta atualizada.")
+}
+
+func (a *App) DeleteItem(id string) Result {
+	it, found := a.lib.Get(id)
+	if !found {
+		return fail("etiqueta não encontrada")
+	}
+	if err := a.lib.Delete(id); err != nil {
+		return fail("%v", err)
+	}
+	return ok("%q foi excluída da biblioteca.", it.Name)
+}
+
+func (a *App) ExportLibrary() Result {
+	path, err := wruntime.SaveFileDialog(a.ctx, wruntime.SaveDialogOptions{
+		Title:           "Exportar biblioteca",
+		DefaultFilename: "biblioteca-oficinazpl.json",
+		Filters:         []wruntime.FileFilter{{DisplayName: "Biblioteca OficinaZPL (*.json)", Pattern: "*.json"}},
+	})
+	if err != nil || path == "" {
+		return ok("")
+	}
+	n, err := a.lib.Export(path)
+	if err != nil {
+		return fail("não consegui exportar: %v", err)
+	}
+	return ok("%d etiqueta(s) exportada(s) para %s.", n, filepath.Base(path))
+}
+
+func (a *App) ImportLibrary() Result {
+	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:   "Importar biblioteca",
+		Filters: []wruntime.FileFilter{{DisplayName: "Biblioteca OficinaZPL (*.json)", Pattern: "*.json"}},
+	})
+	if err != nil || path == "" {
+		return ok("")
+	}
+	res, err := a.lib.Import(path)
+	if err != nil {
+		return fail("%v", err)
+	}
+	msg := fmt.Sprintf("%d etiqueta(s) importada(s).", res.Added)
+	if len(res.Duplicates) > 0 {
+		msg += " Já existiam: " + strings.Join(res.Duplicates, "; ")
+	}
+	return ok("%s", msg)
+}
+
+type QueueItem struct {
+	ID       string `json:"id"`
+	Quantity int    `json:"quantity"`
+}
+
+func (a *App) composeQueue(queue []QueueItem) ([]string, zpl.Adjust, int, error) {
+	a.mu.Lock()
+	sep := a.settings.Separator
+	adj := a.settings.Adjust()
+	a.mu.Unlock()
+	var items []zpl.ComposeItem
+	units := 0
+	var first *library.Item
+	for _, q := range queue {
+		it, found := a.lib.Get(q.ID)
+		if !found || q.Quantity <= 0 {
+			continue
+		}
+		if first == nil {
+			c := it
+			first = &c
+		}
+		items = append(items, zpl.ComposeItem{Raw: it.Raw, Name: it.Name, Quantity: q.Quantity})
+		units += q.Quantity
+	}
+	if len(items) == 0 {
+		return nil, adj, 0, errors.New("coloque pelo menos uma etiqueta na fila, com quantidade")
+	}
+	if adj.Size == nil {
+		// Tamanho em "automático": usa o formato do rolo de onde a 1ª etiqueta veio.
+		if first.WidthMM <= 0 || first.HeightMM <= 0 {
+			return nil, adj, 0, errors.New("escolha o tamanho da etiqueta (o rolo que está na impressora) no painel ao lado")
+		}
+		cols, pitch := first.Columns, first.PitchMM
+		if cols < 1 {
+			cols, pitch = 1, first.WidthMM
+		}
+		adj.Size = &zpl.Size{WidthMM: pitch*float64(cols-1) + first.WidthMM, HeightMM: first.HeightMM, Columns: cols, PitchMM: pitch}
+	}
+	return zpl.Compose(items, *adj.Size, sep), adj, units, nil
+}
+
+type QueueSummary struct {
+	Units int    `json:"units"`
+	Rows  int    `json:"rows"`
+	Error string `json:"error"`
+}
+
+func (a *App) QueueSummary(queue []QueueItem) QueueSummary {
+	rows, _, units, err := a.composeQueue(queue)
+	if err != nil {
+		return QueueSummary{Error: err.Error()}
+	}
+	return QueueSummary{Units: units, Rows: len(rows)}
+}
+
+func rowsToItems(rows []string) []zpl.JobItem {
+	items := make([]zpl.JobItem, len(rows))
+	for i, r := range rows {
+		items[i] = zpl.JobItem{Raw: r}
+	}
+	return items
+}
+
+func (a *App) PrintQueue(queue []QueueItem) Result {
+	rows, adj, units, err := a.composeQueue(queue)
+	if err != nil {
+		return fail("%v", err)
+	}
+	data := zpl.Join("", rowsToItems(rows), adj, 1)
+	if err := a.send("Biblioteca", []byte(data), len(rows), 1); err != nil {
+		return fail("%v", err)
+	}
+	return ok("%d etiqueta(s) em %d linha(s) enviadas para %s.", units, len(rows), a.currentPrinter())
+}
+
+func (a *App) QueuePDF(queue []QueueItem) Result {
+	rows, adj, _, err := a.composeQueue(queue)
+	if err != nil {
+		return fail("%v", err)
+	}
+	imgs, err := a.imagesFor("", rows, adj)
+	if err != nil {
+		return fail("não consegui desenhar as etiquetas: %v", err)
+	}
+	return a.savePDF(imgs, "etiquetas.pdf")
+}
+
+func (a *App) QueueZPL(queue []QueueItem) Result {
+	rows, adj, _, err := a.composeQueue(queue)
+	if err != nil {
+		return fail("%v", err)
+	}
+	return a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")
+}
+
+// ---------- ferramentas ----------
+
+func (a *App) sendTool(name, data string) Result {
+	q := a.currentPrinter()
+	if q == "" {
+		return fail("escolha uma impressora")
+	}
+	if err := printer.SendRaw(q, name, []byte(data)); err != nil {
+		return fail("%v", err)
+	}
+	return ok("%s enviado para %s.", name, q)
+}
+
+func (a *App) PrintTest() Result {
+	adj := a.adjust()
+	size := zpl.Size{WidthMM: 100, HeightMM: 150, Columns: 1}
+	if adj.Size != nil {
+		size = *adj.Size
+	} else {
+		adj.Size = &size
+	}
+	return a.sendTool("Teste", adj.Apply(zpl.TestLabel(size)))
+}
+
+func (a *App) FeedLabel() Result {
+	return a.sendTool("Avanço", a.adjust().Apply(zpl.BlankLabel))
+}
+
+func (a *App) Calibrate() Result { return a.sendTool("Calibração", zpl.CalibrateCommand) }
+
+// ---------- preferências e impressoras ----------
+
+func (a *App) GetSettings() store.Settings {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.settings
+}
+
+func (a *App) SaveSettings(s store.Settings) Result {
+	a.mu.Lock()
+	a.settings = s
+	a.mu.Unlock()
+	if err := a.store.SaveSettings(s); err != nil {
+		return fail("não consegui salvar as preferências: %v", err)
+	}
+	return ok("")
+}
+
+func (a *App) Printers() []string {
+	list, err := printer.List()
+	if err != nil || list == nil {
+		list = []string{}
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.settings.Printer == "" && len(list) > 0 {
+		choice := list[0]
+		for _, n := range list {
+			ln := strings.ToLower(n)
+			if strings.Contains(ln, "zpl") || strings.Contains(ln, "zebra") || strings.Contains(ln, "l42") || strings.Contains(ln, "elgin") {
+				choice = n
+				break
+			}
+		}
+		a.settings.Printer = choice
+		_ = a.store.SaveSettings(a.settings)
+	}
+	return list
+}
+
+// ---------- histórico ----------
+
+type HistoryView struct {
+	ID      string `json:"id"`
+	Day     string `json:"day"`
+	Time    string `json:"time"`
+	Name    string `json:"name"`
+	Labels  int    `json:"labels"`
+	Copies  int    `json:"copies"`
+	Printer string `json:"printer"`
+}
+
+func (a *App) History() []HistoryView {
+	out := []HistoryView{}
+	now := time.Now()
+	for _, h := range a.store.History() {
+		day := h.Date.Format("02/01/2006")
+		switch {
+		case sameDay(h.Date, now):
+			day = "Hoje"
+		case sameDay(h.Date, now.AddDate(0, 0, -1)):
+			day = "Ontem"
+		}
+		out = append(out, HistoryView{ID: h.ID, Day: day, Time: h.Date.Format("15:04"), Name: h.Name, Labels: h.Labels, Copies: h.Copies, Printer: h.Printer})
+	}
+	return out
+}
+
+func sameDay(a, b time.Time) bool {
+	ay, am, ad := a.Date()
+	by, bm, bd := b.Date()
+	return ay == by && am == bm && ad == bd
+}
+
+func (a *App) Reprint(id string) Result {
+	h, found := a.store.Find(id)
+	if !found {
+		return fail("impressão não encontrada no histórico")
+	}
+	data, err := a.store.JobData(id)
+	if err != nil {
+		return fail("o conteúdo dessa impressão não está mais salvo")
+	}
+	if err := a.send(h.Name, data, h.Labels, h.Copies); err != nil {
+		return fail("%v", err)
+	}
+	return ok("%s reimpresso em %s.", h.Name, a.currentPrinter())
+}
+
+func (a *App) ClearHistory() { a.store.ClearHistory() }
+
+func (a *App) AppVersion() string { return Version }
+
+func newID() string { return fmt.Sprintf("%d", time.Now().UnixNano()) }

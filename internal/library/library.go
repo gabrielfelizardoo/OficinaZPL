@@ -1,0 +1,254 @@
+// Package library guarda etiquetas usadas com frequência (produtos, avisos), com nome e tags.
+package library
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
+)
+
+// Item é uma etiqueta salva (sempre uma etiqueta individual, já separada da coluna).
+type Item struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Tags      []string  `json:"tags"`
+	Raw       string    `json:"zpl"`
+	Key       string    `json:"key"`
+	WidthMM   float64   `json:"widthMM"`
+	HeightMM  float64   `json:"heightMM"`
+	// Formato do rolo de onde a etiqueta veio (usado quando o tamanho está em "automático").
+	Columns   int       `json:"columns"`
+	PitchMM   float64   `json:"pitchMM"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+// ErrDuplicate é devolvido ao tentar salvar uma etiqueta que já existe.
+type ErrDuplicate struct{ Existing Item }
+
+func (e ErrDuplicate) Error() string {
+	return fmt.Sprintf("esta etiqueta já está salva como %q", e.Existing.Name)
+}
+
+// Library é a coleção salva em disco.
+type Library struct {
+	mu    sync.Mutex
+	path  string
+	items []Item
+}
+
+// Formato do arquivo (o mesmo usado para exportar e importar).
+type fileFormat struct {
+	App     string `json:"app"`
+	Version int    `json:"version"`
+	Items   []Item `json:"items"`
+}
+
+// Open carrega a biblioteca da pasta indicada.
+func Open(dir string) *Library {
+	l := &Library{path: filepath.Join(dir, "biblioteca.json")}
+	if data, err := os.ReadFile(l.path); err == nil {
+		var f fileFormat
+		if json.Unmarshal(data, &f) == nil {
+			l.items = f.Items
+		}
+	}
+	return l
+}
+
+func (l *Library) saveLocked() error {
+	data, err := json.MarshalIndent(fileFormat{App: "OficinaZPL", Version: 1, Items: l.items}, "", "  ")
+	if err != nil {
+		return err
+	}
+	tmp := l.path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, l.path)
+}
+
+// Items devolve as etiquetas em ordem alfabética.
+func (l *Library) Items() []Item {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := append([]Item{}, l.items...)
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
+}
+
+// Get busca pelo id.
+func (l *Library) Get(id string) (Item, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, it := range l.items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return Item{}, false
+}
+
+// FindByKey diz se já existe uma etiqueta com o mesmo conteúdo.
+func (l *Library) FindByKey(key string) (Item, bool) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.findByKeyLocked(key)
+}
+
+func (l *Library) findByKeyLocked(key string) (Item, bool) {
+	for _, it := range l.items {
+		if it.Key == key {
+			return it, true
+		}
+	}
+	return Item{}, false
+}
+
+// Add salva uma etiqueta nova. Recusa duplicadas (mesmo conteúdo) e nomes vazios.
+func (l *Library) Add(name string, tags []string, raw string, wmm, hmm float64, cols int, pitchMM float64) (Item, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return Item{}, errors.New("dê um nome para a etiqueta")
+	}
+	key := zpl.ContentKey(raw)
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if ex, ok := l.findByKeyLocked(key); ok {
+		return Item{}, ErrDuplicate{Existing: ex}
+	}
+	it := Item{ID: newID(), Name: name, Tags: CleanTags(tags), Raw: raw, Key: key, WidthMM: wmm, HeightMM: hmm, Columns: cols, PitchMM: pitchMM, CreatedAt: time.Now()}
+	l.items = append(l.items, it)
+	return it, l.saveLocked()
+}
+
+// Update muda nome e tags.
+func (l *Library) Update(id, name string, tags []string) error {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return errors.New("o nome não pode ficar vazio")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.items {
+		if l.items[i].ID == id {
+			l.items[i].Name = name
+			l.items[i].Tags = CleanTags(tags)
+			return l.saveLocked()
+		}
+	}
+	return errors.New("etiqueta não encontrada")
+}
+
+// Delete apaga uma etiqueta salva.
+func (l *Library) Delete(id string) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.items {
+		if l.items[i].ID == id {
+			l.items = append(l.items[:i], l.items[i+1:]...)
+			return l.saveLocked()
+		}
+	}
+	return errors.New("etiqueta não encontrada")
+}
+
+// Tags devolve todas as tags usadas, em ordem alfabética.
+func (l *Library) Tags() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	set := map[string]bool{}
+	for _, it := range l.items {
+		for _, t := range it.Tags {
+			set[t] = true
+		}
+	}
+	out := make([]string, 0, len(set))
+	for t := range set {
+		out = append(out, t)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// Export grava todas as etiquetas em um arquivo para levar a outro computador.
+func (l *Library) Export(path string) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	data, err := json.MarshalIndent(fileFormat{App: "OficinaZPL", Version: 1, Items: l.items}, "", "  ")
+	if err != nil {
+		return 0, err
+	}
+	return len(l.items), os.WriteFile(path, data, 0o644)
+}
+
+// ImportResult resume uma importação.
+type ImportResult struct {
+	Added      int      `json:"added"`
+	Duplicates []string `json:"duplicates"`
+}
+
+// Import adiciona as etiquetas de um arquivo exportado, pulando as que já existem.
+func (l *Library) Import(path string) (ImportResult, error) {
+	var res ImportResult
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return res, fmt.Errorf("não consegui ler o arquivo")
+	}
+	var f fileFormat
+	if err := json.Unmarshal(data, &f); err != nil || f.App != "OficinaZPL" {
+		return res, errors.New("este arquivo não é uma biblioteca da OficinaZPL")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for _, it := range f.Items {
+		if strings.TrimSpace(it.Raw) == "" {
+			continue
+		}
+		it.Key = zpl.ContentKey(it.Raw)
+		if ex, ok := l.findByKeyLocked(it.Key); ok {
+			res.Duplicates = append(res.Duplicates, fmt.Sprintf("%s (já salva como %q)", it.Name, ex.Name))
+			continue
+		}
+		it.ID = newID()
+		it.Tags = CleanTags(it.Tags)
+		if it.CreatedAt.IsZero() {
+			it.CreatedAt = time.Now()
+		}
+		l.items = append(l.items, it)
+		res.Added++
+	}
+	return res, l.saveLocked()
+}
+
+// CleanTags tira espaços, repetidas e vazias; tags ficam em minúsculas.
+func CleanTags(tags []string) []string {
+	seen := map[string]bool{}
+	out := []string{}
+	for _, t := range tags {
+		for _, part := range strings.Split(t, ",") {
+			p := strings.ToLower(strings.TrimSpace(part))
+			if p != "" && !seen[p] {
+				seen[p] = true
+				out = append(out, p)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	_, _ = rand.Read(b)
+	return hex.EncodeToString(b)
+}

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "OficinaZPL",
+  "outputfilename": "OficinaZPL",
+  "frontend:install": "npm install",
+  "frontend:build": "npm run build",
+  "frontend:dev:watcher": "npm run dev",
+  "frontend:dev:serverUrl": "auto",
+  "author": {
+    "name": "gabrielfelizardoo",
+    "email": "144757422+gabrielfelizardoo@users.noreply.github.com"
+  },
+  "info": {
+    "companyName": "OficinaZPL",
+    "productName": "OficinaZPL",
+    "productVersion": "0.1.0",
+    "copyright": "Licença MIT — contribuidores da OficinaZPL",
+    "comments": "Visualizar, organizar e imprimir etiquetas ZPL",
+    "fileAssociations": [
+      {
+        "ext": "zpl",
+        "name": "Etiqueta ZPL",
+        "description": "Arquivo de etiqueta ZPL",
+        "iconName": "appicon",
+        "role": "Viewer"
+      }
+    ]
+  }
+}

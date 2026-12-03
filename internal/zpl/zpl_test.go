@@ -1,0 +1,123 @@
+package zpl
+
+import (
+	"os"
+	"strings"
+	"testing"
+)
+
+// Linha de 2 colunas no mesmo formato gerado por sistemas de etiqueta de produto (dados fictícios).
+func row(code, name, sku string) string {
+	return "^XA^CI28\n^LH0,0\n" +
+		"^FO30,15^BY2,,0^BCN,54,N,N^FD" + code + "^FS^FO105,75^A0N,20,25^FH^FD" + code + "^FS" +
+		"^FO16,115^A0N,18,18^FB300,2,2,L^FH^FD" + name + "^FS^FO16,172^A0N,18,18^FH^FDSKU: " + sku + "\n" +
+		"^FS^FO350,15^BY2,,0^BCN,54,N,N^FD" + code + "^FS^FO425,75^A0N,20,25^FH^FD" + code + "^FS" +
+		"^FO346,115^A0N,18,18^FB300,2,2,L^FH^FD" + name + "^FS^FO346,172^A0N,18,18^FH^FDSKU: " + sku + "\n^FS^XZ"
+}
+
+func sample() string {
+	var b strings.Builder
+	for i := 0; i < 3; i++ {
+		b.WriteString(row("AAA111", "Produto Exemplo Azul", "EX_2DA") + "\n")
+	}
+	b.WriteString(BlankLabel + "\n")
+	for i := 0; i < 2; i++ {
+		b.WriteString(row("BBB222", "Produto Exemplo Verde", "EX_2DB") + "\n")
+	}
+	return b.String()
+}
+
+func TestParseGroupsAndSeparators(t *testing.T) {
+	doc := Parse(sample())
+	if len(doc.Labels) != 6 {
+		t.Fatalf("esperava 6 linhas, veio %d", len(doc.Labels))
+	}
+	if !doc.Labels[3].IsSeparator {
+		t.Fatal("a linha 4 deveria ser separador")
+	}
+	if doc.Labels[0].Group != 0 || doc.Labels[4].Group != 1 {
+		t.Fatalf("grupos errados: %d %d", doc.Labels[0].Group, doc.Labels[4].Group)
+	}
+	if doc.Labels[0].SKU != "EX-A" {
+		t.Fatalf("SKU decodificado errado: %q", doc.Labels[0].SKU)
+	}
+}
+
+func TestGuessAndSplitColumns(t *testing.T) {
+	doc := Parse(sample())
+	cols := GuessColumns(doc.Labels, nil)
+	if cols.Count != 2 {
+		t.Fatalf("esperava 2 colunas, veio %+v", cols)
+	}
+	units := Split(doc.Labels[0].Raw, cols)
+	if len(units) != 2 || !units[0].Splittable {
+		t.Fatalf("esperava 2 unidades separáveis, veio %d", len(units))
+	}
+	if units[0].Key != units[1].Key {
+		t.Fatal("as duas colunas têm o mesmo conteúdo e deveriam ter a mesma chave")
+	}
+	other := Split(doc.Labels[4].Raw, cols)
+	if other[0].Key == units[0].Key {
+		t.Fatal("produtos diferentes não podem ter a mesma chave")
+	}
+	if strings.Contains(units[1].Raw, "^FO350") {
+		t.Fatal("a 2ª coluna deveria ter sido puxada para a esquerda")
+	}
+}
+
+func TestComposeTwoColumnsWithSeparator(t *testing.T) {
+	doc := Parse(sample())
+	cols := GuessColumns(doc.Labels, nil)
+	a := Split(doc.Labels[0].Raw, cols)[0].Raw
+	b := Split(doc.Labels[4].Raw, cols)[0].Raw
+	size := Size{WidthMM: 85, HeightMM: 25, Columns: 2, PitchMM: 41.25}
+	rows := Compose([]ComposeItem{{Raw: a, Name: "A", Quantity: 3}, {Raw: b, Name: "B", Quantity: 2}}, size, SeparatorBlank)
+	// A x3 = 2 linhas (a 2ª com uma só), separador, B x2 = 1 linha
+	if len(rows) != 4 {
+		t.Fatalf("esperava 4 linhas, veio %d", len(rows))
+	}
+	if rows[2] != BlankLabel {
+		t.Fatal("a 3ª linha deveria ser o separador")
+	}
+	if strings.Count(rows[0], "^BC") != 2 || strings.Count(rows[1], "^BC") != 1 {
+		t.Fatal("encaixe nas colunas errado")
+	}
+	again := Parse(strings.Join(rows, "\n"))
+	if GuessColumns(again.Labels, &size).Count != 2 {
+		t.Fatal("linhas montadas deveriam continuar com 2 colunas")
+	}
+}
+
+func TestAdjustAndJoin(t *testing.T) {
+	adj := Adjust{Size: &Size{WidthMM: 85, HeightMM: 25, Columns: 2}, UpMM: 2.5}
+	out := Join("", []JobItem{{Raw: "^XA^FO1,1^FDx^FS^XZ"}}, adj, 2)
+	if strings.Count(out, "^XA^MNY^PW680^LL200^LT-20^LS0") != 2 {
+		t.Fatalf("ajuste ou cópias errados: %s", out)
+	}
+}
+
+// Teste opcional com um arquivo real: ZPL_ARQUIVO=/caminho/etiquetas.zpl go test ./internal/zpl -run Real -v
+func TestRealFile(t *testing.T) {
+	path := os.Getenv("ZPL_ARQUIVO")
+	if path == "" {
+		t.Skip("defina ZPL_ARQUIVO para testar com um arquivo real")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	doc := Parse(string(data))
+	cols := GuessColumns(doc.Labels, nil)
+	unique := map[string]bool{}
+	units := 0
+	for _, l := range doc.Labels {
+		if l.IsSeparator {
+			continue
+		}
+		for _, u := range Split(l.Raw, cols) {
+			units++
+			unique[u.Key] = true
+		}
+	}
+	t.Logf("%d linhas, colunas=%+v, %d etiquetas, %d diferentes", len(doc.Labels), cols, units, len(unique))
+}

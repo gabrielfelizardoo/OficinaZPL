@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=OficinaZPL
+Comment=Visualizar, organizar e imprimir etiquetas ZPL
+Exec=OficinaZPL %F
+Icon=oficinazpl
+Terminal=false
+Categories=Office;Utility;
+MimeType=text/plain;application/zip;

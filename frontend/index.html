@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8"/>
+    <meta content="width=device-width, initial-scale=1.0" name="viewport"/>
+    <title>OficinaZPL</title>
+</head>
+<body>
+<div id="app">
+    <header class="topbar">
+        <div class="brand"><span class="brand-mark">▦</span> OficinaZPL</div>
+        <nav class="tabs" role="tablist">
+            <button class="tab active" data-tab="arquivos" role="tab">Arquivos</button>
+            <button class="tab" data-tab="biblioteca" role="tab">Biblioteca</button>
+            <button class="tab" data-tab="historico" role="tab">Histórico</button>
+        </nav>
+        <div class="printer">
+            <label for="printer">Impressora</label>
+            <select id="printer"></select>
+            <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras">⟳</button>
+        </div>
+    </header>
+
+    <div class="layout">
+        <main class="content">
+            <!-- ARQUIVOS -->
+            <section id="tab-arquivos" class="pane active">
+                <div id="dropzone" class="dropzone">
+                    <div class="drop-icon">⬇</div>
+                    <h2>Solte aqui seus arquivos de etiqueta</h2>
+                    <p>.zpl, .txt, .prn ou .zip (Mercado Livre, PGDash, ERP…)</p>
+                    <button id="choose-files" class="primary">Escolher arquivos…</button>
+                </div>
+                <div id="files-toolbar" class="toolbar hidden">
+                    <button id="choose-more">+ Abrir mais arquivos</button>
+                    <span class="sep"></span>
+                    <span class="muted">Selecionar:</span>
+                    <button id="sel-all">Todas</button>
+                    <button id="sel-none">Nenhuma</button>
+                    <input id="sel-range" placeholder="ex.: 1-5, 8, 10-12" title="Números das etiquetas (de todos os arquivos, na ordem da tela)"/>
+                    <button id="sel-range-apply">Aplicar</button>
+                    <span class="sep"></span>
+                    <button id="clear-files" class="ghost">Fechar todos</button>
+                </div>
+                <div id="files"></div>
+            </section>
+
+            <!-- BIBLIOTECA -->
+            <section id="tab-biblioteca" class="pane">
+                <div class="toolbar">
+                    <input id="lib-search" class="grow" placeholder="Buscar por nome ou tag…"/>
+                    <button id="lib-import">Importar…</button>
+                    <button id="lib-export">Exportar…</button>
+                </div>
+                <div id="lib-tags" class="chips"></div>
+                <div class="lib-layout">
+                    <div id="lib-grid" class="grid lib"></div>
+                    <aside class="queue">
+                        <h3>Fila para imprimir</h3>
+                        <div id="queue-list" class="queue-list"></div>
+                        <div id="queue-summary" class="muted small"></div>
+                        <div class="queue-actions">
+                            <button id="queue-zpl">Salvar ZPL</button>
+                            <button id="queue-pdf">PDF</button>
+                            <button id="queue-print" class="primary">Imprimir</button>
+                        </div>
+                        <button id="queue-clear" class="ghost small">Limpar fila</button>
+                    </aside>
+                </div>
+            </section>
+
+            <!-- HISTÓRICO -->
+            <section id="tab-historico" class="pane">
+                <div class="toolbar">
+                    <span class="muted">Últimas impressões (até 200)</span>
+                    <span class="grow"></span>
+                    <button id="hist-clear" class="ghost">Limpar histórico</button>
+                </div>
+                <div id="history"></div>
+            </section>
+        </main>
+
+        <aside class="side">
+            <h3>Etiqueta</h3>
+            <label>Tamanho / rolo
+                <select id="preset">
+                    <option value="auto">Usar o do arquivo (automático)</option>
+                    <option value="envio">Envio – 100 x 150 mm</option>
+                    <option value="duas">Produto – 2 colunas de 40 x 25 mm</option>
+                    <option value="uma">Produto – 1 coluna de 40 x 25 mm</option>
+                    <option value="personalizado">Personalizado…</option>
+                </select>
+            </label>
+            <div id="custom-size" class="row hidden">
+                <label>Largura total (mm)<input id="custom-w" type="number" min="10" step="0.5"/></label>
+                <label>Altura (mm)<input id="custom-h" type="number" min="5" step="0.5"/></label>
+                <label>Colunas<input id="custom-c" type="number" min="1" max="4" step="1"/></label>
+            </div>
+            <p class="hint" id="preset-hint"></p>
+
+            <h3>Ajuste de posição</h3>
+            <div class="stepper">
+                <span id="up-label">Altura: sem ajuste</span>
+                <button data-step="up" data-delta="0.5" title="Subir 0,5 mm">▲</button>
+                <button data-step="up" data-delta="-0.5" title="Descer 0,5 mm">▼</button>
+            </div>
+            <div class="stepper">
+                <span id="right-label">Lado: sem ajuste</span>
+                <button data-step="right" data-delta="-0.5" title="0,5 mm para a esquerda">◀</button>
+                <button data-step="right" data-delta="0.5" title="0,5 mm para a direita">▶</button>
+            </div>
+            <button id="reset-adjust" class="ghost small hidden">Zerar ajustes</button>
+
+            <h3>Separador entre produtos</h3>
+            <select id="separator">
+                <option value="nenhum">Nenhum</option>
+                <option value="branco">Etiqueta em branco</option>
+                <option value="texto">Etiqueta com o nome do próximo</option>
+            </select>
+            <p class="hint">Quando o produto muda, entra uma etiqueta separadora. Os separadores que já vierem no arquivo são trocados.</p>
+
+            <h3>PDF</h3>
+            <select id="pdf-mode">
+                <option value="etiqueta">Uma por página, no tamanho da etiqueta</option>
+                <option value="personalizado">Uma por página, tamanho personalizado</option>
+                <option value="a4">Várias por folha A4 (com linhas de corte)</option>
+            </select>
+            <div id="pdf-custom" class="row hidden">
+                <label>Largura (mm)<input id="pdf-w" type="number" min="10" step="1"/></label>
+                <label>Altura (mm)<input id="pdf-h" type="number" min="10" step="1"/></label>
+            </div>
+
+            <h3>Ferramentas</h3>
+            <div class="tools">
+                <button id="tool-test">Imprimir teste</button>
+                <button id="tool-feed">Avançar etiqueta</button>
+                <button id="tool-cal">Calibrar</button>
+            </div>
+            <p class="hint">Calibre sempre que trocar o rolo. Se não funcionar, segure FEED na impressora até a luz piscar.</p>
+            <p class="version" id="version"></p>
+        </aside>
+    </div>
+
+    <footer id="actionbar" class="actionbar hidden">
+        <span id="sel-summary"></span>
+        <span class="grow"></span>
+        <label class="inline">Cópias <input id="copies" type="number" min="1" max="999" value="1"/></label>
+        <button id="act-zpl">Salvar ZPL</button>
+        <button id="act-pdf">Exportar PDF</button>
+        <button id="act-print" class="primary">Imprimir</button>
+    </footer>
+
+    <div id="toast" class="toast hidden"></div>
+    <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
+</div>
+<script src="./src/main.js" type="module"></script>
+</body>
+</html>
