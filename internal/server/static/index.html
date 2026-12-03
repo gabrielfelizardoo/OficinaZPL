@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OficinaZPL · Impressão pela rede</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body>
+<header class="top">
+  <h1>OficinaZPL · Impressão pela rede</h1>
+  <p class="printer">Impressora: <strong id="printer">…</strong></p>
+</header>
+
+<main>
+  <section aria-labelledby="t-etiquetas">
+    <h2 id="t-etiquetas" class="sr-only">Etiquetas</h2>
+    <input id="search" type="search" class="search" placeholder="Buscar etiqueta por nome ou tag"
+           autocomplete="off" aria-label="Buscar etiqueta">
+    <p id="status" class="muted" aria-live="polite"></p>
+    <ul id="list" class="list"></ul>
+  </section>
+
+  <section class="card-box upload" aria-labelledby="t-upload">
+    <h2 id="t-upload">Enviar arquivo ZPL</h2>
+    <p class="muted">Arquivos .zpl, .txt ou .prn são enviados direto para a impressora, sem alterações.</p>
+    <form id="upload-form">
+      <input id="upload-file" name="file" type="file" accept=".zpl,.txt,.prn" required>
+      <button type="submit" class="btn primary big">Enviar e imprimir</button>
+    </form>
+  </section>
+</main>
+
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-backdrop" data-close></div>
+  <form id="print-form" class="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+    <div class="sheet-head">
+      <h2 id="sheet-title"></h2>
+      <button type="button" class="btn icon" data-close aria-label="Fechar">✕</button>
+    </div>
+    <p id="sheet-size" class="muted"></p>
+
+    <label for="qty">Quantidade</label>
+    <div class="qty">
+      <button type="button" class="btn big" id="qty-minus" aria-label="Diminuir">−</button>
+      <input id="qty" type="number" inputmode="numeric" min="1" max="9999" value="1" required>
+      <button type="button" class="btn big" id="qty-plus" aria-label="Aumentar">+</button>
+    </div>
+
+    <div id="vars"></div>
+
+    <div id="seq" class="seq" hidden>
+      <div>
+        <label for="seq-start">Número inicial</label>
+        <input id="seq-start" type="number" inputmode="numeric" min="0">
+      </div>
+      <div>
+        <label for="seq-digits">Dígitos</label>
+        <input id="seq-digits" type="number" inputmode="numeric" min="0" max="12" value="3">
+      </div>
+    </div>
+
+    <button type="submit" id="print-btn" class="btn primary big full">Imprimir</button>
+  </form>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

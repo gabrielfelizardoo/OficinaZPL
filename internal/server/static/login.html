@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>OficinaZPL · Entrar</title>
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="top">
+  <h1>OficinaZPL · Impressão pela rede</h1>
+</header>
+<main class="login">
+  <form method="post" action="/login" class="card-box">
+    <label for="pin">Digite o PIN mostrado no computador da impressora</label>
+    <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*"
+           minlength="4" maxlength="8" autocomplete="off" required autofocus>
+    {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+    <button type="submit" class="btn primary big">Entrar</button>
+  </form>
+</main>
+</body>
+</html>

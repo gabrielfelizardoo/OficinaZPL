@@ -2,6 +2,10 @@ import './style.css';
 import * as App from '../wailsjs/go/main/App';
 import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
 import { initDesigner } from './designer.js';
+import { initStation } from './station.js';
+import { initConfig } from './config.js';
+import { importPDF } from './pdfimport.js';
+import { t, initI18n } from './i18n.js';
 
 // ---------- utilidades ----------
 const $ = (s) => document.querySelector(s);
@@ -11,6 +15,7 @@ const mm = (v) => (Math.round(v * 10) / 10).toString().replace('.', ',');
 let toastTimer;
 function toast(msg, kind = '') {
   if (!msg) return;
+  msg = String(msg).replace(/^Error:\s*/, '');
   const t = $('#toast');
   t.textContent = msg;
   t.className = 'toast ' + kind;
@@ -67,7 +72,10 @@ function switchTab(name) {
   if (name === 'biblioteca') loadLibrary();
   if (name === 'historico') loadHistory();
   if (name === 'criador' && designer) designer.show();
+  if (name === 'estacao' && station) station.show();
+  if (name === 'config' && config) config.show();
 }
+let station = null, config = null;
 document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
 
 // ---------- impressoras e preferências ----------
@@ -159,18 +167,30 @@ async function afterAdd(res) {
   showResult(res);
   await reloadFiles(true);
 }
-$('#choose-files').onclick = async () => afterAdd(await App.ChooseFiles());
-$('#choose-more').onclick = async () => afterAdd(await App.ChooseFiles());
+// Abre caminhos: PDFs passam pela conversão; o resto é lido direto.
+async function openPaths(paths) {
+  if (!paths || !paths.length) return;
+  const pdfs = paths.filter((p) => /\.pdf$/i.test(p));
+  const others = paths.filter((p) => !/\.pdf$/i.test(p));
+  if (others.length) showResult(await App.AddPaths(others));
+  for (const p of pdfs) await importPDF(p, helpers);
+  await reloadFiles(true);
+}
+// Atalho só para testes no modo de desenvolvimento (não existe no app compilado).
+if (import.meta.env.DEV) window.__ozpl = { openPaths };
+$('#choose-files').onclick = async () => openPaths(await App.ChoosePaths());
+$('#choose-more').onclick = async () => openPaths(await App.ChoosePaths());
 $('#clear-files').onclick = async () => { await App.ClearFiles(); selected.clear(); await reloadFiles(); };
 
 OnFileDrop((x, y, paths) => {
   document.body.classList.remove('dragging');
-  if (paths && paths.length) App.AddPaths(paths).then(afterAdd);
+  openPaths(paths);
 }, false);
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
 window.addEventListener('drop', () => document.body.classList.remove('dragging'));
 EventsOn('arquivos', (res) => afterAdd(res));
+EventsOn('pdfs', (paths) => openPaths(paths));
 
 // ---------- lista de arquivos e grade ----------
 const groupColor = (g) => (g < 0 ? 'transparent' : `hsl(${(g * 67) % 360} 70% 55%)`);
@@ -664,12 +684,19 @@ $('#hist-clear').onclick = async () => {
 };
 
 // ---------- criador ----------
-designer = initDesigner({ $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab });
+const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab, t, reloadPrinters: loadPrinters };
+designer = initDesigner(helpers);
+station = initStation(helpers);
+config = initConfig(helpers);
 
 // ---------- início ----------
 (async () => {
+  const st0 = await App.GetSettings();
+  initI18n(st0.language || 'pt-BR');
   await loadPrinters();
   fillSettings();
   $('#version').textContent = 'OficinaZPL ' + (await App.AppVersion());
   await reloadFiles(true);
+  const pend = await App.PendingPDFs();
+  if (pend.length) openPaths(pend);
 })();

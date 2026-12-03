@@ -1,0 +1,579 @@
+package main
+
+import (
+	"bytes"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/server"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/sheet"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/watch"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
+)
+
+// ---------- pasta monitorada ----------
+
+type WatchStatus struct {
+	Enabled bool          `json:"enabled"`
+	Dir     string        `json:"dir"`
+	Running bool          `json:"running"`
+	Log     []watch.Event `json:"log"`
+}
+
+func (a *App) watchStatus() WatchStatus {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	log := append([]watch.Event{}, a.watchLog...)
+	return WatchStatus{Enabled: a.settings.WatchEnabled, Dir: a.settings.WatchDir, Running: a.watcher != nil, Log: log}
+}
+
+func (a *App) GetWatchStatus() WatchStatus { return a.watchStatus() }
+
+// ChooseWatchDir abre a janela para escolher a pasta.
+func (a *App) ChooseWatchDir() string {
+	dir, err := wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{Title: "Escolha a pasta a monitorar", CanCreateDirectories: true})
+	if err != nil {
+		return ""
+	}
+	return dir
+}
+
+// SetWatch liga ou desliga a pasta monitorada.
+func (a *App) SetWatch(enabled bool, dir string) Result {
+	a.stopWatch()
+	a.mu.Lock()
+	a.settings.WatchEnabled = enabled
+	a.settings.WatchDir = dir
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	if !enabled {
+		return ok("Pasta monitorada desligada.")
+	}
+	if err := a.startWatch(); err != nil {
+		return fail("%v", err)
+	}
+	return ok("Monitorando %s. Arquivos impressos vão para a subpasta \"%s\".", dir, watch.DoneDir)
+}
+
+func (a *App) startWatch() error {
+	a.mu.Lock()
+	dir := a.settings.WatchDir
+	a.mu.Unlock()
+	if strings.TrimSpace(dir) == "" {
+		return errors.New("escolha a pasta a monitorar")
+	}
+	w, err := watch.Start(dir, 2*time.Second, a.printFromWatch, func(ev watch.Event) {
+		a.mu.Lock()
+		a.watchLog = append([]watch.Event{ev}, a.watchLog...)
+		if len(a.watchLog) > 50 {
+			a.watchLog = a.watchLog[:50]
+		}
+		ctx := a.ctx
+		a.mu.Unlock()
+		if ctx != nil {
+			wruntime.EventsEmit(ctx, "pasta", ev)
+		}
+	})
+	if err != nil {
+		return err
+	}
+	a.mu.Lock()
+	a.watcher = w
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *App) stopWatch() {
+	a.mu.Lock()
+	w := a.watcher
+	a.watcher = nil
+	a.mu.Unlock()
+	w.Stop()
+}
+
+// printFromWatch imprime um arquivo que chegou na pasta, com os ajustes e separadores escolhidos.
+func (a *App) printFromWatch(path string) (string, error) {
+	loaded, skipped := files.Load(path)
+	if len(loaded) == 0 {
+		if len(skipped) > 0 {
+			return "", errors.New(skipped[0])
+		}
+		return "", errors.New("nenhuma etiqueta no arquivo")
+	}
+	a.mu.Lock()
+	sep := a.settings.Separator
+	adj := a.settings.Adjust()
+	a.mu.Unlock()
+	total := 0
+	for _, l := range loaded {
+		doc := zpl.Parse(l.Text)
+		items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Separator: sep, Adjust: adj})
+		data := zpl.Join(doc.Preamble, items, adj, 1)
+		if err := a.send("Pasta: "+l.Name, []byte(data), len(items), 1); err != nil {
+			return "", err
+		}
+		total += len(items)
+	}
+	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter()), nil
+}
+
+// ---------- modo estação (leitor de código de barras) ----------
+
+// codesFor lista os códigos que identificam uma etiqueta salva: códigos de barras, QR, SKU e nome.
+func (a *App) codesFor(id string) []string {
+	it, found := a.lib.Get(id)
+	if !found {
+		return nil
+	}
+	raw := it.Raw
+	if it.Design != nil {
+		raw, _ = designer.Generate(*it.Design, designer.Values{Template: true})
+	}
+	var codes []string
+	for _, f := range zpl.Fields(raw) {
+		if (f.Kind == zpl.KindBarcode || f.Kind == zpl.KindQR) && !strings.Contains(f.Text, "{{") {
+			codes = append(codes, f.Text)
+		}
+	}
+	if doc := zpl.Parse(raw); len(doc.Labels) > 0 && doc.Labels[0].SKU != "" {
+		codes = append(codes, doc.Labels[0].SKU)
+	}
+	return append(codes, it.Name)
+}
+
+func normCode(s string) string {
+	return strings.ToUpper(strings.Join(strings.Fields(s), ""))
+}
+
+// StationFind procura na biblioteca a etiqueta do código lido.
+func (a *App) StationFind(code string) (LibItem, error) {
+	want := normCode(code)
+	if want == "" {
+		return LibItem{}, errors.New("código vazio")
+	}
+	items := a.LibraryItems()
+	// 1º: código de barras/QR/SKU idêntico; 2º: nome idêntico.
+	for _, li := range items {
+		codes := a.codesFor(li.ID)
+		for _, c := range codes[:len(codes)-1] {
+			if normCode(c) == want {
+				return li, nil
+			}
+		}
+	}
+	for _, li := range items {
+		if normCode(li.Name) == want {
+			return li, nil
+		}
+	}
+	return LibItem{}, fmt.Errorf("nenhuma etiqueta da biblioteca tem o código %q", strings.TrimSpace(code))
+}
+
+// StationPrint imprime a etiqueta encontrada (com sequencial continuando de onde parou).
+func (a *App) StationPrint(q QueueItem) Result {
+	it, found := a.lib.Get(q.ID)
+	if !found {
+		return fail("etiqueta não encontrada")
+	}
+	if it.Design != nil && designer.Variables(*it.Design).UsesSeq && q.SeqStart <= 0 {
+		q.SeqStart = it.LastSeq + 1
+		if q.SeqDigits == 0 {
+			q.SeqDigits = 3
+		}
+	}
+	res := a.PrintQueue([]QueueItem{q})
+	if res.OK {
+		res.Message = fmt.Sprintf("%s × %d — %s", it.Name, q.Quantity, res.Message)
+	}
+	return res
+}
+
+// SetStationQty guarda a quantidade padrão por leitura.
+func (a *App) SetStationQty(n int) {
+	if n < 1 {
+		n = 1
+	}
+	a.mu.Lock()
+	a.settings.StationQty = n
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+}
+
+// SetFullscreen liga/desliga a tela cheia (modo estação).
+func (a *App) SetFullscreen(on bool) {
+	if on {
+		wruntime.WindowFullscreen(a.ctx)
+	} else {
+		wruntime.WindowUnfullscreen(a.ctx)
+	}
+}
+
+
+// ---------- PDF → térmica ----------
+
+// ChoosePaths abre a janela de arquivos (etiquetas ZPL e PDF) e só devolve os caminhos.
+func (a *App) ChoosePaths() []string {
+	paths, err := wruntime.OpenMultipleFilesDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title: "Abrir etiquetas",
+		Filters: []wruntime.FileFilter{
+			{DisplayName: "Etiquetas (*.zpl, *.txt, *.prn, *.zip, *.pdf)", Pattern: "*.zpl;*.txt;*.prn;*.zip;*.pdf"},
+		},
+	})
+	if err != nil {
+		return nil
+	}
+	return paths
+}
+
+// ReadPDF devolve o PDF em base64 para a interface desenhar as páginas (com o pdf.js).
+func (a *App) ReadPDF(path string) (string, error) {
+	if !strings.EqualFold(filepath.Ext(path), ".pdf") {
+		return "", errors.New("não é um arquivo PDF")
+	}
+	st, err := os.Stat(path)
+	if err != nil {
+		return "", errors.New("não consegui abrir o PDF")
+	}
+	if st.Size() > 60<<20 {
+		return "", errors.New("PDF grande demais (máx. 60 MB)")
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", errors.New("não consegui ler o PDF")
+	}
+	return base64.StdEncoding.EncodeToString(data), nil
+}
+
+// ImageLabelsRequest traz os recortes (PNG em base64) que viram etiquetas.
+type ImageLabelsRequest struct {
+	Name     string   `json:"name"`
+	Images   []string `json:"images"`
+	WidthMM  float64  `json:"widthMM"`
+	HeightMM float64  `json:"heightMM"`
+	Dither   bool     `json:"dither"`
+	Rotate   bool     `json:"rotate"`
+}
+
+func decodeDataURL(s string) (image.Image, error) {
+	if i := strings.Index(s, ","); i >= 0 && strings.HasPrefix(s, "data:") {
+		s = s[i+1:]
+	}
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil, errors.New("imagem inválida")
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, errors.New("formato de imagem não suportado (use PNG ou JPG)")
+	}
+	return img, nil
+}
+
+// AddImageLabels transforma recortes de PDF (ou imagens) em etiquetas ZPL e abre como um arquivo.
+func (a *App) AddImageLabels(req ImageLabelsRequest) Result {
+	if len(req.Images) == 0 {
+		return fail("nenhuma etiqueta encontrada no PDF")
+	}
+	if req.WidthMM < 10 || req.HeightMM < 10 {
+		return fail("tamanho de etiqueta inválido")
+	}
+	var b strings.Builder
+	for i, d := range req.Images {
+		img, err := decodeDataURL(d)
+		if err != nil {
+			return fail("etiqueta %d: %v", i+1, err)
+		}
+		b.WriteString(graphic.LabelImage(img, req.WidthMM, req.HeightMM, graphic.Options{AutoRotate: req.Rotate, Dither: req.Dither}))
+		b.WriteString("\n")
+	}
+	doc := zpl.Parse(b.String())
+	a.mu.Lock()
+	a.nextID++
+	a.files = append(a.files, &fileEntry{ID: fmt.Sprintf("f%d", a.nextID), Name: req.Name, Doc: doc})
+	a.mu.Unlock()
+	return ok("%d etiqueta(s) criada(s) a partir do PDF, em %s x %s mm.", len(req.Images), zpl.FormatMM(req.WidthMM), zpl.FormatMM(req.HeightMM))
+}
+
+// ---------- servidor na rede local ----------
+
+type serverBackend struct{ a *App }
+
+func (b serverBackend) Items() []server.Item {
+	out := []server.Item{}
+	for _, li := range b.a.LibraryItems() {
+		out = append(out, server.Item{ID: li.ID, Name: li.Name, Tags: li.Tags, Vars: li.Vars.Custom, UsesSeq: li.Vars.UsesSeq,
+			LastSeq: li.LastSeq, WidthMM: li.WidthMM, HeightMM: li.HeightMM})
+	}
+	return out
+}
+
+func (b serverBackend) Thumb(id string, width int) ([]byte, error) {
+	s, err := b.a.LibraryThumb(id, width)
+	if err != nil {
+		return nil, err
+	}
+	if i := strings.Index(s, ","); i >= 0 {
+		s = s[i+1:]
+	}
+	return base64.StdEncoding.DecodeString(s)
+}
+
+func (b serverBackend) Print(req server.PrintRequest) (string, error) {
+	r := b.a.StationPrint(QueueItem{ID: req.ID, Quantity: req.Quantity, Vars: req.Vars, SeqStart: req.SeqStart, SeqDigits: req.SeqDigits})
+	if !r.OK {
+		return "", errors.New(r.Message)
+	}
+	return r.Message, nil
+}
+
+func (b serverBackend) PrintRaw(name string, data []byte) (string, error) {
+	doc := zpl.Parse(string(data))
+	if len(doc.Labels) == 0 {
+		return "", errors.New("o arquivo não tem etiquetas ZPL")
+	}
+	b.a.mu.Lock()
+	adj := b.a.settings.Adjust()
+	b.a.mu.Unlock()
+	items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Adjust: adj})
+	if err := b.a.send("Rede: "+name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items), 1); err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", len(items), b.a.currentPrinter()), nil
+}
+
+func (b serverBackend) PrinterName() string { return b.a.currentPrinter() }
+
+type ServerStatus struct {
+	Enabled bool     `json:"enabled"`
+	Running bool     `json:"running"`
+	Port    int      `json:"port"`
+	HasPIN  bool     `json:"hasPin"`
+	URLs    []string `json:"urls"`
+	QR      string   `json:"qr"`
+}
+
+// GetServerStatus informa se o servidor está ligado e os endereços para abrir no celular.
+func (a *App) GetServerStatus() ServerStatus {
+	a.mu.Lock()
+	st := ServerStatus{Enabled: a.settings.ServerEnabled, Port: a.settings.ServerPort, HasPIN: a.settings.ServerPIN != ""}
+	srv := a.srv
+	a.mu.Unlock()
+	if srv != nil && srv.Running() {
+		st.Running = true
+		st.URLs = srv.URLs()
+		if len(st.URLs) > 0 {
+			st.QR = qrPNG(st.URLs[0])
+		}
+	}
+	if st.URLs == nil {
+		st.URLs = []string{}
+	}
+	return st
+}
+
+// qrPNG desenha um QR code (com o mesmo desenhador das etiquetas) para abrir o endereço no celular.
+func qrPNG(text string) string {
+	raw := "^XA^PW400^LL400^FO20,20^BQN,2,8^FDQA," + text + "^FS^XZ"
+	img, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Size: &zpl.Size{WidthMM: 50, HeightMM: 50}}})
+	if err != nil {
+		return ""
+	}
+	data, err := render.PNG(img)
+	if err != nil {
+		return ""
+	}
+	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+// SetServer liga ou desliga o servidor na rede local.
+func (a *App) SetServer(enabled bool, port int, pin string) Result {
+	pin = strings.TrimSpace(pin)
+	if pin != "" && (len(pin) < 4 || len(pin) > 8 || strings.Trim(pin, "0123456789") != "") {
+		return fail("o PIN precisa ter de 4 a 8 números")
+	}
+	if port <= 0 || port > 65535 {
+		port = 8787
+	}
+	a.stopServer()
+	a.mu.Lock()
+	a.settings.ServerEnabled, a.settings.ServerPort, a.settings.ServerPIN = enabled, port, pin
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	if !enabled {
+		return ok("Servidor na rede desligado.")
+	}
+	if err := a.startServer(); err != nil {
+		return fail("%v", err)
+	}
+	return ok("Servidor ligado na porta %d.", port)
+}
+
+func (a *App) startServer() error {
+	a.mu.Lock()
+	port, pin := a.settings.ServerPort, a.settings.ServerPIN
+	a.mu.Unlock()
+	srv := server.New(serverBackend{a})
+	if err := srv.Start(port, pin); err != nil {
+		return fmt.Errorf("não consegui ligar o servidor na porta %d (já está em uso?)", port)
+	}
+	a.mu.Lock()
+	a.srv = srv
+	a.mu.Unlock()
+	return nil
+}
+
+func (a *App) stopServer() {
+	a.mu.Lock()
+	srv := a.srv
+	a.srv = nil
+	a.mu.Unlock()
+	if srv != nil {
+		_ = srv.Stop()
+	}
+}
+
+// ---------- planilha → etiquetas em lote ----------
+
+type SheetInfo struct {
+	Name    string     `json:"name"`
+	Headers []string   `json:"headers"`
+	Preview [][]string `json:"preview"`
+	Rows    int        `json:"rows"`
+}
+
+// OpenSheet abre um CSV ou XLSX para imprimir etiquetas em lote.
+func (a *App) OpenSheet() (SheetInfo, error) {
+	path, err := wruntime.OpenFileDialog(a.ctx, wruntime.OpenDialogOptions{
+		Title:   "Abrir planilha",
+		Filters: []wruntime.FileFilter{{DisplayName: "Planilhas (*.xlsx, *.csv, *.txt)", Pattern: "*.xlsx;*.xlsm;*.csv;*.txt;*.tsv"}},
+	})
+	if err != nil || path == "" {
+		return SheetInfo{}, errors.New("")
+	}
+	t, err := sheet.Read(path)
+	if err != nil {
+		return SheetInfo{}, err
+	}
+	a.mu.Lock()
+	a.sheet = t
+	a.mu.Unlock()
+	prev := t.Rows
+	if len(prev) > 5 {
+		prev = prev[:5]
+	}
+	return SheetInfo{Name: filepath.Base(path), Headers: t.Headers, Preview: prev, Rows: len(t.Rows)}, nil
+}
+
+// SheetJob descreve como ligar as colunas às variáveis da etiqueta.
+type SheetJob struct {
+	Design    designer.Design   `json:"design"`
+	Mapping   map[string]string `json:"mapping"`  // variável -> coluna
+	QtyColumn string            `json:"qtyColumn"` // "" = 1 por linha
+	SeqStart  int               `json:"seqStart"`
+	SeqDigits int               `json:"seqDigits"`
+	Action    string            `json:"action"` // imprimir, pdf, zpl, contar
+}
+
+type SheetResult struct {
+	OK      bool   `json:"ok"`
+	Message string `json:"message"`
+	Units   int    `json:"units"`
+	Rows    int    `json:"rows"`
+}
+
+// RunSheet gera uma etiqueta para cada linha (repetida pela coluna de quantidade).
+func (a *App) RunSheet(job SheetJob) SheetResult {
+	a.mu.Lock()
+	t := a.sheet
+	adj := a.settings.Adjust()
+	sep := a.settings.Separator
+	a.mu.Unlock()
+	if t == nil {
+		return SheetResult{Message: "abra uma planilha primeiro"}
+	}
+	if len(job.Design.Elements) == 0 {
+		return SheetResult{Message: "a etiqueta está vazia"}
+	}
+	var items []zpl.ComposeItem
+	seq, units := job.SeqStart, 0
+	qtyCol := -1
+	if job.QtyColumn != "" {
+		qtyCol = t.Column(job.QtyColumn)
+	}
+	for r, row := range t.Rows {
+		qty := 1
+		if qtyCol >= 0 {
+			n := 0
+			fmt.Sscan(strings.TrimSpace(strings.SplitN(row[qtyCol], ",", 2)[0]), &n)
+			qty = n
+			if qty <= 0 {
+				continue
+			}
+		}
+		vars := map[string]string{}
+		for v, col := range job.Mapping {
+			if i := t.Column(col); i >= 0 {
+				vars[v] = row[i]
+			}
+		}
+		raws, probs := designer.Batch(job.Design, designer.Values{Vars: vars, SeqStart: seq, SeqDigits: job.SeqDigits}, qty)
+		if len(probs) > 0 {
+			return SheetResult{Message: fmt.Sprintf("linha %d da planilha: %s", r+2, probs[0].Message)}
+		}
+		name := fmt.Sprintf("linha %d", r+2)
+		for _, v := range vars {
+			if strings.TrimSpace(v) != "" {
+				name = v
+				break
+			}
+		}
+		items = append(items, zpl.ComposeItem{Raws: raws, Name: name})
+		seq += qty
+		units += qty
+	}
+	if units == 0 {
+		return SheetResult{Message: "nenhuma linha com quantidade para imprimir"}
+	}
+	size := job.Design.Size()
+	adj.Size = &size
+	rows := zpl.Compose(items, size, sep)
+	res := SheetResult{OK: true, Units: units, Rows: len(rows)}
+	switch job.Action {
+	case "contar":
+		res.Message = fmt.Sprintf("%d etiqueta(s) em %d linha(s) do rolo", units, len(rows))
+		return res
+	case "pdf":
+		imgs, err := a.imagesFor("", rows, adj)
+		if err != nil {
+			return SheetResult{Message: err.Error()}
+		}
+		r := a.savePDF(imgs, "etiquetas.pdf")
+		res.OK, res.Message = r.OK, r.Message
+	case "zpl":
+		r := a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")
+		res.OK, res.Message = r.OK, r.Message
+	default:
+		if err := a.send("Planilha", []byte(zpl.Join("", rowsToItems(rows), adj, 1)), len(rows), 1); err != nil {
+			return SheetResult{Message: err.Error()}
+		}
+		res.Message = fmt.Sprintf("%d etiqueta(s) em %d linha(s) enviadas para %s.", units, len(rows), a.currentPrinter())
+	}
+	return res
+}

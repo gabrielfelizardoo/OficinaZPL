@@ -261,6 +261,9 @@ type JobItem struct {
 // BuildJob monta a sequência final a partir das etiquetas escolhidas (na ordem do arquivo).
 // Com separador ligado, os separadores antigos do arquivo são trocados pelos novos.
 func BuildJob(labels []Label, opts JobOptions) []JobItem {
+	if opts.Separator == "" {
+		opts.Separator = SeparatorNone
+	}
 	counts := map[int]int{}
 	for _, l := range labels {
 		if !l.IsSeparator {

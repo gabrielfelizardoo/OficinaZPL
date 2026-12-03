@@ -23,6 +23,40 @@ type Settings struct {
 	RightMM   float64           `json:"rightMM"`
 	Separator zpl.SeparatorMode `json:"separator"`
 	PDF       pdf.Layout        `json:"pdf"`
+
+	// Impressoras de rede cadastradas (IP + porta, normalmente 9100).
+	NetPrinters []NetPrinter `json:"netPrinters"`
+	// Linguagem de cada impressora: "zpl" (padrão), "tspl" ou "epl".
+	Languages map[string]PrinterLang `json:"languages"`
+
+	// Pasta monitorada: arquivos que chegarem nela são impressos sozinhos.
+	WatchEnabled bool   `json:"watchEnabled"`
+	WatchDir     string `json:"watchDir"`
+
+	// Servidor na rede local.
+	ServerEnabled bool   `json:"serverEnabled"`
+	ServerPort    int    `json:"serverPort"`
+	ServerPIN     string `json:"serverPin"`
+
+	// Idioma da interface: pt-BR, en, es.
+	Language string `json:"language"`
+
+	// Modo estação: quantidade padrão por leitura.
+	StationQty int `json:"stationQty"`
+}
+
+// NetPrinter é uma impressora acessada direto pela rede.
+type NetPrinter struct {
+	Name string `json:"name"`
+	Host string `json:"host"`
+	Port int    `json:"port"`
+}
+
+// PrinterLang define a linguagem que a impressora entende.
+type PrinterLang struct {
+	Lang   string  `json:"lang"`   // zpl, tspl, epl
+	Invert bool    `json:"invert"` // inverte preto/branco (algumas TSPL/EPL)
+	GapMM  float64 `json:"gapMM"`  // espaço entre etiquetas (TSPL)
 }
 
 // Size converte o tamanho escolhido. nil = usar o do arquivo (ou automático).
@@ -57,7 +91,8 @@ func (s Settings) Adjust() zpl.Adjust {
 
 func defaults() Settings {
 	return Settings{Preset: "auto", CustomW: 100, CustomH: 150, CustomCol: 1, Separator: zpl.SeparatorNone,
-		PDF: pdf.Layout{Mode: "etiqueta", WidthMM: 100, HeightMM: 150}}
+		PDF: pdf.Layout{Mode: "etiqueta", WidthMM: 100, HeightMM: 150}, ServerPort: 8787, Language: "pt-BR", StationQty: 1,
+		NetPrinters: []NetPrinter{}, Languages: map[string]PrinterLang{}}
 }
 
 // HistoryItem é uma impressão feita.
@@ -98,6 +133,18 @@ func (s *Store) LoadSettings() Settings {
 	st := defaults()
 	if data, err := os.ReadFile(filepath.Join(s.dir, "preferencias.json")); err == nil {
 		_ = json.Unmarshal(data, &st)
+	}
+	if st.NetPrinters == nil {
+		st.NetPrinters = []NetPrinter{}
+	}
+	if st.Languages == nil {
+		st.Languages = map[string]PrinterLang{}
+	}
+	if st.ServerPort == 0 {
+		st.ServerPort = 8787
+	}
+	if st.StationQty < 1 {
+		st.StationQty = 1
 	}
 	return st
 }

@@ -287,6 +287,9 @@ type ComposeItem struct {
 // Compose monta as linhas para imprimir, encaixando as unidades nas colunas do rolo.
 // Com separador, cada produto começa numa linha nova e ganha uma etiqueta separadora antes.
 func Compose(items []ComposeItem, size Size, sep SeparatorMode) []string {
+	if sep == "" {
+		sep = SeparatorNone
+	}
 	cols := size.Columns
 	if cols < 1 {
 		cols = 1

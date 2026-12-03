@@ -23,7 +23,10 @@ import (
 	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/server"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/sheet"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/watch"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -46,17 +49,22 @@ type candidate struct {
 
 // App é a ponte entre a interface e o resto do programa.
 type App struct {
-	ctx      context.Context
-	mu       sync.Mutex
-	files    []*fileEntry
-	nextID   int
-	store    *store.Store
-	lib      *library.Library
-	settings store.Settings
-	cache    *render.Cache
-	cands    map[string]candidate
-	pending  []string
-	sem      chan struct{}
+	ctx        context.Context
+	mu         sync.Mutex
+	files      []*fileEntry
+	nextID     int
+	store      *store.Store
+	lib        *library.Library
+	settings   store.Settings
+	cache      *render.Cache
+	cands      map[string]candidate
+	pending    []string
+	sem        chan struct{}
+	watcher    *watch.Watcher
+	watchLog   []watch.Event
+	srv        *server.Server
+	pendingPDF []string
+	sheet      *sheet.Table
 }
 
 func NewApp() *App {
@@ -84,6 +92,24 @@ func (a *App) startup(ctx context.Context) {
 	if len(pending) > 0 {
 		a.AddPaths(pending)
 	}
+	a.mu.Lock()
+	watchOn := a.settings.WatchEnabled
+	a.mu.Unlock()
+	if watchOn {
+		_ = a.startWatch()
+	}
+	a.mu.Lock()
+	srvOn := a.settings.ServerEnabled
+	a.mu.Unlock()
+	if srvOn {
+		_ = a.startServer()
+	}
+}
+
+// shutdown fecha a pasta monitorada e o servidor ao sair.
+func (a *App) shutdown(ctx context.Context) {
+	a.stopWatch()
+	a.stopServer()
 }
 
 // OpenFromOS recebe arquivos abertos pelo sistema (ícone do app, "Abrir com", 2ª instância).
@@ -97,15 +123,29 @@ func (a *App) OpenFromOS(paths []string) {
 	if len(valid) == 0 {
 		return
 	}
+	// PDFs são desenhados pela interface (pdf.js); os demais são lidos aqui.
+	var pdfs, others []string
+	for _, p := range valid {
+		if strings.EqualFold(filepath.Ext(p), ".pdf") {
+			pdfs = append(pdfs, p)
+		} else {
+			others = append(others, p)
+		}
+	}
 	a.mu.Lock()
 	if a.ctx == nil {
-		a.pending = append(a.pending, valid...)
+		a.pending = append(a.pending, others...)
+		a.pendingPDF = append(a.pendingPDF, pdfs...)
 		a.mu.Unlock()
 		return
 	}
 	a.mu.Unlock()
-	res := a.AddPaths(valid)
-	wruntime.EventsEmit(a.ctx, "arquivos", res)
+	if len(others) > 0 {
+		wruntime.EventsEmit(a.ctx, "arquivos", a.AddPaths(others))
+	}
+	if len(pdfs) > 0 {
+		wruntime.EventsEmit(a.ctx, "pdfs", pdfs)
+	}
 	wruntime.WindowUnminimise(a.ctx)
 	wruntime.WindowShow(a.ctx)
 }
@@ -117,8 +157,10 @@ type Result struct {
 	Message string `json:"message"`
 }
 
-func ok(msg string, args ...any) Result   { return Result{OK: true, Message: fmt.Sprintf(msg, args...)} }
-func fail(msg string, args ...any) Result { return Result{OK: false, Message: fmt.Sprintf(msg, args...)} }
+func ok(msg string, args ...any) Result { return Result{OK: true, Message: fmt.Sprintf(msg, args...)} }
+func fail(msg string, args ...any) Result {
+	return Result{OK: false, Message: fmt.Sprintf(msg, args...)}
+}
 
 type FileView struct {
 	ID      string      `json:"id"`
@@ -371,7 +413,7 @@ func (a *App) send(name string, data []byte, labels, copies int) error {
 	if q == "" {
 		return errors.New("escolha uma impressora")
 	}
-	if err := printer.SendRaw(q, name, data); err != nil {
+	if err := a.deliver(q, name, data); err != nil {
 		return err
 	}
 	a.store.AddHistory(store.HistoryItem{ID: newID(), Date: time.Now(), Name: name, Labels: labels, Copies: copies, Printer: q}, data)
@@ -938,7 +980,7 @@ func (a *App) sendTool(name, data string) Result {
 	if q == "" {
 		return fail("escolha uma impressora")
 	}
-	if err := printer.SendRaw(q, name, []byte(data)); err != nil {
+	if err := a.deliver(q, name, []byte(data)); err != nil {
 		return fail("%v", err)
 	}
 	return ok("%s enviado para %s.", name, q)
@@ -984,6 +1026,11 @@ func (a *App) Printers() []string {
 	if err != nil || list == nil {
 		list = []string{}
 	}
+	a.mu.Lock()
+	for _, np := range a.settings.NetPrinters {
+		list = append(list, printer.NetPrefix+np.Name)
+	}
+	a.mu.Unlock()
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.settings.Printer == "" && len(list) > 0 {
@@ -1212,4 +1259,116 @@ func (a *App) DesignZPL(d designer.Design, qty int, v designer.Values) Result {
 		return fail("%v", err)
 	}
 	return a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")
+}
+
+// ---------- envio para a impressora (fila do sistema ou rede) ----------
+
+// deliver envia os dados para a impressora, convertendo de ZPL para TSPL/EPL quando ela não fala ZPL.
+func (a *App) deliver(queue, title string, data []byte) error {
+	a.mu.Lock()
+	lang := a.settings.Languages[queue]
+	var np *store.NetPrinter
+	if strings.HasPrefix(queue, printer.NetPrefix) {
+		name := strings.TrimPrefix(queue, printer.NetPrefix)
+		for _, p := range a.settings.NetPrinters {
+			if p.Name == name {
+				c := p
+				np = &c
+			}
+		}
+	}
+	a.mu.Unlock()
+	if lang.Lang != "" && lang.Lang != "zpl" && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("~JC")) {
+		conv, err := convertLanguage(data, lang)
+		if err != nil {
+			return err
+		}
+		data = conv
+	}
+	if strings.HasPrefix(queue, printer.NetPrefix) {
+		if np == nil {
+			return fmt.Errorf("impressora de rede %q não está mais cadastrada", strings.TrimPrefix(queue, printer.NetPrefix))
+		}
+		return printer.SendTCP(np.Host, np.Port, data)
+	}
+	return printer.SendRaw(queue, title, data)
+}
+
+// AddNetPrinter cadastra uma impressora de rede (IP e porta, normalmente 9100).
+func (a *App) AddNetPrinter(name, host string, port int) Result {
+	name, host = strings.TrimSpace(name), strings.TrimSpace(host)
+	if name == "" || host == "" {
+		return fail("informe o nome e o IP da impressora")
+	}
+	if port <= 0 {
+		port = 9100
+	}
+	a.mu.Lock()
+	for _, p := range a.settings.NetPrinters {
+		if strings.EqualFold(p.Name, name) {
+			a.mu.Unlock()
+			return fail("já existe uma impressora de rede chamada %q", name)
+		}
+	}
+	a.settings.NetPrinters = append(a.settings.NetPrinters, store.NetPrinter{Name: name, Host: host, Port: port})
+	a.settings.Printer = printer.NetPrefix + name
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	return ok("Impressora de rede %q cadastrada.", name)
+}
+
+// RemoveNetPrinter apaga o cadastro de uma impressora de rede.
+func (a *App) RemoveNetPrinter(name string) Result {
+	a.mu.Lock()
+	out := a.settings.NetPrinters[:0]
+	for _, p := range a.settings.NetPrinters {
+		if p.Name != name {
+			out = append(out, p)
+		}
+	}
+	a.settings.NetPrinters = out
+	if a.settings.Printer == printer.NetPrefix+name {
+		a.settings.Printer = ""
+	}
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	return ok("Impressora %q removida.", name)
+}
+
+// TestNetPrinter verifica se o IP e a porta respondem.
+func (a *App) TestNetPrinter(host string, port int) Result {
+	if err := printer.TestTCP(host, port); err != nil {
+		return fail("%v", err)
+	}
+	return ok("A impressora respondeu.")
+}
+
+// SetPrinterLanguage define se a impressora fala ZPL, TSPL ou EPL.
+func (a *App) SetPrinterLanguage(queue, lang string, invert bool, gapMM float64) Result {
+	if lang != "zpl" && lang != "tspl" && lang != "epl" {
+		return fail("linguagem desconhecida")
+	}
+	a.mu.Lock()
+	if a.settings.Languages == nil {
+		a.settings.Languages = map[string]store.PrinterLang{}
+	}
+	a.settings.Languages[queue] = store.PrinterLang{Lang: lang, Invert: invert, GapMM: gapMM}
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	return ok("")
+}
+
+// PendingPDFs devolve (uma vez) os PDFs abertos junto com o app.
+func (a *App) PendingPDFs() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.pendingPDF
+	a.pendingPDF = nil
+	if out == nil {
+		out = []string{}
+	}
+	return out
 }

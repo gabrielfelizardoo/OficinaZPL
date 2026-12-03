@@ -13,7 +13,9 @@
             <button class="tab active" data-tab="arquivos" role="tab">Arquivos</button>
             <button class="tab" data-tab="biblioteca" role="tab">Biblioteca</button>
             <button class="tab" data-tab="criador" role="tab">Criador</button>
+            <button class="tab" data-tab="estacao" role="tab">Estação</button>
             <button class="tab" data-tab="historico" role="tab">Histórico</button>
+            <button class="tab" data-tab="config" role="tab">Configurações</button>
         </nav>
         <div class="printer">
             <label for="printer">Impressora</label>
@@ -29,7 +31,7 @@
                 <div id="dropzone" class="dropzone">
                     <div class="drop-icon">⬇</div>
                     <h2>Solte aqui seus arquivos de etiqueta</h2>
-                    <p>.zpl, .txt, .prn ou .zip (Mercado Livre, PGDash, ERP…)</p>
+                    <p>.zpl, .txt, .prn, .zip ou PDF (Mercado Livre, Shopee, Amazon, PGDash, ERP…)</p>
                     <button id="choose-files" class="primary">Escolher arquivos…</button>
                 </div>
                 <div id="files-toolbar" class="toolbar hidden">
@@ -91,6 +93,9 @@
                         <button data-add="qr">▦ QR code</button>
                         <button data-add="linha">― Linha</button>
                         <button data-add="caixa">▭ Caixa</button>
+                        <button data-add="imagem">🖼 Imagem / logo</button>
+                        <h4>Lote</h4>
+                        <button id="dz-sheet">📊 Imprimir de planilha…</button>
                         <h4>Variáveis</h4>
                         <p class="hint">Use em textos e códigos:</p>
                         <ul class="var-help">
@@ -117,6 +122,89 @@
                     <button id="dz-zpl">Salvar ZPL</button>
                     <button id="dz-pdf">PDF</button>
                     <button id="dz-print" class="primary">Imprimir</button>
+                </div>
+            </section>
+
+            <!-- ESTAÇÃO -->
+            <section id="tab-estacao" class="pane">
+                <div class="station">
+                    <div class="station-top">
+                        <div>
+                            <h2>Modo estação</h2>
+                            <p class="muted">Bipe o código de barras, o SKU ou digite o nome da etiqueta e aperte Enter.</p>
+                        </div>
+                        <button id="st-full">⛶ Tela cheia</button>
+                    </div>
+                    <input id="st-code" class="station-input" placeholder="Bipe ou digite o código…" autocomplete="off" spellcheck="false">
+                    <div class="station-qty">
+                        <span>Quantidade por leitura</span>
+                        <button id="st-minus" class="big">−</button>
+                        <input id="st-qty" type="number" min="1" value="1">
+                        <button id="st-plus" class="big">+</button>
+                    </div>
+                    <div id="st-vars" class="station-vars"></div>
+                    <div id="st-last" class="station-last"></div>
+                    <h4>Últimas leituras</h4>
+                    <div id="st-log" class="station-log"></div>
+                </div>
+            </section>
+
+            <!-- CONFIGURAÇÕES -->
+            <section id="tab-config" class="pane">
+                <div class="config-grid">
+                    <div class="card-box">
+                        <h3>Impressoras de rede</h3>
+                        <p class="hint">Impressoras ligadas por cabo de rede ou Wi-Fi recebem as etiquetas direto pelo IP (porta 9100), sem instalar driver.</p>
+                        <div id="cfg-net-list"></div>
+                        <div class="row3">
+                            <input id="cfg-net-name" placeholder="Nome (ex.: Expedição)">
+                            <input id="cfg-net-host" placeholder="IP (ex.: 192.168.0.50)">
+                            <input id="cfg-net-port" type="number" value="9100">
+                        </div>
+                        <div class="btn-row"><button id="cfg-net-test">Testar conexão</button><button id="cfg-net-add" class="primary">Adicionar</button></div>
+                    </div>
+                    <div class="card-box">
+                        <h3>Linguagem da impressora</h3>
+                        <p class="hint">A maioria das térmicas entende ZPL. Algumas baratas só entendem TSPL ou EPL: nesse caso a OficinaZPL converte cada etiqueta em imagem antes de enviar.</p>
+                        <label>Impressora<select id="cfg-lang-printer"></select></label>
+                        <label>Linguagem<select id="cfg-lang">
+                            <option value="zpl">ZPL (Zebra, Elgin L42, maioria)</option>
+                            <option value="tspl">TSPL (TSC e muitas térmicas chinesas)</option>
+                            <option value="epl">EPL (Zebra antigas, como LP2844)</option>
+                        </select></label>
+                        <div id="cfg-lang-extra" class="row2">
+                            <label>Espaço entre etiquetas (mm)<input id="cfg-gap" type="number" step="0.5" min="0" value="2"></label>
+                            <label class="check-row"><input type="checkbox" id="cfg-invert"> Inverter preto/branco</label>
+                        </div>
+                        <p class="hint">Se sair "em negativo" (fundo preto), marque "Inverter".</p>
+                        <div class="btn-row"><button id="cfg-lang-save" class="primary">Salvar</button></div>
+                    </div>
+                    <div class="card-box">
+                        <h3>Pasta monitorada</h3>
+                        <p class="hint">Todo arquivo .zpl, .txt, .prn ou .zip salvo nesta pasta (pelo ERP, PGDash, outro sistema) é impresso sozinho, com o tamanho, ajustes e separadores do painel ao lado. Depois vai para a subpasta "impressos" (ou "com-erro").</p>
+                        <div class="row-path"><input id="cfg-watch-dir" placeholder="Nenhuma pasta escolhida" readonly><button id="cfg-watch-choose">Escolher…</button></div>
+                        <label class="check-row"><input type="checkbox" id="cfg-watch-on"> Monitorar esta pasta</label>
+                        <div id="cfg-watch-log" class="mini-log"></div>
+                    </div>
+                    <div class="card-box">
+                        <h3>Servidor na rede local</h3>
+                        <p class="hint">Celulares, tablets e outros computadores da mesma rede abrem um endereço no navegador e imprimem etiquetas da biblioteca por este computador, sem instalar nada.</p>
+                        <div class="row2">
+                            <label>Porta<input id="cfg-srv-port" type="number" value="8787"></label>
+                            <label>PIN de acesso (4 a 8 números, opcional)<input id="cfg-srv-pin" inputmode="numeric" maxlength="8"></label>
+                        </div>
+                        <label class="check-row"><input type="checkbox" id="cfg-srv-on"> Ligar servidor</label>
+                        <div id="cfg-srv-info"></div>
+                        <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão não é criptografada: use só em rede de confiança e com PIN.</p>
+                    </div>
+                    <div class="card-box">
+                        <h3>Idioma</h3>
+                        <select id="cfg-language">
+                            <option value="pt-BR">Português (Brasil)</option>
+                            <option value="en">English</option>
+                            <option value="es">Español</option>
+                        </select>
+                    </div>
                 </div>
             </section>
 

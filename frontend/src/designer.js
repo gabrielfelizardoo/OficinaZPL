@@ -11,7 +11,7 @@ const SYMBOLOGIES = [
   ['datamatrix', 'DataMatrix (peças pequenas)'],
   ['pdf417', 'PDF417 (documentos)'],
 ];
-const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa' };
+const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa', imagem: 'Imagem' };
 const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
 
 export function initDesigner(h) {
@@ -152,6 +152,7 @@ export function initDesigner(h) {
       qr: { text: 'https://', qrSize: 3 },
       linha: { w: Math.max(5, W - 4), thickness: 0.3, y: H / 2 },
       caixa: { x: 1, y: 1, w: W - 2, h: H - 2, thickness: 0.3 },
+      imagem: { w: Math.min(20, W - 4), h: Math.min(20, H - 4), image: '', dither: false },
     };
     const e = { ...base, ...defaults[type] };
     design.elements.push(e);
@@ -210,6 +211,11 @@ export function initDesigner(h) {
     } else if (e.type === 'linha') {
       body = num('w', 'Comprimento (mm)', e.w) + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1) +
         selOpt('rotation', 'Direção', e.rotation, [[0, 'Horizontal'], [90, 'Vertical']]);
+    } else if (e.type === 'imagem') {
+      body = `<button data-act="img" class="primary">${e.image ? 'Trocar imagem…' : 'Escolher imagem…'}</button>
+        <p class="hint">PNG ou JPG. A imagem é ajustada à área abaixo, mantendo a proporção.</p>
+        <div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` +
+        chk('dither', 'Pontilhar (para fotos e degradês)', e.dither);
     } else if (e.type === 'caixa') {
       body = `<div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1);
     }
@@ -243,6 +249,8 @@ export function initDesigner(h) {
         scheduleRender();
       };
     });
+    const imgBtn = p.querySelector('[data-act=img]');
+    if (imgBtn) imgBtn.onclick = () => pickImage(e);
     p.querySelector('[data-act=del]').onclick = removeSelected;
     p.querySelector('[data-act=dup]').onclick = () => {
       const c = { ...e, id: newId(), x: e.x + 2, y: e.y + 2 };
@@ -252,6 +260,91 @@ export function initDesigner(h) {
       scheduleRender(0);
     };
   }
+
+  // Lê a imagem escolhida e reduz para no máximo 1000 px (o desenho fica leve).
+  function pickImage(e) {
+    const input = document.createElement('input');
+    input.type = 'file';
+    input.accept = 'image/png,image/jpeg';
+    input.onchange = () => {
+      const f = input.files[0];
+      if (!f) return;
+      const img = new Image();
+      img.onload = () => {
+        const k = Math.min(1, 1000 / Math.max(img.width, img.height));
+        const c = document.createElement('canvas');
+        c.width = Math.round(img.width * k);
+        c.height = Math.round(img.height * k);
+        const ctx = c.getContext('2d');
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(0, 0, c.width, c.height);
+        ctx.drawImage(img, 0, 0, c.width, c.height);
+        e.image = c.toDataURL('image/png');
+        // mantém a proporção da imagem na altura
+        e.h = Math.round((e.w * c.height / c.width) * 2) / 2;
+        URL.revokeObjectURL(img.src);
+        renderProps();
+        scheduleRender(0);
+      };
+      img.onerror = () => toast('Não consegui abrir essa imagem.', 'error');
+      img.src = URL.createObjectURL(f);
+    };
+    input.click();
+  }
+
+  // ---------- planilha → etiquetas em lote ----------
+  $('#dz-sheet').onclick = async () => {
+    if (!design.elements.length) { toast('Monte a etiqueta primeiro (use variáveis como {{sku}} e {{nome}}).', 'error'); return; }
+    let info;
+    try { info = await App.OpenSheet(); } catch (err) { if (String(err)) toast(String(err), 'error'); return; }
+    const vars = info.custom || (await App.RenderDesign(design, test)).vars.custom;
+    const norm = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
+    const guess = (v) => info.headers.find((hd) => norm(hd) === norm(v)) || '';
+    const qtyGuess = info.headers.find((hd) => /^(qtd|qtde|quant|quantidade|qty)/i.test(norm(hd))) || '';
+    const opts = (sel) => `<option value="">—</option>` + info.headers.map((hd) => `<option ${hd === sel ? 'selected' : ''}>${esc(hd)}</option>`).join('');
+    const box = openModal(`
+      <div class="modal-head"><h2>Imprimir de planilha</h2>
+        <p>${esc(info.name)} · ${info.rows} linha(s). Ligue cada variável da etiqueta a uma coluna.</p></div>
+      <div class="modal-body form">
+        ${vars.length ? vars.map((v) => `<label>{{${esc(v)}}}<select data-var="${esc(v)}">${opts(guess(v))}</select></label>`).join('')
+          : '<p class="dup small">⚠ A etiqueta não tem variáveis. Use, por exemplo, {{sku}}, {{nome}} e {{ean}} nos textos e no código de barras.</p>'}
+        <label>Quantidade de cada linha (coluna)<select id="sh-qty">${opts(qtyGuess)}</select></label>
+        <p class="hint">Sem coluna de quantidade, sai 1 etiqueta por linha.</p>
+        ${info.custom === undefined && design.elements.some((x) => (x.text || '').includes('{{seq')) ? '' : ''}
+        <div class="row2"><label>Nº sequencial começa em<input id="sh-seq" type="number" value="${test.seqStart || 1}"></label>
+          <label>Dígitos<input id="sh-dig" type="number" value="${test.seqDigits}"></label></div>
+        <div class="sheet-preview"><table><tr>${info.headers.map((hd) => `<th>${esc(hd)}</th>`).join('')}</tr>
+          ${info.preview.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
+        <p id="sh-count" class="hint"></p>
+      </div>
+      <div class="modal-foot">
+        <button data-a="c">Cancelar</button>
+        <button data-a="zpl">Salvar ZPL</button>
+        <button data-a="pdf">PDF</button>
+        <button data-a="imprimir" class="primary">Imprimir</button>
+      </div>`);
+    const job = (action) => {
+      const mapping = {};
+      box.querySelectorAll('[data-var]').forEach((sel) => { if (sel.value) mapping[sel.dataset.var] = sel.value; });
+      return { design, mapping, qtyColumn: box.querySelector('#sh-qty').value, seqStart: parseInt(box.querySelector('#sh-seq').value) || 1, seqDigits: parseInt(box.querySelector('#sh-dig').value) || 0, action };
+    };
+    const count = async () => {
+      const r = await App.RunSheet(job('contar'));
+      box.querySelector('#sh-count').textContent = r.ok ? '✓ ' + r.message : '⚠ ' + r.message;
+    };
+    box.querySelectorAll('select, input').forEach((el) => el.addEventListener('change', count));
+    count();
+    box.querySelector('[data-a=c]').onclick = closeModal;
+    ['zpl', 'pdf', 'imprimir'].forEach((a) => {
+      box.querySelector(`[data-a=${a}]`).onclick = async (ev) => {
+        ev.target.disabled = true;
+        const r = await App.RunSheet(job(a));
+        ev.target.disabled = false;
+        showResult(r);
+        if (r.ok && a === 'imprimir') closeModal();
+      };
+    });
+  };
 
   // ---------- tamanho da etiqueta ----------
   function fillSize() {

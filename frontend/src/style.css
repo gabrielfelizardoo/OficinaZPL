@@ -207,3 +207,60 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .badge.var { background: #efe6ff; color: #6b3fd1; }
 fieldset.qv { border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px 4px; margin: 0 0 12px; }
 fieldset.qv legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
+
+/* PDF → térmica */
+.pdf-opts { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.pdf-opts label { display: block; font-size: 12px; color: var(--muted); }
+.pdf-opts select { width: 100%; margin-top: 4px; }
+.row-inline { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+.row-inline input { width: 80px; }
+.pdf-pages { display: flex; flex-wrap: wrap; gap: 14px; }
+.pdf-page { position: relative; width: 210px; }
+.pdf-page img { width: 100%; display: block; border: 1px solid var(--line); }
+.pdf-region { position: absolute; border: 2px solid var(--accent); background: rgba(31,111,235,.10); color: var(--accent); font-size: 12px; font-weight: 700; padding: 1px 4px; }
+
+/* Planilha */
+.sheet-preview { overflow: auto; max-height: 180px; border: 1px solid var(--line); border-radius: 8px; margin-top: 8px; }
+.sheet-preview table { border-collapse: collapse; font-size: 12px; width: 100%; }
+.sheet-preview th, .sheet-preview td { padding: 4px 8px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
+.sheet-preview th { background: #f3f5f8; position: sticky; top: 0; }
+
+/* Estação */
+.station { max-width: 760px; margin: 0 auto; display: flex; flex-direction: column; gap: 16px; }
+.station-top { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.station-top h2 { margin: 0 0 4px; font-size: 22px; }
+.station-input { font-size: 26px; padding: 16px 18px; border: 2px solid var(--accent); border-radius: 12px; width: 100%; }
+.station-qty { display: flex; align-items: center; gap: 10px; font-size: 16px; }
+.station-qty input { width: 90px; font-size: 22px; text-align: center; padding: 8px; }
+button.big { font-size: 22px; padding: 6px 18px; min-width: 52px; }
+.station-last { border-radius: 14px; padding: 22px; font-size: 16px; min-height: 40px; }
+.station-last:empty { display: none; }
+.station-last.ok { background: #e7f6ec; color: #135c2c; }
+.station-last.err { background: #fdecec; color: #8e1c1c; }
+.st-big { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
+.st-varbox { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; background: #fff8e6; border: 1px solid #f1d48a; border-radius: 12px; padding: 14px; }
+.st-varbox label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
+.station-log { display: flex; flex-direction: column; gap: 4px; }
+.st-row { display: grid; grid-template-columns: 70px 180px 1fr; gap: 10px; font-size: 13px; padding: 6px 10px; border-radius: 7px; background: var(--panel); border: 1px solid var(--line); }
+.st-row.err { color: var(--danger); }
+.station h4 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+body.station-full .topbar, body.station-full .side { display: none; }
+
+/* Configurações */
+.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
+.card-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.card-box h3 { margin: 0 0 6px; font-size: 15px; }
+.card-box label { display: block; font-size: 12px; color: var(--muted); margin-top: 10px; }
+.card-box select, .card-box input:not([type=checkbox]) { width: 100%; margin-top: 4px; }
+.row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.row3 { display: grid; grid-template-columns: 1.2fr 1.2fr .6fr; gap: 6px; margin-top: 10px; }
+.btn-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
+.row-path { display: flex; gap: 6px; margin-top: 10px; }
+.row-path input { flex: 1; }
+.net-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.net-row b { flex: 1; }
+.mini-log { margin-top: 10px; font-size: 12px; max-height: 160px; overflow: auto; }
+.mini-log .err { color: var(--danger); }
+.srv-info { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
+.srv-info img { width: 120px; height: 120px; border: 1px solid var(--line); border-radius: 8px; }
+.srv-info code { font-size: 14px; }

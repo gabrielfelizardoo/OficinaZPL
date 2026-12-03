@@ -3,9 +3,15 @@
 package designer
 
 import (
+	"bytes"
+	"encoding/base64"
 	"fmt"
+	"image"
+	_ "image/jpeg"
+	_ "image/png"
 	"strings"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -34,10 +40,14 @@ type Element struct {
 	// QR code
 	QRSize int `json:"qrSize"` // ampliação 1 a 10
 
-	// linha e caixa
+	// linha, caixa e imagem (largura e altura)
 	W         float64 `json:"w"`
 	H         float64 `json:"h"`
 	Thickness float64 `json:"thickness"`
+
+	// imagem / logo (PNG ou JPG em data URL), convertida em pontos pretos na impressão
+	Image  string `json:"image,omitempty"`
+	Dither bool   `json:"dither"`
 }
 
 // Design é a etiqueta inteira.
@@ -189,6 +199,15 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			} else {
 				fmt.Fprintf(&b, "^FO%d,%d^GB%d,%d,%d^FS\n", x, y, length, t, t)
 			}
+		case "imagem":
+			img, err := decodeImage(e.Image)
+			if err != nil {
+				problems = append(problems, Problem{e.ID, fmt.Sprintf("%s: %v", label, err)})
+				continue
+			}
+			w, h := clampInt(zpl.Dots(e.W), 8, 4000), clampInt(zpl.Dots(e.H), 8, 4000)
+			m := graphic.ToMono(graphic.Fit(img, w, h, false), 0, e.Dither)
+			fmt.Fprintf(&b, "^FO%d,%d%s^FS\n", x, y, graphic.GFA(m))
 		case "caixa":
 			t := clampInt(zpl.Dots(e.Thickness), 1, 400)
 			w := clampInt(zpl.Dots(e.W), t, 8000)
@@ -212,6 +231,8 @@ func typeName(t string) string {
 		return "Linha"
 	case "caixa":
 		return "Caixa"
+	case "imagem":
+		return "Imagem"
 	}
 	return "Elemento"
 }
@@ -310,4 +331,23 @@ func barcode(e Element, o, data string) (string, string, error) {
 		}
 		return fmt.Sprintf("^BC%s,%d,%s,N,N", o, h, show), sanitizeASCII(data), nil
 	}
+}
+
+// decodeImage lê a imagem guardada no desenho (data URL ou base64 puro).
+func decodeImage(s string) (image.Image, error) {
+	if s == "" {
+		return nil, fmt.Errorf("escolha uma imagem")
+	}
+	if i := strings.Index(s, ","); i >= 0 && strings.HasPrefix(s, "data:") {
+		s = s[i+1:]
+	}
+	raw, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return nil, fmt.Errorf("imagem inválida")
+	}
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, fmt.Errorf("use uma imagem PNG ou JPG")
+	}
+	return img, nil
 }

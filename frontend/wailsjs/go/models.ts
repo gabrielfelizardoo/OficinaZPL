@@ -20,6 +20,8 @@ export namespace designer {
 	    w: number;
 	    h: number;
 	    thickness: number;
+	    image?: string;
+	    dither: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Element(source);
@@ -46,6 +48,8 @@ export namespace designer {
 	        this.w = source["w"];
 	        this.h = source["h"];
 	        this.thickness = source["thickness"];
+	        this.image = source["image"];
+	        this.dither = source["dither"];
 	    }
 	}
 	export class Design {
@@ -282,6 +286,28 @@ export namespace main {
 	        this.printer = source["printer"];
 	    }
 	}
+	export class ImageLabelsRequest {
+	    name: string;
+	    images: string[];
+	    widthMM: number;
+	    heightMM: number;
+	    dither: boolean;
+	    rotate: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new ImageLabelsRequest(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.images = source["images"];
+	        this.widthMM = source["widthMM"];
+	        this.heightMM = source["heightMM"];
+	        this.dither = source["dither"];
+	        this.rotate = source["rotate"];
+	    }
+	}
 	export class JobSummary {
 	    rows: number;
 	    separators: number;
@@ -454,6 +480,140 @@ export namespace main {
 	        this.indices = source["indices"];
 	    }
 	}
+	export class ServerStatus {
+	    enabled: boolean;
+	    running: boolean;
+	    port: number;
+	    hasPin: boolean;
+	    urls: string[];
+	    qr: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ServerStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.running = source["running"];
+	        this.port = source["port"];
+	        this.hasPin = source["hasPin"];
+	        this.urls = source["urls"];
+	        this.qr = source["qr"];
+	    }
+	}
+	export class SheetInfo {
+	    name: string;
+	    headers: string[];
+	    preview: string[][];
+	    rows: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SheetInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.headers = source["headers"];
+	        this.preview = source["preview"];
+	        this.rows = source["rows"];
+	    }
+	}
+	export class SheetJob {
+	    design: designer.Design;
+	    mapping: Record<string, string>;
+	    qtyColumn: string;
+	    seqStart: number;
+	    seqDigits: number;
+	    action: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new SheetJob(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.design = this.convertValues(source["design"], designer.Design);
+	        this.mapping = source["mapping"];
+	        this.qtyColumn = source["qtyColumn"];
+	        this.seqStart = source["seqStart"];
+	        this.seqDigits = source["seqDigits"];
+	        this.action = source["action"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+	export class SheetResult {
+	    ok: boolean;
+	    message: string;
+	    units: number;
+	    rows: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new SheetResult(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	        this.units = source["units"];
+	        this.rows = source["rows"];
+	    }
+	}
+	export class WatchStatus {
+	    enabled: boolean;
+	    dir: string;
+	    running: boolean;
+	    log: watch.Event[];
+	
+	    static createFrom(source: any = {}) {
+	        return new WatchStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.dir = source["dir"];
+	        this.running = source["running"];
+	        this.log = this.convertValues(source["log"], watch.Event);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
 
 }
 
@@ -480,6 +640,38 @@ export namespace pdf {
 
 export namespace store {
 	
+	export class NetPrinter {
+	    name: string;
+	    host: string;
+	    port: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new NetPrinter(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.host = source["host"];
+	        this.port = source["port"];
+	    }
+	}
+	export class PrinterLang {
+	    lang: string;
+	    invert: boolean;
+	    gapMM: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new PrinterLang(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.lang = source["lang"];
+	        this.invert = source["invert"];
+	        this.gapMM = source["gapMM"];
+	    }
+	}
 	export class Settings {
 	    printer: string;
 	    preset: string;
@@ -490,6 +682,15 @@ export namespace store {
 	    rightMM: number;
 	    separator: string;
 	    pdf: pdf.Layout;
+	    netPrinters: NetPrinter[];
+	    languages: Record<string, PrinterLang>;
+	    watchEnabled: boolean;
+	    watchDir: string;
+	    serverEnabled: boolean;
+	    serverPort: number;
+	    serverPin: string;
+	    language: string;
+	    stationQty: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -506,6 +707,15 @@ export namespace store {
 	        this.rightMM = source["rightMM"];
 	        this.separator = source["separator"];
 	        this.pdf = this.convertValues(source["pdf"], pdf.Layout);
+	        this.netPrinters = this.convertValues(source["netPrinters"], NetPrinter);
+	        this.languages = this.convertValues(source["languages"], PrinterLang, true);
+	        this.watchEnabled = source["watchEnabled"];
+	        this.watchDir = source["watchDir"];
+	        this.serverEnabled = source["serverEnabled"];
+	        this.serverPort = source["serverPort"];
+	        this.serverPin = source["serverPin"];
+	        this.language = source["language"];
+	        this.stationQty = source["stationQty"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -525,6 +735,29 @@ export namespace store {
 		    }
 		    return a;
 		}
+	}
+
+}
+
+export namespace watch {
+	
+	export class Event {
+	    time: string;
+	    file: string;
+	    ok: boolean;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Event(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.time = source["time"];
+	        this.file = source["file"];
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	    }
 	}
 
 }

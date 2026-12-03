@@ -16,6 +16,15 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Criador de etiquetas**: monte etiquetas do zero arrastando textos, códigos de barras, QR codes, linhas e caixas, com prévia exata. Aceita **EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF (2 de 5), DataMatrix, PDF417 e QR code**, e confere o dígito verificador de EAN/UPC.
 - **Variáveis**: `{{data}}`, `{{data+30}}` (validade), `{{dia}}`, `{{mes}}`, `{{ano}}`, `{{hora}}`, `{{seq}}` (número sequencial que continua de onde parou) e qualquer `{{nome}}` (como `{{lote}}`), pedido na hora de imprimir. Funcionam em textos, códigos de barras e QR codes.
 - **Editar etiquetas salvas**: troque os textos com prévia ao vivo. Códigos de barras e QR codes ficam travados.
+- **PDF → térmica**: abre PDFs de etiqueta (Shopee, Amazon, Magalu, Correios, Melhor Envio…), encontra sozinho as etiquetas da folha (1, 2, 4, 6… por página) e converte cada uma em 10 x 15 (ou outro tamanho) para a impressora térmica, com prévia dos recortes.
+- **Planilha → etiquetas em lote**: abra um Excel (.xlsx) ou CSV, ligue as colunas às variáveis do Criador (SKU, nome, EAN, lote…) e use uma coluna de quantidade. Códigos EAN nunca viram notação científica.
+- **Modo estação**: o operador bipa o código de barras ou SKU com o leitor USB e a etiqueta da biblioteca sai na hora, na quantidade escolhida. Tela cheia, bipe de confirmação e histórico das leituras.
+- **Pasta monitorada**: arquivos salvos numa pasta pelo ERP ou por outro sistema são impressos sozinhos e movidos para "impressos" (ou "com-erro").
+- **Imagem e logo no Criador**: PNG ou JPG convertidos em pontos para a térmica, com pontilhado opcional para fotos.
+- **Impressoras de rede**: impressão direta por IP (porta 9100), sem driver.
+- **Impressoras TSPL e EPL**: para térmicas que não falam ZPL, cada etiqueta é convertida em imagem e enviada na linguagem delas.
+- **Servidor na rede local**: celulares, tablets e outros PCs abrem um endereço (ou leem o QR code) e imprimem etiquetas da biblioteca, com PIN opcional.
+- **Português, inglês e espanhol.**
 - **Tamanho e posição**: corrige arquivos sem tamanho definido e ajusta a impressão para cima, para baixo ou para os lados, de 0,5 em 0,5 mm.
 - **Exportar PDF** em três formatos: uma por página no tamanho da etiqueta, uma por página em tamanho personalizado, ou várias por folha A4 com linhas de corte.
 - **Salvar ZPL** já ajustado, **histórico** com reimpressão, e as ferramentas **imprimir teste**, **avançar etiqueta** e **calibrar**.
@@ -57,6 +66,10 @@ A OficinaZPL envia o ZPL **direto para a impressora**, sem driver no meio (modo 
 
 **Criador:** na aba **Criador**, escolha o tamanho da etiqueta (e se o rolo tem 2 colunas), adicione elementos e arraste para posicionar. As setas movem 0,5 mm (Shift: 5 mm). Use os botões **+ data**, **+ validade**, **+ nº seq.** e **+ lote** para inserir variáveis. Salve na biblioteca para reutilizar. Na hora de imprimir, o app pede os valores (lote, número inicial…) e mostra a faixa que vai sair (ex.: "de 001 até 050").
 
+**Configurações:** impressoras de rede, linguagem de cada impressora (ZPL, TSPL ou EPL), pasta monitorada, servidor na rede e idioma ficam na aba **Configurações**.
+
+> A conversão para TSPL e EPL e o envio por IP ainda não foram testados em impressoras reais. Se a etiqueta sair "em negativo", marque **Inverter preto/branco** e conte numa issue qual é a impressora.
+
 **Dicas:**
 - Trocou o rolo? **Calibre**: pelo botão do app ou segurando FEED na impressora até a luz piscar.
 - Saiu deslocado? Use o **ajuste de posição** e confira com **Imprimir teste**.
@@ -87,6 +100,10 @@ internal/library          biblioteca de etiquetas
 internal/store            preferências e histórico
 internal/files            ler .zpl/.txt/.prn/.zip
 internal/designer         criador de etiquetas: desenho → ZPL, códigos de barras e variáveis
+internal/graphic          imagem → ZPL (^GFA comprimido), TSPL e EPL
+internal/sheet            leitura de planilhas CSV e XLSX (sem dependências)
+internal/watch            pasta monitorada
+internal/server           servidor na rede local (página para celular, PIN)
 frontend/                 interface (HTML, CSS e JavaScript, sem framework)
 exemplos/                 etiquetas fictícias para testar
 ```
@@ -99,6 +116,7 @@ Contribuições são bem-vindas: relatos de impressoras testadas, correções, t
 
 - Desenho das etiquetas: [zebrash](https://github.com/ingridhq/zebrash) (MIT)
 - PDF: [go-pdf/fpdf](https://github.com/go-pdf/fpdf) (MIT)
+- Leitura de PDF: [pdf.js](https://github.com/mozilla/pdf.js) (Apache 2.0)
 - Janela multiplataforma: [Wails](https://wails.io) (MIT)
 
 Avisos completos em [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
@@ -133,6 +151,8 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection. Then print any quantity, and rows are rebuilt for your roll.
 - Fix missing label size and fine-tune position (0.5 mm steps).
 - Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.
+- PDF to thermal: opens marketplace PDF labels, auto-detects labels on each sheet and converts them to 4x6 (or any size).
+- Spreadsheet batch printing (XLSX/CSV), barcode-scanner station mode, watched folder, network printers by IP, TSPL/EPL printers, images/logos in the designer, LAN print server for phones and tablets (optional PIN). UI in Portuguese, English and Spanish.
 - Prints in RAW mode: CUPS on macOS/Linux, the Windows spooler on Windows. No driver conversion, so text and barcodes come out crisp.
 - Private by design: no account, no server, no telemetry.
 

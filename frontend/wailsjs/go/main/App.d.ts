@@ -5,6 +5,10 @@ import {designer} from '../models';
 import {store} from '../models';
 import {zpl} from '../models';
 
+export function AddImageLabels(arg1:main.ImageLabelsRequest):Promise<main.Result>;
+
+export function AddNetPrinter(arg1:string,arg2:string,arg3:number):Promise<main.Result>;
+
 export function AddPaths(arg1:Array<string>):Promise<main.Result>;
 
 export function AppVersion():Promise<string>;
@@ -16,6 +20,10 @@ export function CandidateThumb(arg1:string,arg2:number):Promise<string>;
 export function Candidates(arg1:string,arg2:Array<number>):Promise<Array<main.Candidate>>;
 
 export function ChooseFiles():Promise<main.Result>;
+
+export function ChoosePaths():Promise<Array<string>>;
+
+export function ChooseWatchDir():Promise<string>;
 
 export function ClearFiles():Promise<void>;
 
@@ -37,7 +45,11 @@ export function FeedLabel():Promise<main.Result>;
 
 export function Files():Promise<Array<main.FileView>>;
 
+export function GetServerStatus():Promise<main.ServerStatus>;
+
 export function GetSettings():Promise<store.Settings>;
+
+export function GetWatchStatus():Promise<main.WatchStatus>;
 
 export function History():Promise<Array<main.HistoryView>>;
 
@@ -54,6 +66,10 @@ export function LibraryTags():Promise<Array<string>>;
 export function LibraryThumb(arg1:string,arg2:number):Promise<string>;
 
 export function OpenFromOS(arg1:Array<string>):Promise<void>;
+
+export function OpenSheet():Promise<main.SheetInfo>;
+
+export function PendingPDFs():Promise<Array<string>>;
 
 export function PreviewEdit(arg1:string,arg2:Record<number, string>):Promise<string>;
 
@@ -73,11 +89,17 @@ export function QueueSummary(arg1:Array<main.QueueItem>):Promise<main.QueueSumma
 
 export function QueueZPL(arg1:Array<main.QueueItem>):Promise<main.Result>;
 
+export function ReadPDF(arg1:string):Promise<string>;
+
 export function RemoveFile(arg1:string):Promise<void>;
+
+export function RemoveNetPrinter(arg1:string):Promise<main.Result>;
 
 export function RenderDesign(arg1:designer.Design,arg2:designer.Values):Promise<main.DesignPreview>;
 
 export function Reprint(arg1:string):Promise<main.Result>;
+
+export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;
 
 export function SaveCandidates(arg1:Array<main.SaveRequest>):Promise<Array<main.SaveResult>>;
 
@@ -87,7 +109,23 @@ export function SaveEdit(arg1:string,arg2:Record<number, string>,arg3:string,arg
 
 export function SaveSettings(arg1:store.Settings):Promise<main.Result>;
 
+export function SetFullscreen(arg1:boolean):Promise<void>;
+
+export function SetPrinterLanguage(arg1:string,arg2:string,arg3:boolean,arg4:number):Promise<main.Result>;
+
+export function SetServer(arg1:boolean,arg2:number,arg3:string):Promise<main.Result>;
+
+export function SetStationQty(arg1:number):Promise<void>;
+
+export function SetWatch(arg1:boolean,arg2:string):Promise<main.Result>;
+
+export function StationFind(arg1:string):Promise<main.LibItem>;
+
+export function StationPrint(arg1:main.QueueItem):Promise<main.Result>;
+
 export function Summary(arg1:Array<main.Selection>):Promise<main.JobSummary>;
+
+export function TestNetPrinter(arg1:string,arg2:number):Promise<main.Result>;
 
 export function Thumb(arg1:string,arg2:number,arg3:number):Promise<string>;
 
