@@ -1,22 +1,14 @@
-// Gera exemplos/aviso-fragil-100x150.zpl: o título e os desenhos viram imagem (^GFA)
-// para ficarem iguais em qualquer impressora; os textos menores usam a fonte da impressora.
+// Gera exemplos/aviso-fragil-100x150.zpl: a taça e as setas viram imagem (^GFA);
+// o título e os textos usam a fonte da impressora, que sai mais nítida.
 //
 //	go run ./exemplos/gerar-fragil
 package main
 
 import (
 	"fmt"
-	"image"
-	"image/color"
-	"image/draw"
 	"math"
 	"os"
 	"strings"
-
-	"golang.org/x/image/font"
-	"golang.org/x/image/font/gofont/gobold"
-	"golang.org/x/image/font/opentype"
-	"golang.org/x/image/math/fixed"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
 )
@@ -100,84 +92,13 @@ func setas() graphic.Mono {
 	})
 }
 
-// Faixa preta com FRÁGIL em negrito, branco.
-func titulo() graphic.Mono {
-	const w, h = 760, 260
-	img := image.NewGray(image.Rect(0, 0, w, h))
-	draw.Draw(img, img.Bounds(), image.NewUniform(color.Black), image.Point{}, draw.Src)
-	f, err := opentype.Parse(gobold.TTF)
-	if err != nil {
-		panic(err)
-	}
-	text := "FRÁGIL"
-	for size := 260.0; size > 40; size -= 2 {
-		face, _ := opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
-		b, _ := font.BoundString(face, text)
-		// centraliza pelas maiúsculas (sem o acento), que é o que o olho percebe como o meio
-		caps, _ := font.BoundString(face, "FRAGIL")
-		tw, ch := (b.Max.X - b.Min.X).Ceil(), (caps.Max.Y - caps.Min.Y).Ceil()
-		if tw > 660-2*grossura || ch > 150-2*grossura {
-			continue
-		}
-		// mede onde as maiúsculas caíram de verdade e corrige a posição
-		origin := fixed.P((w-tw)/2-b.Min.X.Floor(), (h-ch)/2-caps.Min.Y.Floor())
-		probe := image.NewGray(image.Rect(0, 0, w, h))
-		pd := &font.Drawer{Dst: probe, Src: image.NewUniform(color.White), Face: face, Dot: origin}
-		pd.DrawString("FRAGIL")
-		x0, y0, x1, y1 := inkBox(probe)
-		origin = origin.Add(fixed.P((w-(x1-x0))/2-x0, (h-(y1-y0))/2-y0))
-		d := &font.Drawer{Dst: img, Src: image.NewUniform(color.White), Face: face, Dot: origin}
-		d.DrawString(text)
-		break
-	}
-	return engrossar(graphic.ToMono(img, 128, false), grossura)
-}
-
-// inkBox devolve o retângulo com tinta (pixels claros) da imagem.
-func inkBox(g *image.Gray) (x0, y0, x1, y1 int) {
-	b := g.Bounds()
-	x0, y0, x1, y1 = b.Max.X, b.Max.Y, 0, 0
-	for y := b.Min.Y; y < b.Max.Y; y++ {
-		for x := b.Min.X; x < b.Max.X; x++ {
-			if g.GrayAt(x, y).Y >= 128 {
-				x0, y0 = min(x0, x), min(y0, y)
-				x1, y1 = max(x1, x+1), max(y1, y+1)
-			}
-		}
-	}
-	return
-}
-
-// Quanto o traço das letras do título é engrossado (em pontos, de cada lado).
-const grossura = 6
-
-// engrossar alarga as letras (brancas na faixa preta) em r pontos para o título ficar bem negrito.
-// O alargamento é quadrado, para os cantos das letras continuarem retos (e não arredondados).
-func engrossar(m graphic.Mono, r int) graphic.Mono {
-	out := graphic.NewMono(m.W, m.H)
-	for y := 0; y < m.H; y++ {
-		for x := 0; x < m.W; x++ {
-			black := true
-			for dy := -r; dy <= r && black; dy++ {
-				for dx := -r; dx <= r; dx++ {
-					xx, yy := x+dx, y+dy
-					if xx >= 0 && yy >= 0 && xx < m.W && yy < m.H && !m.At(xx, yy) {
-						black = false
-						break
-					}
-				}
-			}
-			out.Set(x, y, black)
-		}
-	}
-	return out
-}
-
 func main() {
 	var z strings.Builder
 	z.WriteString("^XA^CI28^PW800^LL1200\n")
 	z.WriteString("^FO20,20^GB760,1160,8^FS\n")
-	fmt.Fprintf(&z, "^FO20,20%s^FS\n", graphic.GFA(titulo()))
+	// Título na fonte da impressora (branco sobre a faixa preta), centralizado pelas maiúsculas.
+	z.WriteString("^FO20,20^GB760,260,260^FS\n")
+	z.WriteString("^FO102,78^A0N,192,192^FR^FDFRÁGIL^FS\n")
 	fmt.Fprintf(&z, "^FO250,315%s^FS\n", graphic.GFA(taca()))
 	z.WriteString("^FO20,760^A0N,62,62^FB760,1,0,C^FDMANUSEIE COM CUIDADO^FS\n")
 	z.WriteString("^FO60,860^GB680,4,4^FS\n")

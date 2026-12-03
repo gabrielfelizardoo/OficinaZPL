@@ -18,7 +18,7 @@ const fragilName = "FRÁGIL – 10 x 15"
 // Se a pessoa apagar depois, elas não voltam. Quando o desenho de uma etiqueta pronta melhora, a
 // versão antiga é trocada pela nova, desde que a pessoa não tenha editado a etiqueta.
 func (a *App) seedLibrary() {
-	const seedVersion = 2
+	const seedVersion = 3
 	if a.settings.Seeded >= seedVersion {
 		return
 	}
@@ -39,9 +39,12 @@ func (a *App) seedLibrary() {
 	_ = a.store.SaveSettings(a.settings)
 }
 
-// isOldFragil reconhece a primeira versão da etiqueta FRÁGIL (setas de linha e título na fonte da impressora).
+// isOldFragil reconhece as versões anteriores da etiqueta FRÁGIL: a primeira (setas de linha) e a
+// com o título em imagem (^GFA). Etiquetas editadas pela pessoa não batem com nenhuma e ficam como estão.
 func isOldFragil(raw string) bool {
-	return strings.Contains(raw, "^FDFRÁGIL^FS") && strings.Contains(raw, "^GD60,60,14,B,R") && !strings.Contains(raw, "^GFA")
+	first := strings.Contains(raw, "^FDFRÁGIL^FS") && strings.Contains(raw, "^GD60,60,14,B,R") && !strings.Contains(raw, "^GFA")
+	imageTitle := strings.HasPrefix(raw, "^XA^CI28^PW800^LL1200\n^FO20,20^GB760,1160,8^FS\n^FO20,20^GFA") && strings.Contains(raw, "^FDMANUSEIE COM CUIDADO^FS")
+	return (first || imageTitle) && raw != fragil100x150
 }
 
 // BackupStatus informa onde estão as cópias de segurança e se algo foi recuperado ao abrir.

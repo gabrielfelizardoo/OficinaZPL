@@ -513,7 +513,8 @@ async function openEditor(it) {
   const rows = fields.map((f) => {
     if (f.editable) {
       n++;
-      return `<label>Texto ${n}<input class="ed-field" data-i="${f.index}" placeholder="(vazio)"></label>`;
+      const rows = Math.max(1, Math.min(6, (f.text || '').split('\n').length));
+      return `<label>Texto ${n}<textarea class="ed-field" data-i="${f.index}" rows="${rows}" placeholder="(vazio)"></textarea></label>`;
     }
     return `<div class="locked" title="${esc(f.note)}"><span class="lock">🔒 ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
   }).join('');
@@ -526,6 +527,7 @@ async function openEditor(it) {
         <label>Nome<input id="ed-name"></label>
         <label>Tags (separe por vírgula)<input id="ed-tags"></label>
         <h4>Campos da etiqueta</h4>
+        <p class="hint">Enter quebra a linha.</p>
         ${rows || '<p class="muted small">Esta etiqueta não tem textos editáveis.</p>'}
       </div>
     </div>

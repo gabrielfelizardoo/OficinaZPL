@@ -158,16 +158,28 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			if e.FontMM <= 0 {
 				h = 24
 			}
+			// Quebras de linha viram "\&" dentro de um bloco de texto (^FB).
+			parts := strings.Split(strings.ReplaceAll(text, "\r", ""), "\n")
 			block := ""
-			if e.BlockMM > 0 {
-				lines := clampInt(e.Lines, 1, 20)
+			blockMM := e.BlockMM
+			if blockMM <= 0 && len(parts) > 1 {
+				blockMM = d.WidthMM - e.X // sem largura escolhida: até a borda da etiqueta
+				if blockMM < 5 {
+					blockMM = 5
+				}
+			}
+			if blockMM > 0 {
+				lines := clampInt(max(e.Lines, len(parts)), 1, 50)
 				al := strings.ToUpper(e.Align)
 				if al != "C" && al != "R" && al != "J" {
 					al = "L"
 				}
-				block = fmt.Sprintf("^FB%d,%d,0,%s,0", zpl.Dots(e.BlockMM), lines, al)
+				block = fmt.Sprintf("^FB%d,%d,0,%s,0", zpl.Dots(blockMM), lines, al)
 			}
-			data := zpl.EncodeFH(text)
+			for i := range parts {
+				parts[i] = zpl.EncodeFH(parts[i])
+			}
+			data := strings.Join(parts, "\\&")
 			fmt.Fprintf(&b, "^FO%d,%d^A0%s,%d,%d%s^FH^FD%s^FS\n", x, y, o, h, h, block, data)
 			if e.Bold {
 				fmt.Fprintf(&b, "^FO%d,%d^A0%s,%d,%d%s^FH^FD%s^FS\n", x+2, y, o, h, h, block, data)

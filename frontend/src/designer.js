@@ -20,6 +20,8 @@ export function initDesigner(h) {
   const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
   let design = blank();
   let selectedId = null;
+  // outros elementos marcados com Shift+clique (para alinhar entre si)
+  let extra = new Set();
   let editing = { id: '', name: '', tags: '', lastSeq: 0 };
   let test = { vars: {}, seqStart: 1, seqDigits: 3 };
   let boxes = [];
@@ -29,7 +31,7 @@ export function initDesigner(h) {
 
   const newId = () => 'e' + Date.now().toString(36) + (nextId++);
   const sel = () => design.elements.find((e) => e.id === selectedId);
-  const r1 = (v) => Math.round(v * 2) / 2; // passos de 0,5 mm
+  const r1 = (v) => Math.round(v * 10) / 10; // passos de 0,1 mm
 
   // ---------- desenho ----------
   let renderTimer, renderSeq = 0;
@@ -65,7 +67,7 @@ export function initDesigner(h) {
     ov.innerHTML = boxes.map((b, i) => {
       const e = design.elements.find((x) => x.id === b.id);
       if (!e) return '';
-      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}" data-id="${b.id}"
+      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}${extra.has(b.id) ? ' also' : ''}" data-id="${b.id}"
         style="left:${b.x * scale - 2}px;top:${b.y * scale - 2}px;width:${b.w * scale + 4}px;height:${b.h * scale + 4}px">
         <span class="dz-tag">${i + 1}</span></div>`;
     }).join('');
@@ -86,11 +88,23 @@ export function initDesigner(h) {
     const box = ev.target.closest('.dz-box');
     if (!box) return;
     ev.preventDefault();
+    if (ev.shiftKey && selectedId && box.dataset.id !== selectedId) {
+      // Shift+clique: junta (ou tira) o elemento da seleção, para alinhar vários
+      const id = box.dataset.id;
+      if (extra.has(id)) extra.delete(id); else extra.add(id);
+      drawOverlay();
+      renderProps();
+      return;
+    }
+    if (box.dataset.id !== selectedId && !extra.has(box.dataset.id)) extra.clear();
+    extra.delete(box.dataset.id);
     selectedId = box.dataset.id;
     const e = sel();
     drag = { id: e.id, sx: ev.clientX, sy: ev.clientY, ex: e.x, ey: e.y, el: box, bl: parseFloat(box.style.left), bt: parseFloat(box.style.top), moved: false };
     box.setPointerCapture(ev.pointerId);
-    document.querySelectorAll('.dz-box').forEach((b) => b.classList.toggle('selected', b === box));
+    drawOverlay();
+    drag.el = document.querySelector(`.dz-box[data-id="${e.id}"]`);
+    drag.el.setPointerCapture(ev.pointerId);
     renderProps();
   });
   $('#dz-overlay').addEventListener('pointermove', (ev) => {
@@ -111,6 +125,7 @@ export function initDesigner(h) {
   $('#dz-stage').addEventListener('pointerdown', (ev) => {
     if (ev.target.closest('.dz-box')) return;
     selectedId = null;
+    extra.clear();
     drawOverlay();
     renderProps();
   });
@@ -120,7 +135,7 @@ export function initDesigner(h) {
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     if (!$('#modal').classList.contains('hidden')) return;
     const e = sel();
-    const step = ev.shiftKey ? 5 : 0.5;
+    const step = ev.shiftKey ? 5 : ev.altKey ? 0.1 : 0.5;
     const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
     if (moves[ev.key]) {
       ev.preventDefault();
@@ -165,15 +180,52 @@ export function initDesigner(h) {
   function removeSelected() {
     design.elements = design.elements.filter((e) => e.id !== selectedId);
     selectedId = null;
+    extra.clear();
     renderProps();
     scheduleRender(0);
   }
 
+  // ---------- alinhar ----------
+  const ALIGNS = [
+    ['left', '⇤', 'Alinhar à esquerda'], ['hcenter', '↔', 'Centralizar na horizontal'], ['right', '⇥', 'Alinhar à direita'],
+    ['top', '⤒', 'Alinhar em cima'], ['vcenter', '↕', 'Centralizar na vertical'], ['bottom', '⤓', 'Alinhar embaixo'],
+  ];
+  // Usa a área desenhada de cada elemento (o que aparece na prévia), não só o ponto X/Y.
+  // Um elemento: alinha na etiqueta. Vários: alinha entre eles.
+  function align(kind) {
+    const ids = [selectedId, ...extra];
+    const items = ids.map((id) => ({ e: design.elements.find((x) => x.id === id), b: boxes.find((x) => x.id === id) })).filter((i) => i.e && i.b);
+    if (!items.length) return;
+    let ref = { x: 0, y: 0, w: design.widthMM, h: design.heightMM };
+    if (items.length > 1) {
+      const x0 = Math.min(...items.map((i) => i.b.x)), y0 = Math.min(...items.map((i) => i.b.y));
+      const x1 = Math.max(...items.map((i) => i.b.x + i.b.w)), y1 = Math.max(...items.map((i) => i.b.y + i.b.h));
+      ref = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
+    }
+    for (const { e, b } of items) {
+      let dx = 0, dy = 0;
+      if (kind === 'left') dx = ref.x - b.x;
+      if (kind === 'right') dx = ref.x + ref.w - (b.x + b.w);
+      if (kind === 'hcenter') dx = ref.x + ref.w / 2 - (b.x + b.w / 2);
+      if (kind === 'top') dy = ref.y - b.y;
+      if (kind === 'bottom') dy = ref.y + ref.h - (b.y + b.h);
+      if (kind === 'vcenter') dy = ref.y + ref.h / 2 - (b.y + b.h / 2);
+      e.x = Math.max(0, r1(e.x + dx));
+      e.y = Math.max(0, r1(e.y + dy));
+      b.x += dx; b.y += dy;
+    }
+    syncXY();
+    drawOverlay();
+    scheduleRender(0);
+  }
+
   // ---------- painel de propriedades ----------
-  const num = (k, label, v, step = 0.5, min = 0) => `<label>${label}<input type="number" data-k="${k}" value="${v ?? 0}" step="${step}" min="${min}"></label>`;
+  const num = (k, label, v, step = 0.1, min = 0) => `<label>${label}<input type="number" data-k="${k}" value="${v ?? 0}" step="${step}" min="${min}"></label>`;
   const chk = (k, label, v) => `<label class="check-row"><input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}> ${label}</label>`;
   const selOpt = (k, label, v, opts) => `<label>${label}<select data-k="${k}">${opts.map(([val, txt]) => `<option value="${val}" ${String(v) === String(val) ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select></label>`;
-  const textIn = (label) => `<label>${label}<input type="text" data-k="text"></label>
+  const textIn = (label, multi = false) => `<label>${label}${multi
+    ? '<textarea data-k="text" rows="3" placeholder="Enter quebra a linha"></textarea>'
+    : '<input type="text" data-k="text">'}</label>
     <div class="var-chips">${VAR_SNIPPETS.map(([s, t]) => `<button class="chip" data-ins="${esc(s)}" title="Inserir ${esc(s)}">+ ${esc(t)}</button>`).join('')}</div>`;
 
   function renderProps() {
@@ -185,7 +237,7 @@ export function initDesigner(h) {
         ${info.custom.length ? info.custom.map((v) => `<label>{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
         ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
         <h4>Dicas</h4>
-        <p class="hint">Clique num elemento para editar. Arraste para mover; setas movem 0,5 mm (Shift: 5 mm).</p>`;
+        <p class="hint">Clique num elemento para editar. Arraste para mover; setas movem 0,5 mm (Shift: 5 mm, Alt: 0,1 mm). Shift+clique marca vários para alinhar.</p>`;
       p.querySelectorAll('[data-var]').forEach((i) => {
         i.value = test.vars[i.dataset.var] || '';
         i.oninput = () => { test.vars[i.dataset.var] = i.value; scheduleRender(); };
@@ -199,12 +251,12 @@ export function initDesigner(h) {
     const rot = selOpt('rotation', 'Rotação', e.rotation, [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']]);
     let body = '';
     if (e.type === 'texto') {
-      body = textIn('Texto') + num('fontMM', 'Altura da letra (mm)', e.fontMM, 0.5, 1) + chk('bold', 'Negrito', e.bold) +
+      body = textIn('Texto', true) + num('fontMM', 'Altura da letra (mm)', e.fontMM, 0.1, 0.5) + chk('bold', 'Negrito', e.bold) +
         `<div class="row2">${num('blockMM', 'Largura do bloco (mm, 0 = livre)', e.blockMM)}${num('lines', 'Linhas', e.lines || 1, 1, 1)}</div>` +
         selOpt('align', 'Alinhamento (com bloco)', e.align || 'L', [['L', 'Esquerda'], ['C', 'Centro'], ['R', 'Direita']]) + rot;
     } else if (e.type === 'codigo') {
       body = selOpt('symbology', 'Tipo', e.symbology, SYMBOLOGIES) + textIn('Conteúdo') +
-        `<div class="row2">${num('heightMM', 'Altura (mm)', e.heightMM, 0.5, 2)}${num('module', 'Largura da barra', e.module, 1, 1)}</div>` +
+        `<div class="row2">${num('heightMM', 'Altura (mm)', e.heightMM, 0.1, 2)}${num('module', 'Largura da barra', e.module, 1, 1)}</div>` +
         chk('showText', 'Mostrar número embaixo', e.showText) + rot;
     } else if (e.type === 'qr') {
       body = textIn('Conteúdo (link, texto…)') + num('qrSize', 'Tamanho (1 a 10)', e.qrSize, 1, 1);
@@ -219,7 +271,15 @@ export function initDesigner(h) {
     } else if (e.type === 'caixa') {
       body = `<div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1);
     }
+    const n = 1 + extra.size;
     p.innerHTML = `<h4>${idx}. ${TYPE_NAMES[e.type]}</h4>
+      <div class="align-bar" role="group" aria-label="Alinhar">
+        <span class="muted small">${n > 1 ? 'Alinhar os selecionados:' : 'Alinhar na etiqueta:'}</span>
+        <div class="align-btns">
+          ${ALIGNS.map(([k, icon, title]) => `<button type="button" class="ghost icon-btn" data-align="${k}" title="${title}" aria-label="${title}">${icon}</button>`).join('')}
+        </div>
+        ${n > 1 ? '' : '<span class="muted small">Shift+clique em outro elemento para alinhar entre eles.</span>'}
+      </div>
       <div class="row2">${num('x', 'X (mm)', e.x)}${num('y', 'Y (mm)', e.y)}</div>
       ${body}
       <div class="row2 actions">
@@ -249,6 +309,7 @@ export function initDesigner(h) {
         scheduleRender();
       };
     });
+    p.querySelectorAll('[data-align]').forEach((b) => { b.onclick = () => align(b.dataset.align); });
     const imgBtn = p.querySelector('[data-act=img]');
     if (imgBtn) imgBtn.onclick = () => pickImage(e);
     p.querySelector('[data-act=del]').onclick = removeSelected;

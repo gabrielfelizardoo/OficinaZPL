@@ -43,10 +43,11 @@ type fieldInfo struct {
 	text    string
 	hasFH   bool
 	graphic bool
+	fbPos   int // posição do ^FB (bloco de texto, aceita várias linhas) em cmds (-1 se não houver)
 }
 
 func inspect(f field) fieldInfo {
-	info := fieldInfo{fdPos: -1}
+	info := fieldInfo{fdPos: -1, fbPos: -1}
 	isBarcode, is2D := false, false
 	for i, c := range f.cmds {
 		up := strings.ToUpper(c)
@@ -56,6 +57,8 @@ func inspect(f field) fieldInfo {
 			info.text = strings.TrimRight(c[3:], "\r\n")
 		case strings.HasPrefix(up, "^FH"):
 			info.hasFH = true
+		case strings.HasPrefix(up, "^FB"):
+			info.fbPos = i
 		case strings.HasPrefix(up, "^BY"):
 			// largura das barras: não indica código por si só
 		case barcodeCmdRe.MatchString(up):
@@ -69,6 +72,9 @@ func inspect(f field) fieldInfo {
 	}
 	if info.hasFH {
 		info.text = decodeFH(info.text)
+	}
+	if info.fbPos >= 0 {
+		info.text = strings.ReplaceAll(info.text, "\\&", "\n") // quebra de linha dentro do bloco
 	}
 	switch {
 	case is2D:
@@ -137,21 +143,36 @@ func SetTexts(raw string, values map[int]string) (string, error) {
 		if !allowed[idx] || idx < 0 || idx >= len(p.fields) {
 			continue
 		}
-		val = strings.NewReplacer("\r", " ", "\n", " ").Replace(val)
+		val = strings.TrimRight(strings.ReplaceAll(val, "\r", ""), "\n")
 		if !utf && !isASCII(val) {
 			return "", ErrNoAccents
 		}
 		f := &p.fields[idx]
 		info := inspect(*f)
 		cmd := f.cmds[info.fdPos][:3]
-		var data string
-		if info.hasFH {
-			data = EncodeFH(val)
-		} else {
-			data = strings.NewReplacer("^", " ", "~", " ").Replace(val)
+		lines := strings.Split(val, "\n")
+		for i, l := range lines {
+			if info.hasFH {
+				lines[i] = EncodeFH(l)
+			} else {
+				lines[i] = strings.NewReplacer("^", " ", "~", " ").Replace(l)
+			}
 		}
 		cmds := append([]string(nil), f.cmds...)
-		cmds[info.fdPos] = cmd + data
+		cmds[info.fdPos] = cmd + strings.Join(lines, "\\&")
+		if len(lines) > 1 {
+			// várias linhas precisam de um bloco de texto (^FB) com linhas suficientes
+			if info.fbPos >= 0 {
+				cmds[info.fbPos] = fbWithLines(cmds[info.fbPos], len(lines))
+			} else {
+				width := labelWidth(raw) - f.x
+				if width < 80 {
+					width = 80
+				}
+				fb := fmt.Sprintf("^FB%d,%d,0,L,0", width, len(lines))
+				cmds = append(cmds[:info.fdPos], append([]string{fb}, cmds[info.fdPos:]...)...)
+			}
+		}
 		f.cmds = cmds
 	}
 	return build(p.setup, p.fields, 0), nil
@@ -178,4 +199,32 @@ func EncodeFH(s string) string {
 		}
 	}
 	return b.String()
+}
+
+var fieldPwRe = regexp.MustCompile(`(?i)\^PW(\d+)`)
+
+// labelWidth é a largura da etiqueta em pontos (^PW), ou 800 (10 cm) se o arquivo não disser.
+func labelWidth(raw string) int {
+	if m := fieldPwRe.FindStringSubmatch(raw); m != nil {
+		var w int
+		fmt.Sscan(m[1], &w)
+		if w > 0 {
+			return w
+		}
+	}
+	return 800
+}
+
+// fbWithLines garante que o ^FB tenha pelo menos n linhas (o segundo parâmetro).
+func fbWithLines(fb string, n int) string {
+	parts := strings.Split(fb[3:], ",")
+	for len(parts) < 2 {
+		parts = append(parts, "")
+	}
+	var cur int
+	fmt.Sscan(parts[1], &cur)
+	if cur < n {
+		parts[1] = fmt.Sprint(n)
+	}
+	return fb[:3] + strings.Join(parts, ",")
 }

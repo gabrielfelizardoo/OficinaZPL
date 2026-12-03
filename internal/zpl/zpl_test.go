@@ -194,3 +194,23 @@ func TestColumnsDetectedWithOneColumnSize(t *testing.T) {
 		t.Fatalf("etiqueta de envio de 100 mm não pode ser separada: %+v", c)
 	}
 }
+
+// Texto com várias linhas no editor da biblioteca: vira bloco ^FB com "\&" e volta igual.
+func TestSetTextsMultiline(t *testing.T) {
+	raw := "^XA^CI28^PW320^FO10,10^A0N,24,24^FH^FDLinha única^FS^FO10,80^A0N,20,20^FB300,1,0,L,0^FH^FDBloco^FS^XZ"
+	fs := Fields(raw)
+	out, err := SetTexts(raw, map[int]string{fs[0].Index: "Primeira\nSegunda", fs[1].Index: "A\nB\nC"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "^FH^FB310,2,0,L,0^FDPrimeira\\&Segunda") {
+		t.Fatalf("campo sem bloco devia ganhar ^FB de 2 linhas: %s", out)
+	}
+	if !strings.Contains(out, "^FB300,3,0,L,0^FH^FDA\\&B\\&C") {
+		t.Fatalf("bloco existente devia passar para 3 linhas: %s", out)
+	}
+	back := Fields(out)
+	if back[0].Text != "Primeira\nSegunda" || back[1].Text != "A\nB\nC" {
+		t.Fatalf("ao reabrir, as quebras deviam voltar: %q %q", back[0].Text, back[1].Text)
+	}
+}

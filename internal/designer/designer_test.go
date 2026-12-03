@@ -96,3 +96,15 @@ func TestRenderAllTypes(t *testing.T) {
 		}
 	}
 }
+
+func TestTextLineBreaks(t *testing.T) {
+	d := Design{WidthMM: 50, HeightMM: 30, Elements: []Element{{ID: "a", Type: "texto", X: 2, Y: 2, FontMM: 3, Text: "Linha 1\nLinha 2\nLinha 3"}}}
+	out, probs := Generate(d, Values{})
+	if len(probs) > 0 {
+		t.Fatal(probs)
+	}
+	// sem largura escolhida: bloco até a borda (48 mm = 384 pontos), 3 linhas
+	if !strings.Contains(out, "^FB384,3,0,L,0^FH^FDLinha 1\\&Linha 2\\&Linha 3^FS") {
+		t.Fatalf("quebras de linha não viraram bloco: %s", out)
+	}
+}
