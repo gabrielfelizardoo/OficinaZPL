@@ -7,9 +7,16 @@ package printer
 import (
 	"bytes"
 	"fmt"
+	"math"
+	"os"
 	"os/exec"
 	"sort"
+	"strconv"
 	"strings"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
 // List devolve os nomes das filas de impressão.
@@ -56,3 +63,73 @@ func SendRaw(queue, title string, data []byte) error {
 	}
 	return nil
 }
+
+// StartLabels começa um trabalho "pelo driver": as etiquetas viram um PDF temporário com
+// uma página por etiqueta (do tamanho dela), entregue ao CUPS no fim.
+func StartLabels(queue, title string) (LabelJob, error) {
+	f, err := os.CreateTemp("", "oficinazpl-*.pdf")
+	if err != nil {
+		return nil, err
+	}
+	w, err := pdf.NewWriter(f, pdf.Layout{Mode: "etiqueta"})
+	if err != nil {
+		f.Close()
+		os.Remove(f.Name())
+		return nil, err
+	}
+	return &cupsJob{queue: queue, title: title, f: f, w: w}, nil
+}
+
+type cupsJob struct {
+	queue, title string
+	f            *os.File
+	w            *pdf.Writer
+	wMM, hMM     float64
+}
+
+func (j *cupsJob) Has(key string) bool { return j.w.Has(key) }
+
+func (j *cupsJob) Add(key string, m *graphic.Mono) error {
+	if m == nil {
+		return j.w.Add(key, nil)
+	}
+	if j.wMM == 0 {
+		j.wMM, j.hMM = float64(m.W)/zpl.DotsPerMM, float64(m.H)/zpl.DotsPerMM
+	}
+	return j.w.Add(key, m.Gray())
+}
+
+func (j *cupsJob) Abort() {
+	j.f.Close()
+	os.Remove(j.f.Name())
+}
+
+func (j *cupsJob) Close() error {
+	defer os.Remove(j.f.Name())
+	if err := j.w.Close(); err != nil {
+		j.f.Close()
+		return err
+	}
+	if err := j.f.Close(); err != nil {
+		return err
+	}
+	args := []string{"-d", j.queue, "-t", j.title}
+	if j.wMM > 0 {
+		// tamanho do papel = tamanho da etiqueta; o driver ajusta a página a ele
+		args = append(args, "-o", fmt.Sprintf("media=Custom.%sx%smm", mmStr(j.wMM), mmStr(j.hMM)), "-o", "fit-to-page")
+	}
+	args = append(args, j.f.Name())
+	var stderr bytes.Buffer
+	cmd := exec.Command("lp", args...)
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg == "" {
+			msg = err.Error()
+		}
+		return fmt.Errorf("%s", msg)
+	}
+	return nil
+}
+
+func mmStr(v float64) string { return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64) }

@@ -343,3 +343,21 @@ func LabelImage(img image.Image, wMM, hMM float64, opts Options) string {
 	fit := Fit(img, zpl.Dots(wMM), zpl.Dots(hMM), opts.AutoRotate)
 	return ZPLLabel(ToMono(fit, opts.Threshold, opts.Dither), wMM, hMM)
 }
+
+// Gray converte o bitmap em imagem de tons de cinza (preto = 0, branco = 255).
+func (m Mono) Gray() *image.Gray {
+	g := image.NewGray(image.Rect(0, 0, m.W, m.H))
+	for i := range g.Pix {
+		g.Pix[i] = 255
+	}
+	bpr := m.BytesPerRow()
+	for y := 0; y < m.H; y++ {
+		row := m.Bits[y*bpr : (y+1)*bpr]
+		for x := 0; x < m.W; x++ {
+			if row[x/8]&(0x80>>uint(x%8)) != 0 {
+				g.Pix[y*g.Stride+x] = 0
+			}
+		}
+	}
+	return g
+}

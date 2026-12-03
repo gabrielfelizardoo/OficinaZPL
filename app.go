@@ -1340,6 +1340,12 @@ func (a *App) deliver(queue, title string, data []byte) error {
 		}
 	}
 	a.mu.Unlock()
+	if lang.Lang == "pdf" {
+		if np != nil || strings.HasPrefix(queue, printer.NetPrefix) {
+			return fmt.Errorf("impressoras de rede não imprimem pelo driver; escolha ZPL, TSPL ou EPL para ela")
+		}
+		return printByDriver(queue, title, data)
+	}
 	if lang.Lang != "" && lang.Lang != "zpl" && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("~JC")) {
 		conv, err := convertLanguage(data, lang)
 		if err != nil {
@@ -1409,8 +1415,11 @@ func (a *App) TestNetPrinter(host string, port int) Result {
 
 // SetPrinterLanguage define se a impressora fala ZPL, TSPL ou EPL.
 func (a *App) SetPrinterLanguage(queue, lang string, invert bool, gapMM float64) Result {
-	if lang != "zpl" && lang != "tspl" && lang != "epl" {
+	if lang != "zpl" && lang != "tspl" && lang != "epl" && lang != "pdf" {
 		return fail("linguagem desconhecida")
+	}
+	if lang == "pdf" && strings.HasPrefix(queue, printer.NetPrefix) {
+		return fail("impressoras de rede não imprimem pelo driver; escolha ZPL, TSPL ou EPL")
 	}
 	a.mu.Lock()
 	if a.settings.Languages == nil {

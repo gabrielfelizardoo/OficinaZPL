@@ -172,18 +172,20 @@
                     </div>
                     <div class="card-box">
                         <h3>Linguagem da impressora</h3>
-                        <p class="hint">A maioria das térmicas entende ZPL. Algumas baratas só entendem TSPL ou EPL: nesse caso a OficinaZPL converte cada etiqueta em imagem antes de enviar.</p>
+                        <p class="hint">Escolha o que cada impressora recebe. A maioria das térmicas entende ZPL. Algumas baratas só entendem TSPL ou EPL: nesse caso a OficinaZPL converte cada etiqueta em imagem antes de enviar.</p>
                         <label>Impressora<select id="cfg-lang-printer"></select></label>
                         <label>Linguagem<select id="cfg-lang">
                             <option value="zpl">ZPL (Zebra, Elgin L42, maioria)</option>
                             <option value="tspl">TSPL (TSC e muitas térmicas chinesas)</option>
                             <option value="epl">EPL (Zebra antigas, como LP2844)</option>
+                            <option value="pdf">PDF / driver do sistema (qualquer impressora instalada)</option>
                         </select></label>
                         <div id="cfg-lang-extra" class="row2">
                             <label>Espaço entre etiquetas (mm)<input id="cfg-gap" type="number" step="0.5" min="0" value="2"></label>
                             <label class="check-row"><input type="checkbox" id="cfg-invert"> Inverter preto/branco</label>
                         </div>
-                        <p class="hint">Se sair "em negativo" (fundo preto), marque "Inverter".</p>
+                        <p class="hint" id="cfg-lang-hint-inv">Se sair "em negativo" (fundo preto), marque "Inverter".</p>
+                        <p class="hint hidden" id="cfg-lang-hint-pdf">Cada etiqueta vai como uma página do tamanho dela, pelo driver instalado no computador. O tamanho do papel e o espaço entre etiquetas são os do driver: confira se estão iguais ao rolo. Não serve para impressoras de rede por IP.</p>
                         <div class="btn-row"><button id="cfg-lang-save" class="primary">Salvar</button></div>
                     </div>
                     <div class="card-box">

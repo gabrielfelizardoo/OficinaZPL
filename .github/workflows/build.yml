@@ -59,6 +59,10 @@ jobs:
           choco install nsis -y
           Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\NSIS"
 
+      - name: Testar a impressão pelo driver (Windows)
+        if: runner.os == 'Windows'
+        run: go test -v -run GDI ./internal/printer/
+
       - name: Instalar Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
 

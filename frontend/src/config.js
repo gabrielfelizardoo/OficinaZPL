@@ -43,10 +43,21 @@ export function initConfig(h) {
     $('#cfg-lang').value = l.lang || 'zpl';
     $('#cfg-invert').checked = !!l.invert;
     $('#cfg-gap').value = l.gapMM || 2;
-    $('#cfg-lang-extra').classList.toggle('hidden', $('#cfg-lang').value === 'zpl');
+    langExtras();
+  }
+  // TSPL/EPL têm espaço e inverter; PDF explica o driver; ZPL não precisa de nada.
+  function langExtras() {
+    const v = $('#cfg-lang').value;
+    $('#cfg-lang-extra').classList.toggle('hidden', v === 'zpl' || v === 'pdf');
+    $('#cfg-lang-hint-inv').classList.toggle('hidden', v === 'zpl' || v === 'pdf');
+    $('#cfg-lang-hint-pdf').classList.toggle('hidden', v !== 'pdf');
+    // impressora de rede não imprime pelo driver
+    const net = ($('#cfg-lang-printer').value || '').startsWith('rede:');
+    const opt = $('#cfg-lang option[value=pdf]');
+    if (opt) opt.disabled = net;
   }
   $('#cfg-lang-printer').onchange = async () => fillLang(await App.GetSettings());
-  $('#cfg-lang').onchange = () => $('#cfg-lang-extra').classList.toggle('hidden', $('#cfg-lang').value === 'zpl');
+  $('#cfg-lang').onchange = langExtras;
   $('#cfg-lang-save').onclick = async () => {
     const r = await App.SetPrinterLanguage($('#cfg-lang-printer').value, $('#cfg-lang').value, $('#cfg-invert').checked, parseFloat($('#cfg-gap').value) || 2);
     toast(r.ok ? t('Linguagem salva.') : r.message, r.ok ? 'ok' : 'error');
