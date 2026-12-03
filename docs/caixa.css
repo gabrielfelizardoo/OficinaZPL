@@ -1,0 +1,222 @@
+/* Página do OficinaZPL: a caixa de expedição. */
+@font-face { font-family: "Big Shoulders Display"; font-weight: 100 900; font-display: swap;
+  src: url("fontes/big-shoulders-display-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Big Shoulders Display"; font-weight: 100 900; font-display: swap;
+  src: url("fontes/big-shoulders-display-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF; }
+@font-face { font-family: "Archivo"; font-weight: 100 900; font-display: swap;
+  src: url("fontes/archivo-latin.woff2") format("woff2");
+  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD; }
+@font-face { font-family: "Archivo"; font-weight: 100 900; font-display: swap;
+  src: url("fontes/archivo-latin-ext.woff2") format("woff2");
+  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+1E00-1E9F, U+20A0-20AB, U+20AD-20C4, U+2C60-2C7F, U+A720-A7FF; }
+
+:root {
+  --kraft: #e8d6bc;
+  --kraft-sombra: #7a5530;
+  --tinta: #1b1d22;
+  --tinta-suave: #3a2c1e;
+  --etiqueta: #ffffff;
+  --fita: #e2432b;
+  --fita-escura: #6f1a0d;
+  --ambar: #f2b233;
+  --display: "Big Shoulders Display", "Arial Narrow", sans-serif;
+  --texto: "Archivo", system-ui, sans-serif;
+  --sombra-etiqueta: 0 2px 2px rgba(0, 0, 0, .14), 0 10px 22px rgba(0, 0, 0, .22);
+}
+
+* { box-sizing: border-box; }
+html { overflow-x: clip; }
+@media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+body { overflow-x: clip; }
+body {
+  margin: 0; color: var(--tinta); font: 400 1.0625rem/1.55 var(--texto);
+  background-color: var(--kraft);
+  /* papelão ondulado: as ondas do miolo aparecendo pela capa + fibras */
+  background-image:
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='220' height='220'%3E%3Cfilter id='f'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .35 0 0 0 0 .22 0 0 0 0 .08 0 0 0 .12 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23f)'/%3E%3C/svg%3E"),
+    url("data:image/svg+xml,%3Csvg%20xmlns%3D%27http%3A//www.w3.org/2000/svg%27%20width%3D%279%27%20height%3D%2740%27%3E%3Cpath%20d%3D%27M4.5%200v40%27%20stroke%3D%27%237a5530%27%20stroke-opacity%3D%27.07%27%20stroke-width%3D%272.2%27/%3E%3C/svg%3E");
+}
+::selection { background: var(--fita); color: #fff; }
+a { color: inherit; text-underline-offset: .18em; text-decoration-thickness: 2px; }
+a:focus-visible { outline: 3px solid var(--tinta); outline-offset: 3px; }
+img { max-width: 100%; display: block; }
+
+/* ---------- topo ---------- */
+.topo { display: flex; align-items: center; gap: 2rem; max-width: 1240px; margin: 0 auto; padding: 1.25rem 1.5rem; }
+.marca { display: flex; align-items: center; gap: .7rem; text-decoration: none; font: 800 1.6rem/1 var(--display); letter-spacing: .01em; }
+.marca img { width: 40px; height: 40px; }
+.topo nav { margin-left: auto; display: flex; gap: 1.6rem; align-items: center; }
+.topo nav a { font: 700 1.05rem/1 var(--display); text-transform: uppercase; letter-spacing: .08em; text-decoration: none; }
+.topo nav a:hover { text-decoration: underline; }
+.topo nav a.github { display: inline-flex; align-items: center; padding: .2rem; border-radius: 50%; }
+.topo nav a.github:hover { text-decoration: none; color: #000; }
+.topo nav .gh { width: 26px; height: 26px; display: block; }
+.topo nav a.idioma { border: 2px solid var(--tinta); padding: .4rem .6rem; }
+
+/* ---------- tampa da caixa (primeira tela) ---------- */
+.tampa { position: relative; max-width: 1240px; margin: 0 auto; padding: 1.2rem 1.5rem 0; }
+.tampa h1 {
+  font: 900 clamp(2.8rem, 6.4vw, 5.4rem)/.9 var(--display); letter-spacing: .01em; text-transform: uppercase;
+  margin: 0; max-width: 13ch; text-wrap: balance;
+}
+.tampa .linha { max-width: 36rem; font-size: 1.15rem; margin: 1.1rem 0 0; color: var(--tinta-suave); }
+
+.envio {
+  position: absolute; right: 1.5rem; top: .8rem; width: min(370px, 33vw); background: var(--etiqueta);
+  padding: 14px 14px 10px; box-shadow: var(--sombra-etiqueta); transform: rotate(2.2deg); border-radius: 6px; margin: 0;
+}
+.envio img { width: 100%; height: auto; }
+.envio::before { content: ""; position: absolute; left: -14px; right: -14px; top: -12px; height: 12px; border-radius: 3px;
+  background: var(--tinta); box-shadow: 0 2px 3px rgba(0,0,0,.3); }
+.envio figcaption { font-size: .78rem; color: #4d4238; margin-top: .4rem; }
+
+/* a fita sempre passa abaixo da etiqueta de envio, em qualquer idioma */
+@media (min-width: 901px) { .abre { min-height: calc(min(370px, 33vw) * 948 / 800 + 4.4rem); } }
+
+/* fita FRÁGIL atravessando a caixa */
+.fita {
+  position: relative; z-index: 2; margin: 1.7rem 0 0; background-color: var(--fita); color: #fff;
+  transform: rotate(-1.2deg); box-shadow: 0 3px 6px rgba(0, 0, 0, .22);
+  overflow: hidden; white-space: nowrap; padding: .75rem 0;
+  background-image: linear-gradient(180deg, rgba(255,255,255,.14), transparent 40%, rgba(0,0,0,.06));
+}
+.fita span { display: inline-block; font: 900 2.6rem/1 var(--display); letter-spacing: .08em; padding: 0 2.2rem; }
+.fita span:nth-child(even) { color: #ffe3dc; }
+
+/* na tampa a fita atravessa a caixa de ponta a ponta */
+.tampa .fita { margin-left: calc(50% - 50vw); margin-right: calc(50% - 50vw); }
+
+/* downloads: etiquetas pequenas coladas depois da fita */
+.baixar { position: relative; z-index: 3; display: flex; flex-wrap: wrap; gap: 1.1rem; align-items: flex-start; justify-content: center; margin-top: 1.6rem; }
+.btn-etq {
+  display: grid; gap: .2rem; min-width: 13rem; padding: .95rem 1.2rem 1rem; background: var(--etiqueta); color: var(--tinta);
+  text-decoration: none; border-radius: 6px; box-shadow: var(--sombra-etiqueta); transform: rotate(-1deg);
+  border: 2px solid var(--etiqueta); transition: transform .3s cubic-bezier(.16,1,.3,1), box-shadow .3s cubic-bezier(.16,1,.3,1);
+}
+.btn-etq:nth-of-type(2) { transform: rotate(.8deg); }
+.btn-etq:nth-of-type(3) { transform: rotate(-.4deg); }
+.btn-etq b { font: 900 1.65rem/1 var(--display); text-transform: uppercase; letter-spacing: .02em; }
+.btn-etq small { font-size: .85rem; color: #4d4238; }
+.btn-etq:hover { transform: rotate(0) translateY(-3px); box-shadow: 0 4px 4px rgba(0,0,0,.16), 0 16px 28px rgba(0,0,0,.26); }
+.btn-etq.seu { border-color: var(--tinta); }
+.baixar .obs { flex-basis: 100%; text-align: center; font-size: .95rem; color: var(--tinta-suave); margin: .3rem 0 0; }
+.baixar .obs a { font-weight: 600; }
+
+
+/* a etiqueta de envio "sai da impressora" uma vez, quando aparece na tela */
+@media (prefers-reduced-motion: no-preference) {
+  .js .envio:not(.imprime):not(.impressa) img, .js .envio:not(.imprime):not(.impressa) figcaption { clip-path: inset(0 0 100% 0); }
+  .envio.imprime img, .envio.imprime figcaption { animation: imprimir 1.2s cubic-bezier(.16,1,.3,1) both; }
+  .envio.imprime figcaption { animation-delay: .5s; }
+  @keyframes imprimir {
+    from { clip-path: inset(0 0 100% 0); transform: translateY(-30px); }
+    to   { clip-path: inset(0 0 0 0); transform: translateY(0); }
+  }
+}
+
+/* ---------- lados da caixa ---------- */
+.fita.trecho { margin: 0 0 3.2rem calc(50% - 50vw); width: min(36rem, 70vw); transform: rotate(-2deg); padding: .55rem 0; }
+.fita.trecho span { font-size: 1.5rem; padding: 0 1.2rem; }
+#impressoras .fita.trecho, #instalar ~ section .fita.trecho { margin-left: auto; margin-right: calc(50% - 50vw); transform: rotate(1.6deg); }
+.lado { max-width: 1240px; margin: 0 auto; padding: 5.5rem 1.5rem 0; }
+.lado > h2 {
+  font: 900 clamp(2.4rem, 5vw, 3.8rem)/.95 var(--display); letter-spacing: .01em; text-transform: uppercase; margin: 0 0 .8rem; max-width: 18ch; text-wrap: balance;
+}
+.lado > p.intro { max-width: 40rem; font-size: 1.15rem; margin: 0 0 2.6rem; color: var(--tinta-suave); }
+
+/* recursos: etiquetas impressas pelo próprio app, em tamanho proporcional ao real (4 px por mm) */
+.etiquetas { display: grid; grid-template-columns: repeat(12, 1fr); gap: 2.4rem 1.6rem; align-items: start; }
+.recurso { margin: 0; }
+.recurso img { background: #fff; box-shadow: var(--sombra-etiqueta); border-radius: 3px; height: auto; }
+.recurso figcaption { margin-top: 1rem; max-width: 30rem; }
+.recurso h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.recurso p { margin: 0; color: var(--tinta-suave); }
+.r-ver { grid-column: 1 / span 7; } .r-ver img { width: 400px; transform: rotate(-.8deg); }
+.r-sep { grid-column: 8 / span 5; margin-top: 2.5rem; } .r-sep img { width: 240px; transform: rotate(1.2deg); }
+.r-bib { grid-column: 1 / span 4; } .r-bib img { width: 200px; transform: rotate(.6deg); }
+.r-cri { grid-column: 5 / span 4; margin-top: 1.5rem; } .r-cri img { width: 280px; transform: rotate(-1deg); }
+.r-pdf { grid-column: 9 / span 4; } .r-pdf img { width: 240px; transform: rotate(.4deg); }
+/* recursos extras como romaneio térmico: moldura em fio e cabeçalho em faixa preta */
+.romaneio { grid-column: 2 / span 10; background: #fff; border: 2px solid var(--tinta); border-radius: 2px; box-shadow: var(--sombra-etiqueta); transform: rotate(-.3deg); }
+.romaneio h3 { margin: 0; background: var(--tinta); color: #fff; font: 900 1.6rem/1 var(--display); text-transform: uppercase; letter-spacing: .04em; padding: .7rem 1.2rem; }
+.romaneio ul { margin: 0; padding: 1rem 1.2rem 1.1rem 2.4rem; color: #2f2a25; }
+.romaneio li { padding: .3rem 0; border-bottom: 1px dashed var(--kraft); }
+.romaneio li:last-child { border-bottom: 0; }
+
+/* captura do app colada com fita nos cantos */
+.folha { position: relative; margin: 3.2rem auto 0; max-width: 1060px; background: #fff; padding: 10px; box-shadow: var(--sombra-etiqueta); transform: rotate(-.4deg); }
+.folha::before, .folha::after { content: ""; position: absolute; width: 130px; height: 34px; background: rgba(226, 67, 43, .85); top: -14px; }
+.folha::before { left: -26px; transform: rotate(-28deg); }
+.folha::after { right: -26px; transform: rotate(28deg); }
+.folha img { height: auto; width: 100%; }
+.folha figcaption { font-size: .9rem; color: #4d4238; padding: .6rem .3rem 0; }
+
+/* impressoras: quadro como o das marcações de manuseio da caixa */
+.quadro { display: grid; grid-template-columns: repeat(5, 1fr); border: 3px solid var(--tinta); }
+.quadro > div { padding: 1.3rem 1.1rem 1.4rem; border-right: 3px solid var(--tinta); }
+.quadro > div:last-child { border-right: 0; }
+.quadro b { display: block; font: 900 2.3rem/1 var(--display); text-transform: uppercase; }
+.quadro span { display: block; font-weight: 600; margin: .45rem 0 .5rem; }
+.quadro p { margin: 0; font-size: .95rem; color: var(--tinta-suave); }
+.testada { margin-top: 1.2rem; font-size: 1rem; color: var(--tinta-suave); }
+
+.quadro-wrap { position: relative; }
+.setas { position: absolute; right: 0; top: -7.5rem; width: 110px; color: var(--ambar); filter: drop-shadow(0 1px 0 rgba(0,0,0,.25)); }
+
+/* instalação: cada sistema numa etiqueta térmica, moldura em fio e cabeçalho em faixa preta */
+.etq { background: #fff; border: 2px solid var(--tinta); border-radius: 2px; box-shadow: var(--sombra-etiqueta); }
+.etq h3 { margin: 0; background: var(--tinta); color: #fff; font: 900 1.7rem/1 var(--display); text-transform: uppercase; letter-spacing: .04em; padding: .7rem 1.1rem; }
+.passos { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1.6rem; align-items: start; }
+.passos .etq:nth-child(1) { transform: rotate(-.5deg); }
+.passos .etq:nth-child(2) { transform: rotate(.6deg); }
+.passos .etq:nth-child(3) { transform: rotate(-.2deg); }
+.passos h3 { display: flex; align-items: center; gap: .6rem; }
+.passos ol { margin: 0; padding: 1rem 1.1rem 1.1rem 2.3rem; color: #2f2a25; }
+.passos li { margin-bottom: .45rem; }
+.passos code { font-size: .9em; background: #f1ece5; padding: .05rem .3rem; border-radius: 3px; }
+
+/* origem e código aberto */
+.origem h2 { font: 900 clamp(2.4rem, 5vw, 3.8rem)/.95 var(--display); letter-spacing: .01em; text-transform: uppercase; margin: 0 0 1.2rem; text-wrap: balance; }
+.origem { display: grid; grid-template-columns: 1.15fr .85fr; gap: 2.5rem; align-items: center; }
+.origem p { font-size: 1.15rem; max-width: 36rem; margin: 0 0 1rem; }
+.selo { justify-self: center; width: 290px; aspect-ratio: 1; border-radius: 50%; border: 7px double var(--fita-escura); color: var(--fita-escura);
+  display: grid; place-content: center; text-align: center; transform: rotate(-9deg); padding: 2rem; }
+.selo b { font: 900 3.1rem/.9 var(--display); text-transform: uppercase; }
+.selo span { font: 800 1.05rem/1.2 var(--display); text-transform: uppercase; letter-spacing: .08em; margin-top: .5rem; }
+.links { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.6rem; }
+.links a { font: 800 1.2rem/1 var(--display); text-transform: uppercase; letter-spacing: .06em; background: var(--tinta); color: #fff; text-decoration: none; padding: .85rem 1.1rem; border-radius: 4px; }
+.links a:hover { background: #000; }
+
+/* rodapé: a outra ponta da fita */
+.rodape { margin-top: 7rem; overflow: hidden; }
+.rodape .fita { transform: rotate(.8deg); margin: 0; }
+.rodape p { max-width: 1240px; margin: 0 auto; padding: 2rem 1.5rem 2.5rem; font-size: .95rem; color: var(--tinta-suave); }
+
+@media (max-width: 900px) {
+  /* no celular o download vem antes da etiqueta de exemplo */
+  .tampa { min-height: 0; display: flex; flex-direction: column; }
+  .tampa .fita { order: 3; }
+  .baixar { order: 4; }
+  .envio { order: 5; position: relative; right: auto; top: auto; width: min(300px, 78vw); margin: 2.6rem auto 0; }
+    .topo nav a:not(.idioma):not(.github) { display: none; }
+  .etiquetas { grid-template-columns: 1fr; }
+  .etiquetas > * { grid-column: auto !important; margin-top: 0 !important; }
+  .recurso img { max-width: 100%; }
+  .setas { display: none; }
+  .fita.trecho { width: 85vw; }
+  .folha::before, .folha::after { width: 70px; height: 22px; top: -16px; }
+  .folha::before { left: -18px; } .folha::after { right: -18px; }
+  .quadro { grid-template-columns: 1fr 1fr; }
+  .quadro > div { border-right: 0; border-bottom: 3px solid var(--tinta); }
+  .quadro > div:last-child { border-bottom: 0; }
+  .passos, .origem { grid-template-columns: 1fr; }
+  .fita span { font-size: 1.7rem; }
+  .tampa .linha { font-size: 1rem; }
+  .topo { padding: .9rem 1.25rem; }
+  .tampa { padding-left: 1.25rem; padding-right: 1.25rem; }
+  .btn-etq { min-width: 0; flex: 1 1 9rem; padding: .75rem 1rem .8rem; }
+  .btn-etq b { font-size: 1.4rem; }
+  .lado { padding-top: 4.5rem; }
+}

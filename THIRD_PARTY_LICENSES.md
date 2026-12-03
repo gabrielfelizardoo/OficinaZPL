@@ -335,3 +335,10 @@ Copyright Mozilla Foundation e contribuidores do pdf.js.
    END OF TERMS AND CONDITIONS
 
 ```
+
+## Fontes da página do projeto (docs/fontes)
+
+- Big Shoulders Display — Copyright The Big Shoulders Project Authors. SIL Open Font License 1.1.
+- Archivo — Copyright The Archivo Project Authors. SIL Open Font License 1.1.
+
+Texto da licença: https://openfontlicense.org/open-font-license-official-text/

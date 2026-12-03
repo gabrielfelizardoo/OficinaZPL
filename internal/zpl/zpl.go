@@ -208,7 +208,7 @@ const (
 	SeparatorText  SeparatorMode = "texto"
 )
 
-// BlankLabel faz a impressora avançar uma etiqueta sem imprimir nada (mesmo padrão do PGDash).
+// BlankLabel faz a impressora avançar uma etiqueta sem imprimir nada (padrão usado pelos sistemas de etiqueta).
 const BlankLabel = "^XA^FO0,0^GB1,1,1,W^FS^XZ"
 
 // SeparatorLabel monta a etiqueta separadora para o próximo grupo.

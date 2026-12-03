@@ -4,6 +4,8 @@
 
 Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abre o arquivo de etiquetas do Mercado Livre, do ERP ou do sistema de etiquetas de produto, mostra cada etiqueta desenhada e imprime só o que você escolher.
 
+**Página do projeto e downloads:** https://gabrielfelizardoo.github.io/OficinaZPL/
+
 > 🇺🇸 [English version below](#english)
 
 ## O que ela faz
@@ -138,6 +140,8 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 
 <a id="english"></a>
 ## English
+
+**Project page and downloads:** https://gabrielfelizardoo.github.io/OficinaZPL/en/
 
 **OficinaZPL** is a free, lightweight, offline desktop tool to **preview, organize and print ZPL labels** on thermal printers. It runs on Windows, macOS and Linux.
 
