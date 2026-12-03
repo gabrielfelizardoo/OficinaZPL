@@ -75,8 +75,10 @@ Remove-Item -LiteralPath %s -Force -ErrorAction SilentlyContinue
 	if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, script...), 0o644); err != nil {
 		return err
 	}
-	cmd := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", ps1)
-	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: detachedProcess | createNewProcessGroup | createNoWindow, HideWindow: true}
+	// O PowerShell precisa de um console: com DETACHED_PROCESS (sem console) ele morre antes da
+	// primeira linha do script. CREATE_NO_WINDOW dá um console invisível, sem piscar janela.
+	cmd := exec.Command("powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", ps1)
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: createNewProcessGroup | createNoWindow, HideWindow: true}
 	if err := cmd.Start(); err != nil {
 		return err
 	}
