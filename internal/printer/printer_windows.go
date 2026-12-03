@@ -14,15 +14,15 @@ import (
 )
 
 var (
-	winspool           = windows.NewLazySystemDLL("winspool.drv")
-	procEnumPrinters   = winspool.NewProc("EnumPrintersW")
-	procOpenPrinter    = winspool.NewProc("OpenPrinterW")
-	procClosePrinter   = winspool.NewProc("ClosePrinter")
-	procStartDoc       = winspool.NewProc("StartDocPrinterW")
-	procEndDoc         = winspool.NewProc("EndDocPrinter")
-	procStartPage      = winspool.NewProc("StartPagePrinter")
-	procEndPage        = winspool.NewProc("EndPagePrinter")
-	procWritePrinter   = winspool.NewProc("WritePrinter")
+	winspool         = windows.NewLazySystemDLL("winspool.drv")
+	procEnumPrinters = winspool.NewProc("EnumPrintersW")
+	procOpenPrinter  = winspool.NewProc("OpenPrinterW")
+	procClosePrinter = winspool.NewProc("ClosePrinter")
+	procStartDoc     = winspool.NewProc("StartDocPrinterW")
+	procEndDoc       = winspool.NewProc("EndDocPrinter")
+	procStartPage    = winspool.NewProc("StartPagePrinter")
+	procEndPage      = winspool.NewProc("EndPagePrinter")
+	procWritePrinter = winspool.NewProc("WritePrinter")
 )
 
 const (

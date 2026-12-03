@@ -224,7 +224,6 @@ func (a *App) SetFullscreen(on bool) {
 	}
 }
 
-
 // ---------- PDF → térmica ----------
 
 // ChoosePaths abre a janela de arquivos (etiquetas ZPL e PDF) e só devolve os caminhos.
@@ -484,7 +483,7 @@ func (a *App) OpenSheet() (SheetInfo, error) {
 // SheetJob descreve como ligar as colunas às variáveis da etiqueta.
 type SheetJob struct {
 	Design    designer.Design   `json:"design"`
-	Mapping   map[string]string `json:"mapping"`  // variável -> coluna
+	Mapping   map[string]string `json:"mapping"`   // variável -> coluna
 	QtyColumn string            `json:"qtyColumn"` // "" = 1 por linha
 	SeqStart  int               `json:"seqStart"`
 	SeqDigits int               `json:"seqDigits"`

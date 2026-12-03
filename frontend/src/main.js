@@ -684,7 +684,7 @@ $('#hist-clear').onclick = async () => {
 };
 
 // ---------- criador ----------
-const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab, t, reloadPrinters: loadPrinters };
+const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);

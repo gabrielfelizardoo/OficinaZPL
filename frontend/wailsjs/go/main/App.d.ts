@@ -45,6 +45,8 @@ export function FeedLabel():Promise<main.Result>;
 
 export function Files():Promise<Array<main.FileView>>;
 
+export function GetBackupStatus():Promise<main.BackupStatus>;
+
 export function GetServerStatus():Promise<main.ServerStatus>;
 
 export function GetSettings():Promise<store.Settings>;
@@ -64,6 +66,8 @@ export function LibraryItems():Promise<Array<main.LibItem>>;
 export function LibraryTags():Promise<Array<string>>;
 
 export function LibraryThumb(arg1:string,arg2:number):Promise<string>;
+
+export function OpenBackupFolder():Promise<main.Result>;
 
 export function OpenFromOS(arg1:Array<string>):Promise<void>;
 
@@ -98,6 +102,8 @@ export function RemoveNetPrinter(arg1:string):Promise<main.Result>;
 export function RenderDesign(arg1:designer.Design,arg2:designer.Values):Promise<main.DesignPreview>;
 
 export function Reprint(arg1:string):Promise<main.Result>;
+
+export function RestoreBackup():Promise<main.Result>;
 
 export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;
 

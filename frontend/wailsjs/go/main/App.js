@@ -82,6 +82,10 @@ export function Files() {
   return window['go']['main']['App']['Files']();
 }
 
+export function GetBackupStatus() {
+  return window['go']['main']['App']['GetBackupStatus']();
+}
+
 export function GetServerStatus() {
   return window['go']['main']['App']['GetServerStatus']();
 }
@@ -120,6 +124,10 @@ export function LibraryTags() {
 
 export function LibraryThumb(arg1, arg2) {
   return window['go']['main']['App']['LibraryThumb'](arg1, arg2);
+}
+
+export function OpenBackupFolder() {
+  return window['go']['main']['App']['OpenBackupFolder']();
 }
 
 export function OpenFromOS(arg1) {
@@ -188,6 +196,10 @@ export function RenderDesign(arg1, arg2) {
 
 export function Reprint(arg1) {
   return window['go']['main']['App']['Reprint'](arg1);
+}
+
+export function RestoreBackup() {
+  return window['go']['main']['App']['RestoreBackup']();
 }
 
 export function RunSheet(arg1) {

@@ -73,7 +73,7 @@ func NewApp() *App {
 	if n > 4 {
 		n = 4
 	}
-	return &App{
+	a := &App{
 		store:    st,
 		lib:      library.Open(st.Dir()),
 		settings: st.LoadSettings(),
@@ -81,6 +81,8 @@ func NewApp() *App {
 		cands:    map[string]candidate{},
 		sem:      make(chan struct{}, n),
 	}
+	a.seedLibrary()
+	return a
 }
 
 func (a *App) startup(ctx context.Context) {
@@ -1013,6 +1015,9 @@ func (a *App) GetSettings() store.Settings {
 
 func (a *App) SaveSettings(s store.Settings) Result {
 	a.mu.Lock()
+	if s.Seeded < a.settings.Seeded { // a tela não conhece esse campo; não deixa as etiquetas prontas voltarem
+		s.Seeded = a.settings.Seeded
+	}
 	a.settings = s
 	a.mu.Unlock()
 	if err := a.store.SaveSettings(s); err != nil {

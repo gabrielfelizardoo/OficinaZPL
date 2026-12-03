@@ -20,13 +20,13 @@ import (
 
 // Item é uma etiqueta salva (sempre uma etiqueta individual, já separada da coluna).
 type Item struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	Tags      []string  `json:"tags"`
-	Raw       string    `json:"zpl"`
-	Key       string    `json:"key"`
-	WidthMM   float64   `json:"widthMM"`
-	HeightMM  float64   `json:"heightMM"`
+	ID       string   `json:"id"`
+	Name     string   `json:"name"`
+	Tags     []string `json:"tags"`
+	Raw      string   `json:"zpl"`
+	Key      string   `json:"key"`
+	WidthMM  float64  `json:"widthMM"`
+	HeightMM float64  `json:"heightMM"`
 	// Formato do rolo de onde a etiqueta veio (usado quando o tamanho está em "automático").
 	Columns   int       `json:"columns"`
 	PitchMM   float64   `json:"pitchMM"`
@@ -124,6 +124,10 @@ type Library struct {
 	mu    sync.Mutex
 	path  string
 	items []Item
+	// Recovered explica o que aconteceu quando o arquivo estava estragado e foi recuperado de uma cópia.
+	Recovered string
+	// Fresh indica que a biblioteca ainda não existia (primeira vez que o app abre).
+	Fresh bool
 }
 
 // Formato do arquivo (o mesmo usado para exportar e importar).
@@ -133,19 +137,116 @@ type fileFormat struct {
 	Items   []Item `json:"items"`
 }
 
-// Open carrega a biblioteca da pasta indicada.
+// Open carrega a biblioteca da pasta indicada. Se o arquivo estiver estragado, ele é guardado
+// à parte (nunca sobrescrito) e a biblioteca volta da cópia de segurança mais recente.
 func Open(dir string) *Library {
 	l := &Library{path: filepath.Join(dir, "biblioteca.json")}
-	if data, err := os.ReadFile(l.path); err == nil {
-		var f fileFormat
-		if json.Unmarshal(data, &f) == nil {
-			l.items = f.Items
+	data, err := os.ReadFile(l.path)
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+		l.Fresh = true
+	case err != nil:
+		l.Recovered = "não consegui ler a biblioteca: " + err.Error()
+	default:
+		if items, perr := parse(data); perr == nil {
+			l.items = items
+		} else {
+			bad := filepath.Join(dir, "biblioteca-estragada-"+time.Now().Format("2006-01-02-150405")+".json")
+			_ = os.Rename(l.path, bad)
+			l.Recovered = "o arquivo da biblioteca estava estragado e foi guardado como " + filepath.Base(bad) + "."
+			if items, from := l.latestBackup(); from != "" {
+				l.items = items
+				l.Recovered += " As etiquetas foram recuperadas da cópia " + from + "."
+				_ = l.saveLocked()
+			}
 		}
+	}
+	if len(l.items) > 0 {
+		l.backupLocked()
 	}
 	return l
 }
 
+func parse(data []byte) ([]Item, error) {
+	var f fileFormat
+	if err := json.Unmarshal(data, &f); err != nil {
+		return nil, err
+	}
+	if f.App != "OficinaZPL" {
+		return nil, errors.New("arquivo não é da OficinaZPL")
+	}
+	return f.Items, nil
+}
+
+// Quantas cópias diárias ficam guardadas.
+const keepBackups = 30
+
+// BackupDir é a pasta das cópias de segurança automáticas.
+func (l *Library) BackupDir() string {
+	return filepath.Join(filepath.Dir(l.path), "copias-de-seguranca")
+}
+
+func (l *Library) backups() []string {
+	files, _ := filepath.Glob(filepath.Join(l.BackupDir(), "biblioteca-*.json"))
+	sort.Strings(files) // o nome tem a data, então a ordem alfabética é a cronológica
+	return files
+}
+
+// backupLocked guarda uma cópia do arquivo atual por dia (a primeira versão do dia) e apaga as antigas.
+func (l *Library) backupLocked() {
+	data, err := os.ReadFile(l.path)
+	if err != nil {
+		return
+	}
+	if _, err := parse(data); err != nil {
+		return
+	}
+	dst := filepath.Join(l.BackupDir(), "biblioteca-"+time.Now().Format("2006-01-02")+".json")
+	if _, err := os.Stat(dst); err == nil {
+		return
+	}
+	if os.MkdirAll(l.BackupDir(), 0o755) != nil || os.WriteFile(dst, data, 0o644) != nil {
+		return
+	}
+	if files := l.backups(); len(files) > keepBackups {
+		for _, f := range files[:len(files)-keepBackups] {
+			_ = os.Remove(f)
+		}
+	}
+}
+
+func (l *Library) latestBackup() ([]Item, string) {
+	files := l.backups()
+	for i := len(files) - 1; i >= 0; i-- {
+		if data, err := os.ReadFile(files[i]); err == nil {
+			if items, err := parse(data); err == nil {
+				return items, filepath.Base(files[i])
+			}
+		}
+	}
+	return nil, ""
+}
+
+// BackupInfo resume as cópias existentes.
+type BackupInfo struct {
+	Dir   string `json:"dir"`
+	Count int    `json:"count"`
+	Last  string `json:"last"`
+}
+
+func (l *Library) Backups() BackupInfo {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	files := l.backups()
+	info := BackupInfo{Dir: l.BackupDir(), Count: len(files)}
+	if len(files) > 0 {
+		info.Last = strings.TrimSuffix(strings.TrimPrefix(filepath.Base(files[len(files)-1]), "biblioteca-"), ".json")
+	}
+	return info
+}
+
 func (l *Library) saveLocked() error {
+	l.backupLocked()
 	data, err := json.MarshalIndent(fileFormat{App: "OficinaZPL", Version: 1, Items: l.items}, "", "  ")
 	if err != nil {
 		return err

@@ -142,6 +142,24 @@ export namespace designer {
 
 export namespace main {
 	
+	export class BackupStatus {
+	    dir: string;
+	    count: number;
+	    last: string;
+	    recovered: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BackupStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.dir = source["dir"];
+	        this.count = source["count"];
+	        this.last = source["last"];
+	        this.recovered = source["recovered"];
+	    }
+	}
 	export class Box {
 	    id: string;
 	    x: number;
@@ -691,6 +709,7 @@ export namespace store {
 	    serverPin: string;
 	    language: string;
 	    stationQty: number;
+	    seeded?: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -716,6 +735,7 @@ export namespace store {
 	        this.serverPin = source["serverPin"];
 	        this.language = source["language"];
 	        this.stationQty = source["stationQty"];
+	        this.seeded = source["seeded"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

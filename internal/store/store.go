@@ -43,6 +43,8 @@ type Settings struct {
 
 	// Modo estação: quantidade padrão por leitura.
 	StationQty int `json:"stationQty"`
+	// Seeded marca até qual pacote de etiquetas prontas já foi colocado na biblioteca.
+	Seeded int `json:"seeded,omitempty"`
 }
 
 // NetPrinter é uma impressora acessada direto pela rede.
@@ -151,7 +153,7 @@ func (s *Store) LoadSettings() Settings {
 
 func (s *Store) SaveSettings(st Settings) error {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	return os.WriteFile(filepath.Join(s.dir, "preferencias.json"), data, 0o644)
+	return writeAtomic(filepath.Join(s.dir, "preferencias.json"), data)
 }
 
 func (s *Store) History() []HistoryItem {
@@ -201,8 +203,18 @@ func (s *Store) ClearHistory() {
 
 func (s *Store) save() {
 	data, _ := json.Marshal(s.history)
-	_ = os.WriteFile(filepath.Join(s.dir, "historico.json"), data, 0o644)
+	_ = writeAtomic(filepath.Join(s.dir, "historico.json"), data)
 }
 
 // Dir é a pasta onde ficam os dados do app.
 func (s *Store) Dir() string { return s.dir }
+
+// writeAtomic grava num arquivo temporário e troca de nome, para que uma queda de energia
+// no meio da gravação não deixe o arquivo pela metade.
+func writeAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}

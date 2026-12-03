@@ -26,7 +26,17 @@ export function initConfig(h) {
     $('#cfg-srv-on').checked = s.serverEnabled;
     renderServer(await App.GetServerStatus());
     $('#cfg-language').value = s.language || 'pt-BR';
+    renderBackup(await App.GetBackupStatus());
   }
+
+  function renderBackup(b) {
+    $('#cfg-bkp-info').textContent = b.count
+      ? `${b.count} ${t('cópia(s) guardada(s). Última:')} ${b.last.split('-').reverse().join('/')}`
+      : t('Nenhuma cópia ainda. A primeira é feita quando houver etiquetas na biblioteca.');
+  }
+  $('#cfg-bkp-open').onclick = async () => showResult(await App.OpenBackupFolder());
+  $('#cfg-bkp-restore').onclick = async () => { showResult(await App.RestoreBackup()); h.loadLibrary?.(); load(); };
+  App.GetBackupStatus().then((b) => { if (b.recovered) toast(b.recovered.charAt(0).toUpperCase() + b.recovered.slice(1), 'error'); });
 
   function fillLang(s) {
     const l = (s.languages || {})[$('#cfg-lang-printer').value] || { lang: 'zpl', invert: false, gapMM: 2 };

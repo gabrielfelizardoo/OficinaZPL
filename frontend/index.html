@@ -198,6 +198,16 @@
                         <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão não é criptografada: use só em rede de confiança e com PIN.</p>
                     </div>
                     <div class="card-box">
+                        <h3>Cópia de segurança</h3>
+                        <p class="hint">A biblioteca é copiada sozinha uma vez por dia e as cópias dos últimos 30 dias ficam guardadas. Se o arquivo se estragar (queda de energia, disco cheio), o app recupera da cópia mais recente ao abrir.</p>
+                        <p id="cfg-bkp-info" class="small muted"></p>
+                        <div class="btn-row">
+                            <button id="cfg-bkp-restore">Restaurar uma cópia…</button>
+                            <button id="cfg-bkp-open" class="ghost">Abrir pasta das cópias</button>
+                        </div>
+                        <p class="hint">Para não perder nada se o computador quebrar, use também "Exportar…" na Biblioteca e guarde o arquivo num pen drive ou na nuvem.</p>
+                    </div>
+                    <div class="card-box">
                         <h3>Idioma</h3>
                         <select id="cfg-language">
                             <option value="pt-BR">Português (Brasil)</option>

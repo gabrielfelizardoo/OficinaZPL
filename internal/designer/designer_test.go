@@ -10,7 +10,10 @@ import (
 )
 
 func TestGTIN(t *testing.T) {
-	cases := []struct{ sym, in, want string; ok bool }{
+	cases := []struct {
+		sym, in, want string
+		ok            bool
+	}{
 		{"ean13", "4006381333931", "400638133393", true}, // exemplo clássico GS1
 		{"ean13", "400638133393", "400638133393", true},
 		{"ean13", "4006381333932", "", false}, // dígito errado
