@@ -182,7 +182,7 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .dz-layout { display: grid; grid-template-columns: 170px 1fr 270px; gap: 14px; align-items: start; }
 .dz-tools { display: flex; flex-direction: column; gap: 6px; }
 .dz-tools button { text-align: left; }
-.dz-tools h4, .dz-props h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.dz-tools h3, .dz-tools h4, .dz-props h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
 .var-help { margin: 0; padding-left: 16px; font-size: 12px; color: var(--muted); line-height: 1.7; }
 .var-help code, .hint code { background: #eef0f3; border-radius: 4px; padding: 0 4px; color: var(--text); }
 .dz-stage-wrap { background: #e9ecf1; border-radius: 12px; padding: 18px; min-height: 320px; display: flex; flex-direction: column; align-items: center; gap: 10px; overflow: auto; }
@@ -243,7 +243,7 @@ button.big { font-size: 22px; padding: 6px 18px; min-width: 52px; }
 .station-log { display: flex; flex-direction: column; gap: 4px; }
 .st-row { display: grid; grid-template-columns: 70px 180px 1fr; gap: 10px; font-size: 13px; padding: 6px 10px; border-radius: 7px; background: var(--panel); border: 1px solid var(--line); }
 .st-row.err { color: var(--danger); }
-.station h4 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; color: var(--muted); }
+.station h3 { margin: 6px 0 0; font-size: 12px; text-transform: uppercase; color: var(--muted); }
 body.station-full .topbar, body.station-full .side { display: none; }
 
 /* Configurações */
