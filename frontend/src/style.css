@@ -111,13 +111,15 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .chip { border-radius: 14px; padding: 3px 10px; font-size: 12px; background: #eef0f3; border: 1px solid transparent; }
 .chip.active { background: var(--accent); color: #fff; }
 .lib-layout { display: flex; gap: 16px; align-items: flex-start; }
-.grid.lib { flex: 1; padding: 0; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); }
+.grid.lib { flex: 1; padding: 0; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
 .lib-card { cursor: default; }
 .lib-card .name { font-weight: 600; margin-top: 6px; font-size: 13px; }
 .lib-card .tags { margin-top: 4px; display: flex; gap: 4px; flex-wrap: wrap; }
-.lib-card .actions { display: flex; gap: 4px; margin-top: 8px; align-items: center; }
-.lib-card .actions input { width: 64px; }
-.lib-card .actions .grow { flex: 1; }
+.lib-card .actions { display: flex; gap: 4px; margin-top: 8px; align-items: center; min-width: 0; }
+.lib-card .actions input { width: 56px; flex: 0 0 auto; }
+.lib-card .actions .primary { flex: 1 1 auto; min-width: 0; padding-left: 8px; padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lib-card .actions .grow { display: none; }
+.lib-card .actions .ghost { flex: 0 0 auto; padding: 4px 6px; }
 .queue { width: 280px; flex-shrink: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; position: sticky; top: 0; }
 .queue h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 50vh; overflow: auto; }
