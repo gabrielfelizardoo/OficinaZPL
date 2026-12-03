@@ -55,12 +55,22 @@ func applyWindowsInstaller(in Install, installer string, args []string) error {
 		}
 		argList = " -ArgumentList @(" + strings.Join(q, ",") + ")"
 	}
-	script := fmt.Sprintf(`$ErrorActionPreference = 'SilentlyContinue'
-Wait-Process -Id %d -Timeout 60
-$p = Start-Process -FilePath %s -ArgumentList '/S' -Verb RunAs -Wait -PassThru
-Start-Process -FilePath %s%s
-Remove-Item -LiteralPath %s -Force
-`, os.Getpid(), psQuote(installer), psQuote(in.Exe), argList, psQuote(installer))
+	logf := filepath.Join(filepath.Dir(installer), "atualizar.log")
+	script := fmt.Sprintf(`$ErrorActionPreference = 'Continue'
+function Log($m) { Add-Content -LiteralPath %s -Value ((Get-Date -Format s) + ' ' + $m) }
+Log 'esperando o app fechar'
+Wait-Process -Id %d -Timeout 60 -ErrorAction SilentlyContinue
+Log 'rodando o instalador'
+try {
+  $p = Start-Process -FilePath %s -ArgumentList '/S' -Verb RunAs -Wait -PassThru -ErrorAction Stop
+  Log ('instalador terminou: ' + $p.ExitCode)
+} catch { Log ('instalador não rodou: ' + $_) }
+try {
+  Start-Process -FilePath %s%s -ErrorAction Stop
+  Log 'app aberto de novo'
+} catch { Log ('não consegui abrir o app: ' + $_) }
+Remove-Item -LiteralPath %s -Force -ErrorAction SilentlyContinue
+`, psQuote(logf), os.Getpid(), psQuote(installer), psQuote(in.Exe), argList, psQuote(installer))
 	ps1 := filepath.Join(filepath.Dir(installer), "atualizar.ps1")
 	if err := os.WriteFile(ps1, append([]byte{0xEF, 0xBB, 0xBF}, script...), 0o644); err != nil {
 		return err

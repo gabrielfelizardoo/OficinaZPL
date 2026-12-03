@@ -78,7 +78,13 @@ for i in $(seq 1 120); do
 done
 v="$(cat "$marca" 2>/dev/null || true)"
 echo "versão depois da atualização: ${v:-nenhuma}"
-[ "$v" = "9.9.9" ]
+if [ "$v" != "9.9.9" ]; then
+  echo "--- diagnóstico ---"
+  [ -n "${LOCALAPPDATA:-}" ] && cat "$(cygpath -u "$LOCALAPPDATA")/OficinaZPL/atualizacao/atualizar.log" 2>/dev/null || true
+  ls -la "$(dirname "$exe")" 2>/dev/null || true
+  command -v tasklist >/dev/null && tasklist | grep -iE "oficina|installer|powershell" || true
+  exit 1
+fi
 test -e "$exe"
 if [ "$cenario" = mac ]; then
   codesign -v "$tmp/instalado/OficinaZPL.app"   # selo da assinatura intacto depois da troca
