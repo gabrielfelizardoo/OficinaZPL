@@ -75,14 +75,14 @@ func TestSheetBatch(t *testing.T) {
 
 func TestConvertToTSPLAndEPL(t *testing.T) {
 	data := []byte("^XA^PW320^LL200^FO20,20^GB200,100,10^FS^XZ\n^XA^PW320^LL200^FO10,10^A0N,40,40^FDOi^FS^XZ")
-	ts, err := convertLanguage(data, store.PrinterLang{Lang: "tspl", GapMM: 3})
+	ts, err := convertLanguage(data, store.PrinterLang{Lang: "tspl", GapMM: 3}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Count(string(ts), "SIZE 40 mm,25 mm") != 2 || strings.Count(string(ts), "PRINT 1,1") != 2 || !strings.Contains(string(ts), "GAP 3 mm") {
 		t.Fatalf("TSPL inesperado: %q", string(ts[:120]))
 	}
-	ep, err := convertLanguage(data, store.PrinterLang{Lang: "epl"})
+	ep, err := convertLanguage(data, store.PrinterLang{Lang: "epl"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

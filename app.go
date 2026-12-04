@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -171,6 +170,7 @@ func (a *App) OpenFromOS(paths []string) {
 type Result struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	ID      string `json:"id,omitempty"` // o que foi criado, quando cria algo
 }
 
 func ok(msg string, args ...any) Result { return Result{OK: true, Message: fmt.Sprintf(msg, args...)} }
@@ -832,6 +832,7 @@ type SaveResult struct {
 	Key     string `json:"key"`
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
+	ID      string `json:"id,omitempty"` // o que foi criado, quando cria algo
 }
 
 func (a *App) SaveCandidates(reqs []SaveRequest) []SaveResult {
@@ -1109,6 +1110,12 @@ func (a *App) printQueueTo(queue []QueueItem, printer string) Result {
 	if err != nil {
 		return fail("%v", err)
 	}
+	if printer != "" { // impressora pedida de fora: vale a calibração dela
+		a.mu.Lock()
+		c := a.settings.AdjustFor(printer)
+		a.mu.Unlock()
+		adj.UpMM, adj.RightMM = c.UpMM, c.RightMM
+	}
 	data := zpl.Join("", rowsToItems(rows), adj, 1)
 	// No histórico conta etiquetas de verdade (como no botão), não linhas do rolo.
 	a.mu.Lock()
@@ -1183,6 +1190,9 @@ func (a *App) SaveSettings(s store.Settings) Result {
 	if s.Seeded < a.settings.Seeded { // a tela não conhece esse campo; não deixa as etiquetas prontas voltarem
 		s.Seeded = a.settings.Seeded
 	}
+	// Rolos e calibração só mudam pelas funções próprias (a tela pode ter uma cópia antiga).
+	s.Sizes, s.Calibration = a.settings.Sizes, a.settings.Calibration
+	s.Migrate()
 	a.settings = s
 	a.mu.Unlock()
 	if err := a.store.SaveSettings(s); err != nil {
@@ -1477,10 +1487,28 @@ func (a *App) DesignZPL(d designer.Design, qty int, v designer.Values) Result {
 
 // deliver envia os dados para a impressora, convertendo de ZPL para TSPL/EPL quando ela não fala ZPL.
 func (a *App) deliver(queue, title string, data []byte) error {
+	return a.deliverRoll(queue, title, data, nil)
+}
+
+// deliverRoll é o deliver para um rolo determinado (nil = o rolo escolhido no painel).
+func (a *App) deliverRoll(queue, title string, data []byte, r *store.LabelSize) error {
 	a.printing.Add(1)
 	defer a.printing.Add(-1)
 	a.mu.Lock()
 	lang := a.settings.Languages[queue]
+	if r == nil {
+		if cur, ok := a.settings.Roll(); ok {
+			r = &cur
+		}
+	}
+	var roll *zpl.Size
+	if r != nil {
+		z := r.ZPL()
+		roll = &z
+		if r.RowGapMM > 0 {
+			lang.GapMM = r.RowGapMM // o vão medido no rolo vale mais que o da impressora
+		}
+	}
 	var np *store.NetPrinter
 	if strings.HasPrefix(queue, printer.NetPrefix) {
 		name := strings.TrimPrefix(queue, printer.NetPrefix)
@@ -1498,8 +1526,8 @@ func (a *App) deliver(queue, title string, data []byte) error {
 		}
 		return printByDriver(queue, title, data)
 	}
-	if lang.Lang != "" && lang.Lang != "zpl" && !bytes.HasPrefix(bytes.TrimSpace(data), []byte("~JC")) {
-		conv, err := convertLanguage(data, lang)
+	if lang.Lang != "" && lang.Lang != "zpl" {
+		conv, err := convertLanguage(data, lang, roll)
 		if err != nil {
 			return err
 		}

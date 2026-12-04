@@ -14,13 +14,21 @@ import (
 
 // Settings são as preferências da tela.
 type Settings struct {
-	Printer   string            `json:"printer"`
-	Preset    string            `json:"preset"` // auto, envio, duas, uma, personalizado
-	CustomW   float64           `json:"customW"`
-	CustomH   float64           `json:"customH"`
-	CustomCol int               `json:"customCol"`
-	UpMM      float64           `json:"upMM"`
-	RightMM   float64           `json:"rightMM"`
+	Printer string `json:"printer"`
+	// Preset é o rolo escolhido: "auto" (o do arquivo) ou o ID de um rolo de Sizes.
+	Preset string `json:"preset"`
+	// Rolos cadastrados pelo usuário (os três padrões vêm prontos e podem ser editados).
+	Sizes []LabelSize `json:"sizes"`
+	// Calibração de cada impressora com cada rolo (chave: CalibKey).
+	Calibration map[string]Calib `json:"calibration"`
+
+	// Campos antigos (até a 0.2.7): "personalizado" e um ajuste único para todas
+	// as impressoras. Lidos só para migrar para Sizes/Calibration.
+	CustomW   float64           `json:"customW,omitempty"`
+	CustomH   float64           `json:"customH,omitempty"`
+	CustomCol int               `json:"customCol,omitempty"`
+	UpMM      float64           `json:"upMM,omitempty"`
+	RightMM   float64           `json:"rightMM,omitempty"`
 	Separator zpl.SeparatorMode `json:"separator"`
 	PDF       pdf.Layout        `json:"pdf"`
 	// Velocidade (pol/s) e densidade (1-15) de impressão; 0 = o que está na impressora.
@@ -75,38 +83,134 @@ type PrinterLang struct {
 	GapMM  float64 `json:"gapMM"`  // espaço entre etiquetas (TSPL)
 }
 
-// Size converte o tamanho escolhido. nil = usar o do arquivo (ou automático).
+// LabelSize é um rolo de etiquetas: o tamanho de cada etiqueta, quantas colunas
+// e os vãos entre elas, medidos no rolo de verdade.
+type LabelSize struct {
+	ID       string  `json:"id"`
+	Name     string  `json:"name"`
+	WidthMM  float64 `json:"widthMM"`  // largura de cada etiqueta
+	HeightMM float64 `json:"heightMM"` // altura de cada etiqueta
+	Columns  int     `json:"columns"`
+	ColGapMM float64 `json:"colGapMM"` // vão entre uma coluna e a outra
+	RowGapMM float64 `json:"rowGapMM"` // vão entre uma linha de etiquetas e a próxima
+}
+
+// Calib é o ajuste de posição de uma impressora com um rolo, em mm.
+// Positivo: para cima / para a direita.
+type Calib struct {
+	UpMM    float64 `json:"upMM"`
+	RightMM float64 `json:"rightMM"`
+}
+
+// CalibKey identifica a calibração de uma impressora com um rolo ("auto" = tamanho do arquivo).
+func CalibKey(printer, sizeID string) string { return printer + "|" + sizeID }
+
+// DefaultSizes são os rolos que vêm prontos. Os IDs são os nomes antigos do
+// "Tamanho / rolo", então quem já usava continua no mesmo rolo.
+func DefaultSizes() []LabelSize {
+	return []LabelSize{
+		{ID: "envio", Name: "Envio", WidthMM: 100, HeightMM: 150, Columns: 1, RowGapMM: 3},
+		{ID: "duas", Name: "Produto 2 colunas", WidthMM: 40, HeightMM: 25, Columns: 2, ColGapMM: 1.25, RowGapMM: 2},
+		{ID: "uma", Name: "Produto 1 coluna", WidthMM: 40, HeightMM: 25, Columns: 1, RowGapMM: 2},
+	}
+}
+
+// ZPL converte o rolo no tamanho de uma linha inteira (todas as colunas).
+func (l LabelSize) ZPL() zpl.Size {
+	c := l.Columns
+	if c < 1 {
+		c = 1
+	}
+	pitch := l.WidthMM + l.ColGapMM
+	return zpl.Size{WidthMM: pitch*float64(c-1) + l.WidthMM, HeightMM: l.HeightMM, Columns: c, PitchMM: pitch}
+}
+
+// FindSize devolve o rolo com esse ID.
+func (s Settings) FindSize(id string) (LabelSize, bool) {
+	sizes := s.Sizes
+	if sizes == nil { // preferências ainda não migradas: valem os rolos padrão
+		sizes = DefaultSizes()
+	}
+	for _, l := range sizes {
+		if l.ID == id {
+			return l, true
+		}
+	}
+	return LabelSize{}, false
+}
+
+// Roll devolve o rolo escolhido (false = automático).
+func (s Settings) Roll() (LabelSize, bool) { return s.FindSize(s.Preset) }
+
+// Size converte o rolo escolhido. nil = usar o do arquivo (automático).
 func (s Settings) Size() *zpl.Size {
-	switch s.Preset {
-	case "envio":
-		return &zpl.Size{WidthMM: 100, HeightMM: 150, Columns: 1}
-	case "duas":
-		return &zpl.Size{WidthMM: 85, HeightMM: 25, Columns: 2, PitchMM: 41.25}
-	case "uma":
-		return &zpl.Size{WidthMM: 40, HeightMM: 25, Columns: 1}
-	case "personalizado":
-		w, h, c := s.CustomW, s.CustomH, s.CustomCol
-		if w < 10 {
-			w = 10
-		}
-		if h < 5 {
-			h = 5
-		}
-		if c < 1 {
-			c = 1
-		}
-		return &zpl.Size{WidthMM: w, HeightMM: h, Columns: c}
+	if l, ok := s.Roll(); ok {
+		z := l.ZPL()
+		return &z
 	}
 	return nil
 }
 
+// CalibFor devolve a calibração de uma impressora com um rolo.
+func (s Settings) CalibFor(printer, sizeID string) Calib {
+	return s.Calibration[CalibKey(printer, sizeID)]
+}
+
+// Migrate traz preferências de versões antigas para o formato de rolos e calibração.
+func (s *Settings) Migrate() {
+	if s.Calibration == nil {
+		s.Calibration = map[string]Calib{}
+	}
+	if s.Sizes == nil {
+		s.Sizes = DefaultSizes()
+		if s.Preset == "personalizado" {
+			c := s.CustomCol
+			if c < 1 {
+				c = 1
+			}
+			w, h := s.CustomW, s.CustomH
+			if w < 10 {
+				w = 10
+			}
+			if h < 5 {
+				h = 5
+			}
+			s.Sizes = append(s.Sizes, LabelSize{ID: "personalizado", Name: "Personalizado", WidthMM: w / float64(c), HeightMM: h, Columns: c, RowGapMM: 2})
+		}
+	}
+	if s.UpMM != 0 || s.RightMM != 0 {
+		// O ajuste antigo valia para tudo: passa a ser o da impressora e rolo escolhidos.
+		key := CalibKey(s.Printer, s.presetOrAuto())
+		if _, exists := s.Calibration[key]; !exists {
+			s.Calibration[key] = Calib{UpMM: s.UpMM, RightMM: s.RightMM}
+		}
+	}
+	s.UpMM, s.RightMM, s.CustomW, s.CustomH, s.CustomCol = 0, 0, 0, 0, 0
+	if _, ok := s.FindSize(s.Preset); !ok {
+		s.Preset = "auto"
+	}
+}
+
+func (s Settings) presetOrAuto() string {
+	if _, ok := s.FindSize(s.Preset); ok {
+		return s.Preset
+	}
+	return "auto"
+}
+
 // Adjust monta os ajustes aplicados às etiquetas.
 func (s Settings) Adjust() zpl.Adjust {
-	return zpl.Adjust{Size: s.Size(), UpMM: s.UpMM, RightMM: s.RightMM, Speed: s.Speed, Darkness: s.Darkness}
+	return s.AdjustFor(s.Printer)
+}
+
+// AdjustFor monta os ajustes com a calibração de uma impressora para o rolo escolhido.
+func (s Settings) AdjustFor(printer string) zpl.Adjust {
+	c := s.CalibFor(printer, s.presetOrAuto())
+	return zpl.Adjust{Size: s.Size(), UpMM: c.UpMM, RightMM: c.RightMM, Speed: s.Speed, Darkness: s.Darkness}
 }
 
 func defaults() Settings {
-	return Settings{Preset: "auto", CustomW: 100, CustomH: 150, CustomCol: 1, Separator: zpl.SeparatorNone,
+	return Settings{Preset: "auto", Separator: zpl.SeparatorNone,
 		PDF: pdf.Layout{Mode: "etiqueta", WidthMM: 100, HeightMM: 150}, ServerPort: 8787, Language: "pt-BR", StationQty: 1,
 		NetPrinters: []NetPrinter{}, Languages: map[string]PrinterLang{}}
 }
@@ -166,6 +270,7 @@ func (s *Store) LoadSettings() Settings {
 	if st.StationQty < 1 {
 		st.StationQty = 1
 	}
+	st.Migrate()
 	return st
 }
 

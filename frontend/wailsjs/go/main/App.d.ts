@@ -35,6 +35,8 @@ export function ClearHistory():Promise<void>;
 
 export function DeleteItem(arg1:string):Promise<main.Result>;
 
+export function DeleteSize(arg1:string):Promise<main.Result>;
+
 export function DesignPDF(arg1:designer.Design,arg2:number,arg3:designer.Values):Promise<main.Result>;
 
 export function DesignZPL(arg1:designer.Design,arg2:number,arg3:designer.Values):Promise<main.Result>;
@@ -75,6 +77,8 @@ export function LibraryTags():Promise<Array<string>>;
 
 export function LibraryThumb(arg1:string,arg2:number):Promise<string>;
 
+export function MeasureRoll(arg1:string,arg2:string):Promise<main.Result>;
+
 export function OpenBackupFolder():Promise<main.Result>;
 
 export function OpenFromOS(arg1:Array<string>):Promise<void>;
@@ -93,11 +97,15 @@ export function PrintDesign(arg1:designer.Design,arg2:number,arg3:designer.Value
 
 export function PrintQueue(arg1:Array<main.QueueItem>):Promise<main.Result>;
 
+export function PrintSizeTest(arg1:string,arg2:string):Promise<main.Result>;
+
 export function PrintTest():Promise<main.Result>;
 
 export function Printers():Promise<Array<string>>;
 
 export function QueuePDF(arg1:Array<main.QueueItem>):Promise<main.Result>;
+
+export function QueuePreview(arg1:Array<main.QueueItem>,arg2:number):Promise<string>;
 
 export function QueueSummary(arg1:Array<main.QueueItem>):Promise<main.QueueSummary>;
 
@@ -129,7 +137,11 @@ export function SaveEdit(arg1:string,arg2:Record<number, string>,arg3:string,arg
 
 export function SaveSettings(arg1:store.Settings):Promise<main.Result>;
 
+export function SaveSize(arg1:store.LabelSize):Promise<main.Result>;
+
 export function SetBridge(arg1:boolean):Promise<main.Result>;
+
+export function SetCalibration(arg1:string,arg2:string,arg3:store.Calib):Promise<main.Result>;
 
 export function SetFullscreen(arg1:boolean):Promise<void>;
 
@@ -144,6 +156,8 @@ export function SetUpdatesOff(arg1:boolean):Promise<main.Result>;
 export function SetWatch(arg1:boolean,arg2:string,arg3:string):Promise<main.Result>;
 
 export function SetWatchPDFPrinter(arg1:string):Promise<main.Result>;
+
+export function SizeTestPreview(arg1:string,arg2:number):Promise<string>;
 
 export function StationFind(arg1:string):Promise<main.LibItem>;
 

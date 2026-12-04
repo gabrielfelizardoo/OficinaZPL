@@ -265,6 +265,9 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .print-target:empty { display: none; }
 .queue .print-go { width: 100%; margin-top: 10px; padding: 8px 10px; }
 .queue .print-target { max-width: none; margin-top: 6px; }
+.queue-preview { margin: 10px 0 0; }
+.queue-preview img { display: block; width: 100%; height: auto; background: #fff; border-radius: 6px; box-shadow: 0 0 0 1px var(--line, rgba(0,0,0,.12)); }
+.queue-preview figcaption { margin-top: 4px; }
 .queue-done { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: var(--ok-bg); color: var(--ok-ink); font-size: 12px; line-height: 1.4; }
 .print-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
 .print-facts dt { color: var(--muted); }
@@ -469,3 +472,40 @@ p, .hint, .empty, .muted { text-wrap: pretty; }
 
 /* Pedido de permissão de um site */
 .bridge-site { font-size: 18px; font-weight: 700; margin: 0 0 4px; overflow-wrap: anywhere; }
+
+/* ---------- Tamanhos e calibração ---------- */
+.sz-page { padding: 18px 20px 28px; max-width: 1100px; }
+.sz-page h2 { margin: 0 0 6px; font-size: 19px; }
+.sz-lead { margin: 0 0 16px; color: var(--muted); max-width: 72ch; line-height: 1.45; }
+.sz-grid { display: grid; grid-template-columns: minmax(220px, 280px) 1fr; gap: 16px; align-items: start; }
+.sz-list { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.sz-item { display: grid; grid-template-columns: 44px 1fr; gap: 10px; align-items: center; padding: 8px 10px; border-radius: 9px; border: 1px solid transparent; background: none; text-align: left; color: var(--text); cursor: pointer; }
+.sz-item:hover { background: var(--surface-hover); }
+.sz-item[aria-selected="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
+.sz-item .n { display: block; font-weight: 600; font-size: 13px; }
+.sz-item .d { display: block; color: var(--muted); font-size: 12px; margin-top: 2px; }
+.sz-ico { height: 32px; display: flex; gap: 2px; align-items: center; justify-content: center; }
+.sz-ico i { display: block; background: var(--paper); border-radius: 2px; box-shadow: 0 0 0 1px var(--line); }
+.sz-add { margin-top: 8px; width: 100%; }
+.sz-fields { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0 12px; }
+.sz-roll { margin: 14px 0 4px; background: var(--stage-bg); border-radius: 10px; padding: 14px; display: flex; justify-content: center; }
+.sz-roll svg { max-width: 100%; height: auto; }
+.sz-roll text { font: 11px -apple-system, "Segoe UI", sans-serif; fill: var(--accent-ink); }
+.sz-cal { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.sz-table { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
+.sz-table th { text-align: left; color: var(--muted); font-weight: 500; font-size: 12px; padding: 6px 8px; border-bottom: 1px solid var(--line); }
+.sz-table td { padding: 8px; border-bottom: 1px solid var(--line); cursor: pointer; }
+.sz-table tr:hover td { background: var(--surface-hover); }
+.sz-table tr[aria-selected="true"] td { background: var(--surface-2); }
+.sz-table .zero { color: var(--muted); }
+.sz-table .pill { font-size: 11px; padding: 1px 7px; border-radius: 999px; background: var(--surface-2); color: var(--muted); margin-left: 6px; }
+.sz-work { display: grid; grid-template-columns: 1fr 250px; gap: 16px; margin-top: 14px; align-items: start; }
+.sz-prev { margin: 0; background: var(--stage-bg); border-radius: 10px; padding: 12px; }
+.sz-prev-img img { display: block; max-width: 100%; max-height: 340px; width: auto; height: auto; margin: 0 auto; border-radius: 4px; }
+.sz-prev figcaption { margin-top: 8px; }
+.sz-controls { display: flex; flex-direction: column; gap: 6px; }
+.sz-controls .stepper { background: var(--surface-2); border-radius: 9px; padding: 6px 6px 6px 10px; margin: 0; font-size: 13px; }
+@media (max-width: 1100px) { .sz-grid { grid-template-columns: 1fr; } .sz-work { grid-template-columns: 1fr; } }
+.calcard { background: var(--surface-2); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 1.5; }
+.cal-who { color: var(--muted); font-size: 12px; }
+.linkish { background: none; border: 0; padding: 0; color: var(--accent-ink); font-size: 12px; text-decoration: underline; cursor: pointer; }

@@ -6,6 +6,8 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"regexp"
+	"strconv"
 	"sync"
 
 	"github.com/ingridhq/zebrash"
@@ -26,6 +28,10 @@ type Request struct {
 	Adjust   zpl.Adjust
 	// Label informa o tamanho que veio no arquivo (^PW/^LL), quando houver.
 	Label zpl.Label
+	// Shift aplica o ajuste de posição (^LS para os lados, ^LT para cima/baixo)
+	// movendo o desenho, como a impressora faria. O zebrash não aplica esses
+	// comandos; sem Shift eles são ignorados (ex.: PDF para outra impressora).
+	Shift bool
 }
 
 // SizeFor decide o tamanho do desenho: escolhido pelo usuário, o do arquivo, ou automático (nil).
@@ -50,6 +56,8 @@ func Image(r Request) (image.Image, error) {
 	if r.Preamble != "" {
 		data = r.Preamble + "\n" + data
 	}
+	dx, dy := -lastInt(lsRe, data), lastInt(ltRe, data)
+	data = ltRe.ReplaceAllString(lsRe.ReplaceAllString(data, ""), "")
 	labels, err := zebrash.NewParser().Parse([]byte(data))
 	if err != nil {
 		return nil, err
@@ -74,7 +82,33 @@ func Image(r Request) (image.Image, error) {
 	if size == nil {
 		img = cropToContent(img)
 	}
+	if r.Shift && (dx != 0 || dy != 0) {
+		img = translate(img, dx, dy)
+	}
 	return img, nil
+}
+
+var (
+	lsRe = regexp.MustCompile(`\^LS(-?\d+)`)
+	ltRe = regexp.MustCompile(`\^LT(-?\d+)`)
+)
+
+// lastInt devolve o valor do último comando encontrado (o que vale na impressora), ou 0.
+func lastInt(re *regexp.Regexp, s string) int {
+	v := 0
+	for _, m := range re.FindAllStringSubmatch(s, -1) {
+		v, _ = strconv.Atoi(m[1])
+	}
+	return v
+}
+
+// translate move o desenho dx pontos para a direita e dy para baixo, sem mudar o tamanho.
+func translate(img image.Image, dx, dy int) image.Image {
+	b := img.Bounds()
+	out := image.NewGray(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(out, out.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(out, out.Bounds().Add(image.Pt(dx, dy)), img, b.Min, draw.Src)
+	return out
 }
 
 func blank(wmm, hmm float64) image.Image {

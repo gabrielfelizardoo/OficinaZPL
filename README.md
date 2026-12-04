@@ -27,7 +27,7 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Impressoras TSPL e EPL**: para térmicas que não falam ZPL, cada etiqueta é convertida em imagem e enviada na linguagem delas.
 - **Servidor na rede local**: celulares, tablets e outros PCs abrem um endereço (ou leem o QR code) e imprimem etiquetas da biblioteca, com PIN opcional.
 - **Português, inglês e espanhol.**
-- **Tamanho e posição**: corrige arquivos sem tamanho definido e ajusta a impressão para cima, para baixo ou para os lados, de 0,5 em 0,5 mm.
+- **Tamanhos e calibração**: cadastre os rolos que você usa (medidas de cada etiqueta, colunas e vãos) e acerte cada impressora uma vez, com etiqueta de teste em régua de 1 mm. O ajuste fica guardado por impressora e por rolo: trocar de impressora não desalinha as outras.
 - **Exportar PDF** em três formatos: uma por página no tamanho da etiqueta, uma por página em tamanho personalizado, ou várias por folha A4 com linhas de corte.
 - **Salvar ZPL** já ajustado, **histórico** com reimpressão, e as ferramentas **imprimir teste**, **avançar etiqueta** e **calibrar**.
 - **Leve**: instalador de cerca de 10–15 MB. Usa o navegador embutido do sistema, não um navegador inteiro.
@@ -157,7 +157,7 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - **Label designer**: build labels from scratch (text, EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF, DataMatrix, PDF417, QR, lines, boxes) with drag-and-drop and exact preview; GTIN check digits are validated.
 - **Variables**: `{{data}}` (date), `{{data+30}}`, `{{hora}}`, `{{seq}}` (auto-continuing serial number) and any `{{name}}` asked at print time, also inside barcodes and QR codes.
 - **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection. Then print any quantity, and rows are rebuilt for your roll.
-- Fix missing label size and fine-tune position (0.5 mm steps).
+- **Sizes and calibration**: save the rolls you use (label size, columns and gaps) and align each printer once with a ruler test label. The offset is saved per printer and per roll, so switching printers never misaligns the others.
 - Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.
 - PDF to thermal: opens marketplace PDF labels, auto-detects labels on each sheet and converts them to 4x6 (or any size).
 - Spreadsheet batch printing (XLSX/CSV), barcode-scanner station mode, watched folder, network printers by IP, TSPL/EPL printers, images/logos in the designer, LAN print server for phones and tablets (optional PIN). UI in Portuguese, English and Spanish.

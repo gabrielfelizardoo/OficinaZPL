@@ -13,7 +13,27 @@ import (
 
 // convertLanguage transforma um trabalho ZPL em TSPL ou EPL para impressoras que não entendem ZPL.
 // Cada etiqueta é desenhada (como na prévia) e enviada como imagem.
-func convertLanguage(data []byte, lang store.PrinterLang) ([]byte, error) {
+// roll é o tamanho da linha do rolo escolhido (nil = automático); a calibração usa ele.
+func convertLanguage(data []byte, lang store.PrinterLang, roll *zpl.Size) ([]byte, error) {
+	if bytes.HasPrefix(bytes.TrimSpace(data), []byte(zpl.CalibrateCommand)) {
+		// Calibrar: cada linguagem tem o seu comando para medir etiqueta e espaço entre elas.
+		switch lang.Lang {
+		case "tspl":
+			// Algumas TSPL só medem quando já sabem o tamanho e o vão do rolo.
+			var b bytes.Buffer
+			if roll != nil {
+				gap := lang.GapMM
+				if gap <= 0 {
+					gap = 2
+				}
+				fmt.Fprintf(&b, "SIZE %g mm,%g mm\r\nGAP %g mm,0\r\n", roll.WidthMM, roll.HeightMM, gap)
+			}
+			b.WriteString("GAPDETECT\r\n")
+			return b.Bytes(), nil
+		case "epl":
+			return []byte("\nxa\n"), nil
+		}
+	}
 	doc := zpl.Parse(string(data))
 	if len(doc.Labels) == 0 {
 		return nil, fmt.Errorf("nada para converter para %s", lang.Lang)
@@ -42,11 +62,10 @@ func convertLanguage(data []byte, lang store.PrinterLang) ([]byte, error) {
 		}
 	}
 	for _, l := range doc.Labels {
-		img, err := render.Image(render.Request{Preamble: doc.Preamble, Raw: l.Raw, Label: l})
+		m, err := labelMono(doc.Preamble, l)
 		if err != nil {
 			return nil, fmt.Errorf("não consegui converter a etiqueta %d: %v", l.Index+1, err)
 		}
-		m := graphic.ToMono(img, 0, false)
 		w, h := float64(m.W)/zpl.DotsPerMM, float64(m.H)/zpl.DotsPerMM
 		switch lang.Lang {
 		case "tspl":
@@ -81,16 +100,25 @@ func printByDriver(queue, title string, data []byte) error {
 			}
 			continue
 		}
-		img, err := render.Image(render.Request{Preamble: doc.Preamble, Raw: l.Raw, Label: l})
+		m, err := labelMono(doc.Preamble, l)
 		if err != nil {
 			job.Abort()
 			return fmt.Errorf("não consegui desenhar a etiqueta %d: %v", l.Index+1, err)
 		}
-		m := graphic.ToMono(img, 0, false)
 		if err := job.Add(key, &m); err != nil {
 			job.Abort()
 			return err
 		}
 	}
 	return job.Close()
+}
+
+// labelMono desenha a etiqueta em preto e branco para mandar como imagem,
+// já com o ajuste de posição do painel aplicado.
+func labelMono(preamble string, l zpl.Label) (graphic.Mono, error) {
+	img, err := render.Image(render.Request{Preamble: preamble, Raw: l.Raw, Label: l, Shift: true})
+	if err != nil {
+		return graphic.Mono{}, err
+	}
+	return graphic.ToMono(img, 0, false), nil
 }

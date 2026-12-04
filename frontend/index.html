@@ -28,6 +28,7 @@
             <button class="tab" data-tab="criador" role="tab" aria-selected="false" tabindex="-1">Criador</button>
             <button class="tab" data-tab="estacao" role="tab" aria-selected="false" tabindex="-1">Estação</button>
             <button class="tab" data-tab="historico" role="tab" aria-selected="false" tabindex="-1">Histórico</button>
+            <button class="tab" data-tab="tamanhos" role="tab" aria-selected="false" tabindex="-1">Tamanhos e calibração</button>
             <button class="tab" data-tab="config" role="tab" aria-selected="false" tabindex="-1">Configurações</button>
         </nav>
         <div class="printer">
@@ -81,6 +82,10 @@
                     <aside class="queue">
                         <h3>Fila para imprimir</h3>
                         <div id="queue-list" class="queue-list"></div>
+                        <figure id="queue-preview" class="queue-preview hidden">
+                            <div class="queue-preview-img"></div>
+                            <figcaption class="muted small">Como sai na impressora: contorno laranja = etiquetas do rolo</figcaption>
+                        </figure>
                         <div id="queue-summary" class="muted small"></div>
                         <div id="queue-done" class="queue-done hidden" role="status"></div>
                         <button id="queue-print" class="primary print-go" disabled>Imprimir</button>
@@ -175,6 +180,63 @@
             </section>
 
             <!-- CONFIGURAÇÕES -->
+            <section id="tab-tamanhos" class="pane" role="tabpanel">
+                <div class="sz-page">
+                    <h2>Tamanhos e calibração</h2>
+                    <p class="sz-lead">Cadastre os rolos que você usa e acerte cada impressora uma vez. O ajuste fica guardado para aquela impressora com aquele rolo: trocar de impressora ou de rolo não desalinha as outras.</p>
+                    <div class="sz-grid">
+                        <div class="card-box">
+                            <h3>Seus rolos</h3>
+                            <div id="sz-list" class="sz-list" role="listbox" aria-label="Rolos"></div>
+                            <button id="sz-new" class="sz-add">+ Novo rolo</button>
+                            <p class="hint">Os rolos aparecem no “Tamanho / rolo” do painel ao lado. Dá para renomear, mudar as medidas ou apagar até os que vêm prontos.</p>
+                        </div>
+                        <div class="card-box" id="sz-edit">
+                            <h3 id="sz-title">Rolo</h3>
+                            <div class="sz-fields">
+                                <label>Nome<input id="sz-name" maxlength="40"></label>
+                                <label>Largura de cada etiqueta (mm)<input id="sz-w" type="number" step="0.5" min="5"></label>
+                                <label>Altura (mm)<input id="sz-h" type="number" step="0.5" min="5"></label>
+                                <label>Colunas<input id="sz-c" type="number" step="1" min="1" max="4"></label>
+                                <label>Vão entre colunas (mm)<input id="sz-cg" type="number" step="0.25" min="0"></label>
+                                <label>Vão entre linhas (mm)<input id="sz-rg" type="number" step="0.25" min="0"></label>
+                            </div>
+                            <p id="sz-err" class="field-err" role="alert"></p>
+                            <div class="sz-roll" id="sz-roll" aria-hidden="true"></div>
+                            <p class="hint">Meça no rolo com uma régua. O vão entre linhas é o espaço entre uma etiqueta e a de baixo; as impressoras TSPL e EPL usam essa medida para não sair subindo.</p>
+                            <div class="btn-row"><button id="sz-del" class="ghost danger">Apagar rolo</button><span class="grow"></span><button id="sz-save" class="primary">Salvar rolo</button></div>
+
+                            <div id="sz-cal" class="sz-cal">
+                                <h3>Calibração das impressoras com este rolo</h3>
+                                <table class="sz-table"><thead><tr><th>Impressora</th><th>Para os lados</th><th>Altura</th></tr></thead><tbody id="sz-cal-rows"></tbody></table>
+                                <div class="sz-work">
+                                    <figure class="sz-prev">
+                                        <div id="sz-prev-img" class="sz-prev-img"></div>
+                                        <figcaption class="muted small">Como a etiqueta de teste deve sair no papel com a calibração certa. Contorno laranja = etiquetas do rolo.</figcaption>
+                                    </figure>
+                                    <div class="sz-controls">
+                                        <div class="stepper">
+                                            <span id="sz-right-label">Lado: sem ajuste</span>
+                                            <button data-cal="right" data-delta="-0.5" title="0,5 mm para a esquerda" aria-label="0,5 mm para a esquerda">◀</button>
+                                            <button data-cal="right" data-delta="0.5" title="0,5 mm para a direita" aria-label="0,5 mm para a direita">▶</button>
+                                        </div>
+                                        <div class="stepper">
+                                            <span id="sz-up-label">Altura: sem ajuste</span>
+                                            <button data-cal="up" data-delta="0.5" title="Subir 0,5 mm" aria-label="Subir 0,5 mm">▲</button>
+                                            <button data-cal="up" data-delta="-0.5" title="Descer 0,5 mm" aria-label="Descer 0,5 mm">▼</button>
+                                        </div>
+                                        <button id="sz-test" class="primary">Imprimir etiqueta de teste</button>
+                                        <button id="sz-measure">Medir rolo (sensor da impressora)</button>
+                                        <button id="sz-zero" class="ghost small">Zerar</button>
+                                        <p class="hint">Imprima o teste. Se a moldura sair cortada de um lado, mova para o outro e imprima de novo. Cada risquinho da borda vale 1 mm.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
             <section id="tab-config" class="pane" role="tabpanel">
                 <div class="config-grid">
                     <div class="card-box">
@@ -288,19 +350,8 @@
         <aside class="side">
             <h3>Etiqueta</h3>
             <label>Tamanho / rolo
-                <select id="preset">
-                    <option value="auto">Usar o do arquivo (automático)</option>
-                    <option value="envio">Envio – 100 x 150 mm</option>
-                    <option value="duas">Produto – 2 colunas de 40 x 25 mm</option>
-                    <option value="uma">Produto – 1 coluna de 40 x 25 mm</option>
-                    <option value="personalizado">Personalizado…</option>
-                </select>
+                <select id="preset"></select>
             </label>
-            <div id="custom-size" class="row hidden">
-                <label>Largura total (mm)<input id="custom-w" type="number" min="10" step="0.5"/></label>
-                <label>Altura (mm)<input id="custom-h" type="number" min="5" step="0.5"/></label>
-                <label>Colunas<input id="custom-c" type="number" min="1" max="4" step="1"/></label>
-            </div>
             <p class="hint" id="preset-hint"></p>
             <div class="row">
                 <label>Velocidade
@@ -320,17 +371,11 @@
             <p class="hint">Densidade mais alta escurece o preto (códigos de barras mais fáceis de ler). Velocidade mais baixa ajuda em detalhes pequenos.</p>
 
             <h3>Ajuste de posição</h3>
-            <div class="stepper">
-                <span id="up-label">Altura: sem ajuste</span>
-                <button data-step="up" data-delta="0.5" title="Subir 0,5 mm">▲</button>
-                <button data-step="up" data-delta="-0.5" title="Descer 0,5 mm">▼</button>
+            <div class="calcard">
+                <div id="cal-who" class="cal-who"></div>
+                <div id="cal-val"></div>
+                <button id="cal-open" class="linkish">Calibrar…</button>
             </div>
-            <div class="stepper">
-                <span id="right-label">Lado: sem ajuste</span>
-                <button data-step="right" data-delta="-0.5" title="0,5 mm para a esquerda">◀</button>
-                <button data-step="right" data-delta="0.5" title="0,5 mm para a direita">▶</button>
-            </div>
-            <button id="reset-adjust" class="ghost small hidden">Zerar ajustes</button>
 
             <h3>Separador entre produtos</h3>
             <select id="separator">

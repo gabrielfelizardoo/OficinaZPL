@@ -440,3 +440,51 @@ func FormatMM(mm float64) string {
 
 // CalibrateCommand pede para a impressora medir as etiquetas.
 const CalibrateCommand = "~JC"
+
+// LabelWidthMM é a largura de uma etiqueta (uma coluna) do rolo.
+func (s Size) LabelWidthMM() float64 {
+	if s.Columns > 1 {
+		return s.WidthMM - float64(s.PitchDots())/DotsPerMM*float64(s.Columns-1)
+	}
+	return s.WidthMM
+}
+
+// AlignmentLabel é a etiqueta de teste da calibração: uma moldura rente à borda
+// de cada etiqueta do rolo, com risquinhos a cada 1 mm (maiores a cada 5 mm).
+// Se a moldura sair cortada, dá para contar quantos milímetros falta mover.
+func AlignmentLabel(size Size) string {
+	cols := size.Columns
+	if cols < 1 {
+		cols = 1
+	}
+	h := Dots(size.HeightMM)
+	w := Dots(size.LabelWidthMM())
+	pitch := size.PitchDots()
+	const in, t = 4, 3 // moldura a 0,5 mm da borda, 3 pontos de espessura
+	big := clamp(h/3, 30, 120)
+	small := clamp(h/12, 14, 28)
+	var b strings.Builder
+	b.WriteString("^XA^CI28")
+	for c := 0; c < cols; c++ {
+		x := c * pitch
+		fmt.Fprintf(&b, "^FO%d,%d^GB%d,%d,%d^FS", x+in, in, w-2*in, h-2*in, t)
+		for mm := 1; Dots(float64(mm)) < w/2; mm++ { // régua em cima, a partir da esquerda
+			l := 12
+			if mm%5 == 0 {
+				l = 24
+			}
+			fmt.Fprintf(&b, "^FO%d,%d^GB2,%d,2^FS", x+in+Dots(float64(mm)), in, l)
+		}
+		for mm := 1; Dots(float64(mm)) < h/2; mm++ { // régua do lado esquerdo, de cima para baixo
+			l := 12
+			if mm%5 == 0 {
+				l = 24
+			}
+			fmt.Fprintf(&b, "^FO%d,%d^GB%d,2,2^FS", x+in, in+Dots(float64(mm)), l)
+		}
+		fmt.Fprintf(&b, "^FO%d,%d^FB%d,1,0,C^A0N,%d,%d^FD%d^FS", x, h/2-big/2-small/2, w, big, big, c+1)
+		fmt.Fprintf(&b, "^FO%d,%d^FB%d,1,0,C^A0N,%d,%d^FDA moldura deve caber inteira^FS", x+in, h/2+big/2-small/2+4, w-2*in, small, small)
+	}
+	b.WriteString("^XZ")
+	return b.String()
+}

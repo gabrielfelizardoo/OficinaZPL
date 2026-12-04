@@ -59,6 +59,9 @@ func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName s
 	}
 	a.mu.Lock()
 	adj := a.settings.Adjust()
+	if printerName != "" { // calibração da impressora pedida pelo site, não da escolhida na tela
+		adj = a.settings.AdjustFor(printerName)
+	}
 	a.mu.Unlock()
 	items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Adjust: adj})
 	job := zpl.Join(doc.Preamble, items, adj, copies)

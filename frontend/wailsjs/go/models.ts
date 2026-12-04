@@ -511,6 +511,7 @@ export namespace main {
 	export class Result {
 	    ok: boolean;
 	    message: string;
+	    id?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -520,6 +521,7 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.ok = source["ok"];
 	        this.message = source["message"];
+	        this.id = source["id"];
 	    }
 	}
 	export class SaveDesignResult {
@@ -558,6 +560,7 @@ export namespace main {
 	    key: string;
 	    ok: boolean;
 	    message: string;
+	    id?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SaveResult(source);
@@ -568,6 +571,7 @@ export namespace main {
 	        this.key = source["key"];
 	        this.ok = source["ok"];
 	        this.message = source["message"];
+	        this.id = source["id"];
 	    }
 	}
 	export class Selection {
@@ -770,6 +774,44 @@ export namespace pdf {
 
 export namespace store {
 	
+	export class Calib {
+	    upMM: number;
+	    rightMM: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new Calib(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.upMM = source["upMM"];
+	        this.rightMM = source["rightMM"];
+	    }
+	}
+	export class LabelSize {
+	    id: string;
+	    name: string;
+	    widthMM: number;
+	    heightMM: number;
+	    columns: number;
+	    colGapMM: number;
+	    rowGapMM: number;
+	
+	    static createFrom(source: any = {}) {
+	        return new LabelSize(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.id = source["id"];
+	        this.name = source["name"];
+	        this.widthMM = source["widthMM"];
+	        this.heightMM = source["heightMM"];
+	        this.columns = source["columns"];
+	        this.colGapMM = source["colGapMM"];
+	        this.rowGapMM = source["rowGapMM"];
+	    }
+	}
 	export class NetPrinter {
 	    name: string;
 	    host: string;
@@ -805,11 +847,13 @@ export namespace store {
 	export class Settings {
 	    printer: string;
 	    preset: string;
-	    customW: number;
-	    customH: number;
-	    customCol: number;
-	    upMM: number;
-	    rightMM: number;
+	    sizes: LabelSize[];
+	    calibration: Record<string, Calib>;
+	    customW?: number;
+	    customH?: number;
+	    customCol?: number;
+	    upMM?: number;
+	    rightMM?: number;
 	    separator: string;
 	    pdf: pdf.Layout;
 	    speed: number;
@@ -838,6 +882,8 @@ export namespace store {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.printer = source["printer"];
 	        this.preset = source["preset"];
+	        this.sizes = this.convertValues(source["sizes"], LabelSize);
+	        this.calibration = this.convertValues(source["calibration"], Calib, true);
 	        this.customW = source["customW"];
 	        this.customH = source["customH"];
 	        this.customCol = source["customCol"];

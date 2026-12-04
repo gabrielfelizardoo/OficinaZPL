@@ -62,6 +62,10 @@ export function DeleteItem(arg1) {
   return window['go']['main']['App']['DeleteItem'](arg1);
 }
 
+export function DeleteSize(arg1) {
+  return window['go']['main']['App']['DeleteSize'](arg1);
+}
+
 export function DesignPDF(arg1, arg2, arg3) {
   return window['go']['main']['App']['DesignPDF'](arg1, arg2, arg3);
 }
@@ -142,6 +146,10 @@ export function LibraryThumb(arg1, arg2) {
   return window['go']['main']['App']['LibraryThumb'](arg1, arg2);
 }
 
+export function MeasureRoll(arg1, arg2) {
+  return window['go']['main']['App']['MeasureRoll'](arg1, arg2);
+}
+
 export function OpenBackupFolder() {
   return window['go']['main']['App']['OpenBackupFolder']();
 }
@@ -178,6 +186,10 @@ export function PrintQueue(arg1) {
   return window['go']['main']['App']['PrintQueue'](arg1);
 }
 
+export function PrintSizeTest(arg1, arg2) {
+  return window['go']['main']['App']['PrintSizeTest'](arg1, arg2);
+}
+
 export function PrintTest() {
   return window['go']['main']['App']['PrintTest']();
 }
@@ -188,6 +200,10 @@ export function Printers() {
 
 export function QueuePDF(arg1) {
   return window['go']['main']['App']['QueuePDF'](arg1);
+}
+
+export function QueuePreview(arg1, arg2) {
+  return window['go']['main']['App']['QueuePreview'](arg1, arg2);
 }
 
 export function QueueSummary(arg1) {
@@ -250,8 +266,16 @@ export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
 }
 
+export function SaveSize(arg1) {
+  return window['go']['main']['App']['SaveSize'](arg1);
+}
+
 export function SetBridge(arg1) {
   return window['go']['main']['App']['SetBridge'](arg1);
+}
+
+export function SetCalibration(arg1, arg2, arg3) {
+  return window['go']['main']['App']['SetCalibration'](arg1, arg2, arg3);
 }
 
 export function SetFullscreen(arg1) {
@@ -280,6 +304,10 @@ export function SetWatch(arg1, arg2, arg3) {
 
 export function SetWatchPDFPrinter(arg1) {
   return window['go']['main']['App']['SetWatchPDFPrinter'](arg1);
+}
+
+export function SizeTestPreview(arg1, arg2) {
+  return window['go']['main']['App']['SizeTestPreview'](arg1, arg2);
 }
 
 export function StationFind(arg1) {

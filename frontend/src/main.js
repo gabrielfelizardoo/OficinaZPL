@@ -4,6 +4,7 @@ import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
 import { initDesigner } from './designer.js';
 import { initStation } from './station.js';
 import { initConfig } from './config.js';
+import { initSizes, calibText, sizeLabel } from './sizes.js';
 import { initUpdate } from './update.js';
 import { importPDF } from './pdfimport.js';
 import { t, initI18n } from './i18n.js';
@@ -149,7 +150,7 @@ let libTag = '';
 
 // ---------- abas ----------
 let designer = null;
-function switchTab(name) {
+function switchTab(name, arg) {
   document.body.dataset.tab = name;
   document.querySelectorAll('.tab').forEach((x) => {
     const on = x.dataset.tab === name;
@@ -164,8 +165,9 @@ function switchTab(name) {
   if (name === 'criador' && designer) designer.show();
   if (name === 'estacao' && station) station.show();
   if (name === 'config' && config) config.show();
+  if (name === 'tamanhos' && sizes) sizes.show(arg);
 }
-let station = null, config = null;
+let station = null, config = null, sizes = null;
 document.querySelectorAll('.tab').forEach((b) => {
   b.id = 'tabbtn-' + b.dataset.tab;
   b.setAttribute('aria-controls', 'tab-' + b.dataset.tab);
@@ -210,10 +212,7 @@ function refreshPlans() {
 
 function fillSettings() {
   settings.pdf = settings.pdf || { mode: 'etiqueta', widthMM: 100, heightMM: 150 };
-  $('#preset').value = settings.preset || 'auto';
-  $('#custom-w').value = settings.customW;
-  $('#custom-h').value = settings.customH;
-  $('#custom-c').value = settings.customCol || 1;
+  fillPresets();
   $('#separator').value = settings.separator || 'nenhum';
   $('#speed').value = String(settings.speed || 0);
   $('#darkness').value = String(settings.darkness || 0);
@@ -223,13 +222,25 @@ function fillSettings() {
   refreshSettingsUI();
 }
 
+// "Tamanho / rolo": automático + os rolos cadastrados em Tamanhos e calibração.
+function fillPresets() {
+  const sizes = settings.sizes || [];
+  $('#preset').innerHTML = `<option value="auto">${esc(t('Usar o do arquivo (automático)'))}</option>` +
+    sizes.map((l) => `<option value="${esc(l.id)}">${esc(l.name)} – ${esc(sizeLabel(l))}</option>`).join('');
+  if (!sizes.some((l) => l.id === settings.preset)) settings.preset = 'auto';
+  $('#preset').value = settings.preset;
+}
+
 function refreshSettingsUI() {
-  $('#custom-size').classList.toggle('hidden', settings.preset !== 'personalizado');
   $('#pdf-custom').classList.toggle('hidden', settings.pdf.mode !== 'personalizado');
-  const up = settings.upMM || 0, right = settings.rightMM || 0;
-  $('#up-label').textContent = up === 0 ? 'Altura: sem ajuste' : (up > 0 ? `Subir ${mm(up)} mm` : `Descer ${mm(-up)} mm`);
-  $('#right-label').textContent = right === 0 ? 'Lado: sem ajuste' : (right > 0 ? `${mm(right)} mm p/ direita` : `${mm(-right)} mm p/ esquerda`);
-  $('#reset-adjust').classList.toggle('hidden', up === 0 && right === 0);
+  // Ajuste de posição: o da impressora escolhida com o rolo escolhido.
+  const roll = (settings.sizes || []).find((l) => l.id === settings.preset);
+  const p = printerName();
+  const c = calibText((settings.calibration || {})[`${p}|${roll ? roll.id : 'auto'}`], t);
+  $('#cal-who').textContent = p ? `${p} + ${roll ? roll.name : t('tamanho do arquivo')}` : t('Escolha uma impressora');
+  $('#cal-val').textContent = c.zero ? t('Sem ajuste') : [c.side !== t('sem ajuste') ? c.side : '', c.height !== t('sem ajuste') ? c.height : ''].filter(Boolean).join(' · ');
+  $('#cal-open').textContent = roll ? t('Calibrar…') : t('Escolha um rolo para calibrar');
+  $('#cal-open').disabled = !roll;
   $('#preset-hint').textContent = settings.preset === 'auto'
     ? 'Usa o tamanho que vem no arquivo. Se não houver, a prévia mostra só a área com conteúdo.'
     : 'O tamanho vai junto com cada etiqueta (o do arquivo, se existir, continua valendo).';
@@ -252,22 +263,18 @@ function save(redraw = false) {
 }
 
 $('#preset').onchange = () => { settings.preset = $('#preset').value; save(true); };
-['custom-w', 'custom-h', 'custom-c'].forEach((id) => {
-  $('#' + id).onchange = () => {
-    settings.customW = parseFloat($('#custom-w').value) || 100;
-    settings.customH = parseFloat($('#custom-h').value) || 150;
-    settings.customCol = parseInt($('#custom-c').value) || 1;
-    save(true);
-  };
+$('#cal-open').onclick = () => { switchTab('tamanhos', settings.preset); };
+// Rolos ou calibração mudaram na aba própria: recarrega as preferências e redesenha.
+window.addEventListener('oficina:rolos', async () => {
+  const fresh = await App.GetSettings();
+  settings.sizes = fresh.sizes;
+  settings.calibration = fresh.calibration;
+  settings.preset = fresh.preset;
+  fillPresets();
+  refreshSettingsUI();
+  await reloadFiles();
+  updateQueue();
 });
-document.querySelectorAll('[data-step]').forEach((b) => {
-  b.onclick = () => {
-    const key = b.dataset.step === 'up' ? 'upMM' : 'rightMM';
-    settings[key] = Math.max(-15, Math.min(15, Math.round(((settings[key] || 0) + parseFloat(b.dataset.delta)) * 10) / 10));
-    save(true);
-  };
-});
-$('#reset-adjust').onclick = () => { settings.upMM = 0; settings.rightMM = 0; save(true); };
 $('#separator').onchange = () => { settings.separator = $('#separator').value; save(); updateQueue(); };
 // densidade de 1 a 15, como no painel das térmicas; 8 é o normal
 $('#darkness').insertAdjacentHTML('beforeend', Array.from({ length: 15 }, (_, i) => i + 1)
@@ -801,11 +808,19 @@ function updateQueue() {
   clearTimeout(queueTimer);
   queueTimer = setTimeout(async () => {
     if (empty) {
+      $('#queue-preview').classList.add('hidden');
       $('#queue-summary').textContent = '';
       paintPrintButton($('#queue-print'), $('#queue-target'), null);
       return;
     }
-    const s = await App.QueueSummary(queueArg().map((q) => ({ ...q, vars: sampleVars(q) })));
+    const sample = queueArg().map((q) => ({ ...q, vars: sampleVars(q) }));
+    App.QueuePreview(sample, 520)
+      .then((src) => {
+        $('#queue-preview .queue-preview-img').innerHTML = `<img src="${src}" alt="Prévia da primeira linha do rolo, com o ajuste de posição">`;
+        $('#queue-preview').classList.remove('hidden');
+      })
+      .catch(() => $('#queue-preview').classList.add('hidden'));
+    const s = await App.QueueSummary(sample);
     let line = '';
     if (s.error) line = '⚠ ' + s.error;
     else if (s.rows < s.units) line = `${plural(s.units, 'etiqueta', 'etiquetas')} em ${plural(s.rows, 'linha', 'linhas')} do rolo`;
@@ -966,6 +981,7 @@ const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confir
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);
+sizes = initSizes(helpers);
 config.renderBridge = helpers.renderBridge;
 initUpdate(helpers);
 
