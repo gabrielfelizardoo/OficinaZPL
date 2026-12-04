@@ -7,6 +7,10 @@ import { initConfig } from './config.js';
 import { initUpdate } from './update.js';
 import { importPDF } from './pdfimport.js';
 import { t, initI18n } from './i18n.js';
+import { icon } from './icons.js';
+
+// Botões fixos com ícone: o desenho entra antes do texto.
+document.querySelectorAll('[data-ico]').forEach((b) => b.insertAdjacentHTML('afterbegin', icon(b.dataset.ico)));
 
 // ---------- utilidades ----------
 const $ = (s) => document.querySelector(s);
@@ -363,7 +367,7 @@ function renderFiles() {
         ${!f.hasSize && settings.preset === 'auto' ? '<span class="badge warn" title="Escolha o tamanho do rolo no painel ao lado">sem tamanho no arquivo</span>' : ''}
         <span class="grow"></span>
         <button data-act="save" data-file="${f.id}">Salvar na biblioteca…</button>
-        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">✕</button>
+        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">${icon('fechar')}</button>
       </div>
       <div class="grid">${cards || '<div class="empty">Sem etiquetas</div>'}</div>
     </section>`;
@@ -602,8 +606,8 @@ function renderLibrary() {
         <input type="number" min="1" value="1" class="qty" title="Quantidade" aria-label="Quantidade de ${esc(it.name)}">
         <button data-a="add" class="soft">Adicionar</button>
         <span class="grow"></span>
-        <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">✎</button>
-        <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">🗑</button>
+        <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">${icon('editar')}</button>
+        <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">${icon('excluir')}</button>
       </div>
     </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
   $('#lib-grid').querySelectorAll('[data-lib]').forEach((el) => {
@@ -660,7 +664,7 @@ async function openEditor(it) {
       const lines = Math.max(1, Math.min(6, (f.text || '').split('\n').length));
       return `<label class="ed-row${twin}">Texto ${n}<textarea class="ed-field" data-i="${f.index}" rows="${lines}" placeholder="(vazio)"></textarea></label>`;
     }
-    return `<div class="locked ed-row${twin}" title="${esc(f.note)}"><span class="lock">🔒 ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
+    return `<div class="locked ed-row${twin}" title="${esc(f.note)}"><span class="lock">${icon('travado')} ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
   };
   const column = (c) => {
     let n = 0;
@@ -755,7 +759,7 @@ function updateQueue() {
     ? queue.map((q, i) => `<div class="queue-item" data-i="${i}">
         <span class="name" title="${esc(q.name)}">${esc(q.name)}</span>
         <input type="number" min="1" value="${q.quantity}">
-        <button class="ghost" data-a="rm" title="Tirar da fila" aria-label="Tirar ${esc(q.name)} da fila">✕</button></div>`).join('')
+        <button class="ghost" data-a="rm" title="Tirar da fila" aria-label="Tirar ${esc(q.name)} da fila">${icon('fechar')}</button></div>`).join('')
     : '<div class="muted small">Escolha etiquetas ao lado, a quantidade e clique em “Adicionar”.</div>';
   const empty = !queue.length;
   ['#queue-pdf', '#queue-zpl', '#queue-clear'].forEach((id) => { $(id).disabled = empty; });
@@ -858,7 +862,8 @@ $('#lib-import').onclick = async () => { showResult(await App.ImportLibrary()); 
 let historyList = [];
 async function loadHistory() {
   const list = (historyList = await App.History());
-  if (!list.length) { $('#history').innerHTML = '<div class="empty">Nada impresso ainda.</div>'; return; }
+  $('#hist-clear').disabled = !list.length;
+  if (!list.length) { $('#history').innerHTML = '<div class="empty">Nada impresso ainda. Cada impressão aparece aqui, com o botão Reimprimir.</div>'; return; }
   let day = '';
   $('#history').innerHTML = list.map((h) => {
     const head = h.day !== day ? `<div class="hist-day">${esc((day = h.day))}</div>` : '';

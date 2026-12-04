@@ -319,8 +319,7 @@ export function initDesigner(h) {
         <p class="hint">A prévia usa estes valores. Na hora de imprimir você confirma ou troca.</p>
         ${info.custom.length ? info.custom.map((v) => `<label>{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
         ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
-        <h4>Dicas</h4>
-        <p class="hint">Clique num elemento para editar. Arraste para mover; setas movem 0,5 mm (Shift: 5 mm, Alt: 0,1 mm). Shift+clique marca vários para alinhar.</p>`;
+        <p class="hint">Clique num elemento da etiqueta para editar.</p>`;
       p.querySelectorAll('[data-var]').forEach((i) => {
         i.value = test.vars[i.dataset.var] || '';
         i.oninput = () => { test.vars[i.dataset.var] = i.value; scheduleRender(); };

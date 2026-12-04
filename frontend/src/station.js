@@ -29,7 +29,8 @@ export function initStation(h) {
   function focus() { setTimeout(() => $('#st-code').focus(), 30); }
 
   function renderLog() {
-    $('#st-log').innerHTML = log.map((l) => `<div class="st-row ${l.ok ? 'ok' : 'err'}"><span>${esc(l.time)}</span><b>${esc(l.code)}</b><span>${esc(l.msg)}</span></div>`).join('');
+    $('#st-log').innerHTML = log.map((l) => `<div class="st-row ${l.ok ? 'ok' : 'err'}"><span>${esc(l.time)}</span><b>${esc(l.code)}</b><span>${esc(l.msg)}</span></div>`).join('') ||
+      '<p class="muted small">Nenhuma leitura ainda. Cada código bipado aparece aqui, com o resultado.</p>';
   }
   function show(ok, title, msg) {
     const el = $('#st-last');
@@ -86,6 +87,7 @@ export function initStation(h) {
     }
   });
 
+  renderLog();
   return {
     async show() {
       const s = await App.GetSettings();

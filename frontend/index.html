@@ -30,7 +30,7 @@
         <div class="printer">
             <label for="printer">Impressora</label>
             <select id="printer"></select>
-            <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras" aria-label="Atualizar lista de impressoras">⟳</button>
+            <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras" aria-label="Atualizar lista de impressoras" data-ico="atualizar"></button>
         </div>
     </header>
     <div id="update-bar" class="update-bar hidden" role="status">
@@ -109,14 +109,14 @@
                 <div class="dz-layout">
                     <div class="dz-tools">
                         <h3>Adicionar</h3>
-                        <button data-add="texto"><b>T</b> Texto</button>
-                        <button data-add="codigo">▥ Código de barras</button>
-                        <button data-add="qr">▦ QR code</button>
-                        <button data-add="linha">― Linha</button>
-                        <button data-add="caixa">▭ Caixa</button>
-                        <button data-add="imagem">🖼 Imagem / logo</button>
+                        <button data-add="texto" data-ico="texto">Texto</button>
+                        <button data-add="codigo" data-ico="codigo">Código de barras</button>
+                        <button data-add="qr" data-ico="qr">QR code</button>
+                        <button data-add="linha" data-ico="linha">Linha</button>
+                        <button data-add="caixa" data-ico="caixa">Caixa</button>
+                        <button data-add="imagem" data-ico="imagem">Imagem / logo</button>
                         <h3>Lote</h3>
-                        <button id="dz-sheet">📊 Imprimir de planilha…</button>
+                        <button id="dz-sheet" data-ico="planilha">Imprimir de planilha…</button>
                         <h3>Variáveis</h3>
                         <p class="hint">Use em textos e códigos:</p>
                         <ul class="var-help">
@@ -131,7 +131,7 @@
                     <div class="dz-stage-wrap">
                         <div id="dz-stage" class="dz-stage"><img id="dz-img" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><div id="dz-overlay"></div></div>
                         <div id="dz-problems"></div>
-                        <p class="hint center">Arraste os elementos. Setas movem 0,5 mm (Shift: 5 mm, Alt: 0,1 mm). Shift+clique marca vários para alinhar. Delete apaga.</p>
+                        <p class="hint center">Arraste os elementos. Setas movem 0,5 mm (Shift: 5 mm, Alt: 0,1 mm). Shift+clique marca vários para alinhar. Delete apaga, Ctrl+Z desfaz.</p>
                     </div>
                     <div class="dz-props form" id="dz-props"></div>
                 </div>

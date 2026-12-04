@@ -138,7 +138,7 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .lib-card .name { font-weight: 600; margin-top: 6px; font-size: 13px; }
 .lib-card .tags { margin-top: 4px; display: flex; gap: 4px; flex-wrap: wrap; }
 .lib-card .actions { display: flex; gap: 4px; margin-top: 8px; align-items: center; min-width: 0; }
-.lib-card .actions input { width: 56px; flex: 0 0 auto; }
+.lib-card .actions input { width: 64px; flex: 0 0 auto; }
 .lib-card .actions .soft { flex: 1 1 auto; min-width: 0; padding-left: 8px; padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lib-card .actions .grow { display: none; }
 .lib-card .actions .ghost { flex: 0 0 auto; padding: 4px 6px; }
@@ -327,3 +327,12 @@ input.invalid, select.invalid, textarea.invalid { border-color: var(--danger); }
 .field-err:empty { display: none; }
 .net-fields label { display: block; font-size: 12px; color: var(--muted); }
 .net-fields input { width: 100%; margin-top: 3px; }
+
+/* Ícones desenhados */
+.ico { width: 16px; height: 16px; flex-shrink: 0; vertical-align: -3px; }
+button > .ico { margin-right: 7px; }
+button.icon > .ico, button[aria-label] > .ico { margin-right: 0; }
+.dz-tools button .ico { color: var(--muted); }
+.locked .lock .ico { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
+/* Palavra sozinha no fim de uma dica: o navegador equilibra as linhas */
+p, .hint, .empty, .muted { text-wrap: pretty; }
