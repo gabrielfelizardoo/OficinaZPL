@@ -292,7 +292,43 @@ func (l *Library) findByKeyLocked(key string) (Item, bool) {
 			return it, true
 		}
 	}
+	// Etiqueta de 2+ colunas guardada como a linha inteira: compara também com cada coluna,
+	// senão a mesma etiqueta aberta de um arquivo (já separada) parece nova.
+	for _, it := range l.items {
+		for _, k := range columnKeys(it) {
+			if k == key {
+				return it, true
+			}
+		}
+	}
 	return Item{}, false
+}
+
+// columnKeys devolve a chave de cada coluna de uma etiqueta guardada como linha de 2+ colunas.
+// As chaves dependem só do conteúdo, então ficam guardadas pela chave da linha.
+var colKeyCache sync.Map // string -> []string
+
+func columnKeys(it Item) []string {
+	if it.Columns < 2 || it.Design != nil {
+		return nil
+	}
+	pitch := it.PitchMM
+	if pitch <= 0 {
+		pitch = it.WidthMM
+	}
+	cacheKey := fmt.Sprintf("%s|%d|%.2f", it.Key, it.Columns, pitch)
+	if v, ok := colKeyCache.Load(cacheKey); ok {
+		return v.([]string)
+	}
+	dots := zpl.Dots(pitch)
+	var keys []string
+	for _, u := range zpl.Split(it.Raw, zpl.Columns{Count: it.Columns, Boundary: dots, Pitch: dots}) {
+		if u.Splittable && u.Key != it.Key {
+			keys = append(keys, u.Key)
+		}
+	}
+	colKeyCache.Store(cacheKey, keys)
+	return keys
 }
 
 // Add salva uma etiqueta nova. Recusa duplicadas (mesmo conteúdo) e nomes vazios.

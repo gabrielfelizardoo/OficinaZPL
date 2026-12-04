@@ -864,6 +864,10 @@ export namespace zpl {
 	    text: string;
 	    editable: boolean;
 	    note: string;
+	    x: number;
+	    y: number;
+	    column: number;
+	    twin: number;
 	
 	    static createFrom(source: any = {}) {
 	        return new EditField(source);
@@ -876,6 +880,10 @@ export namespace zpl {
 	        this.text = source["text"];
 	        this.editable = source["editable"];
 	        this.note = source["note"];
+	        this.x = source["x"];
+	        this.y = source["y"];
+	        this.column = source["column"];
+	        this.twin = source["twin"];
 	    }
 	}
 	export class Label {

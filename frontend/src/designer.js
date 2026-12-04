@@ -29,6 +29,61 @@ export function initDesigner(h) {
   let scale = 8;
   let nextId = 1;
 
+  // ---------- desfazer / refazer ----------
+  // Guarda fotos da etiqueta depois de cada mudança (agrupando arrastos e digitação).
+  const undo = { past: [], future: [], last: null, timer: null };
+  const snap = () => JSON.stringify(design);
+  let savedSnap = snap(); // como a etiqueta estava na última vez que foi salva, aberta ou criada
+  const isDirty = () => design.elements.length > 0 && snap() !== savedSnap;
+  function commitUndo() {
+    clearTimeout(undo.timer);
+    undo.timer = null;
+    const now = snap();
+    if (now === undo.last) { paintUndo(); return; }
+    if (undo.last !== null) {
+      undo.past.push(undo.last);
+      if (undo.past.length > 100) undo.past.shift();
+      undo.future = [];
+    }
+    undo.last = now;
+    paintUndo();
+  }
+  function recordChange() {
+    clearTimeout(undo.timer);
+    undo.timer = setTimeout(commitUndo, 350);
+  }
+  function resetUndo() {
+    clearTimeout(undo.timer);
+    undo.timer = null;
+    undo.past = [];
+    undo.future = [];
+    undo.last = snap();
+    savedSnap = undo.last;
+    paintUndo();
+  }
+  function restore(json) {
+    design = JSON.parse(json);
+    selectedId = null;
+    extra.clear();
+    fillSize();
+    renderProps();
+    scheduleRender(0);
+    paintUndo();
+  }
+  function stepUndo(back) {
+    if (undo.timer) commitUndo();
+    const from = back ? undo.past : undo.future, to = back ? undo.future : undo.past;
+    if (!from.length) return;
+    to.push(undo.last);
+    undo.last = from.pop();
+    restore(undo.last);
+  }
+  function paintUndo() {
+    const u = $('#dz-undo'), r = $('#dz-redo');
+    if (u) u.disabled = !undo.past.length && !undo.timer;
+    if (r) r.disabled = !undo.future.length;
+  }
+
   const newId = () => 'e' + Date.now().toString(36) + (nextId++);
   const sel = () => design.elements.find((e) => e.id === selectedId);
   const r1 = (v) => Math.round(v * 10) / 10; // passos de 0,1 mm
@@ -36,6 +91,8 @@ export function initDesigner(h) {
   // ---------- desenho ----------
   let renderTimer, renderSeq = 0;
   function scheduleRender(delay = 180) {
+    recordChange();
+    paintUndo();
     clearTimeout(renderTimer);
     renderTimer = setTimeout(doRender, delay);
   }
@@ -140,9 +197,13 @@ export function initDesigner(h) {
   });
 
   document.addEventListener('keydown', (ev) => {
-    if (!$('#tab-criador').classList.contains('active') || !selectedId) return;
+    if (!$('#tab-criador').classList.contains('active')) return;
     if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
     if (!$('#modal').classList.contains('hidden')) return;
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); stepUndo(!ev.shiftKey); return; }
+    if (mod && (ev.key === 'y' || ev.key === 'Y')) { ev.preventDefault(); stepUndo(false); return; }
+    if (!selectedId) return;
     const e = sel();
     const step = ev.shiftKey ? 5 : ev.altKey ? 0.1 : 0.5;
     const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -169,7 +230,18 @@ export function initDesigner(h) {
   // ---------- adicionar / remover ----------
   function add(type) {
     const W = design.widthMM, H = design.heightMM;
-    const base = { id: newId(), type, x: 2, y: 2, rotation: 0 };
+    // O elemento novo vai para o espaço livre abaixo dos que já existem; se não couber,
+    // desce 3 mm em relação ao anterior. Assim não nasce escondido em cima de outro.
+    const tall = { texto: 4, codigo: Math.min(10, H / 3) + 3, qr: 12, imagem: Math.min(20, H - 4) }[type] || 4;
+    const bottom = boxes.filter((b) => design.elements.some((e) => e.id === b.id))
+      .reduce((m, b) => Math.max(m, b.y + b.h), 0);
+    const step = (design.elements.length % 6) * 3;
+    const free = design.elements.length && bottom + 1 + tall <= H;
+    const base = {
+      id: newId(), type, rotation: 0,
+      x: free ? 2 : Math.min(2 + step, Math.max(0, W - 6)),
+      y: free ? r1(bottom + 1) : Math.min(2 + step, Math.max(0, H - 4)),
+    };
     const defaults = {
       texto: { text: 'Texto', fontMM: 3, bold: false, blockMM: 0, lines: 1, align: 'L' },
       codigo: { symbology: 'code128', text: '123456', heightMM: Math.min(10, H / 3), module: 2, showText: true },
@@ -436,13 +508,14 @@ export function initDesigner(h) {
   });
 
   $('#dz-new').onclick = async () => {
-    if (design.elements.length && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
+    if (isDirty() && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
     design = blank();
     selectedId = null;
     editing = { id: '', name: '', tags: '', lastSeq: 0 };
     test = { vars: {}, seqStart: 1, seqDigits: 3 };
     fillSize();
     renderProps();
+    resetUndo();
     scheduleRender(0);
   };
 
@@ -529,6 +602,7 @@ export function initDesigner(h) {
       showResult(r);
       if (r.ok) {
         editing = { ...editing, id: r.id, name: name.trim(), tags };
+        savedSnap = snap();
         closeModal();
         updateVarsSummary();
       }
@@ -541,6 +615,14 @@ export function initDesigner(h) {
 
   // ---------- abrir da biblioteca ----------
   async function load(item) {
+    // A mesma etiqueta já está aberta com mudanças: só volta para ela, sem perder nada.
+    if (isDirty() && editing.id === item.id) { h.switchTab('criador'); return; }
+    if (isDirty()) {
+      const what = editing.name ? `“${editing.name}”` : 'A etiqueta que está no Criador';
+      const yes = await h.confirmDialog('Abrir outra etiqueta',
+        `${what} tem mudanças que não foram salvas na biblioteca. Abrir “${item.name}” no lugar e perder essas mudanças?`, 'Abrir e descartar', true);
+      if (!yes) { h.switchTab('criador'); return; }
+    }
     try {
       const d = await App.LibraryDesign(item.id);
       design = JSON.parse(JSON.stringify(d));
@@ -551,6 +633,7 @@ export function initDesigner(h) {
       fillSize();
       h.switchTab('criador');
       renderProps();
+      resetUndo();
       scheduleRender(0);
     } catch (err) {
       toast(String(err), 'error');
@@ -558,8 +641,11 @@ export function initDesigner(h) {
   }
 
   window.addEventListener('resize', () => { if ($('#tab-criador').classList.contains('active')) scheduleRender(); });
+  $('#dz-undo').onclick = () => stepUndo(true);
+  $('#dz-redo').onclick = () => stepUndo(false);
   fillSize();
   renderProps();
+  resetUndo();
 
   return {
     show() { scheduleRender(0); },

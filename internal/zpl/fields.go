@@ -28,6 +28,14 @@ type EditField struct {
 	Text     string    `json:"text"`
 	Editable bool      `json:"editable"`
 	Note     string    `json:"note"`
+	// Posição do elemento, em pontos.
+	X int `json:"x"`
+	Y int `json:"y"`
+	// Column é a coluna do rolo onde o campo fica (0 = primeira).
+	Column int `json:"column"`
+	// Twin é o Index do campo igual na primeira coluna (etiquetas lado a lado repetem os
+	// mesmos textos), ou -1. Editar o original deve mudar a cópia junto.
+	Twin int `json:"twin"`
 }
 
 var (
@@ -107,7 +115,7 @@ func Fields(raw string) []EditField {
 		if info.fdPos < 0 || info.graphic {
 			continue // linhas, molduras, imagens: não aparecem
 		}
-		ef := EditField{Index: i, Kind: info.kind, Text: info.text}
+		ef := EditField{Index: i, Kind: info.kind, Text: info.text, X: p.fields[i].x, Y: p.fields[i].y, Twin: -1}
 		switch info.kind {
 		case KindBarcode:
 			ef.Note = "Código de barras — não pode ser alterado"
@@ -122,6 +130,42 @@ func Fields(raw string) []EditField {
 			}
 		}
 		out = append(out, ef)
+	}
+	return out
+}
+
+// ColumnFields é Fields para rolos de várias colunas: diz em que coluna cada campo está e
+// liga cada cópia ao campo igual da primeira coluna (mesmo tipo, mesmo texto, mesma posição
+// relativa). pitchDots é a distância entre o começo de uma coluna e o da próxima.
+func ColumnFields(raw string, cols, pitchDots int) []EditField {
+	out := Fields(raw)
+	if cols < 2 || pitchDots <= 0 {
+		return out
+	}
+	const tol = 16 // 2 mm de folga
+	for i := range out {
+		c := out[i].X / pitchDots
+		if c >= cols {
+			c = cols - 1
+		}
+		out[i].Column = c
+	}
+	for i := range out {
+		f := &out[i]
+		if f.Column == 0 {
+			continue
+		}
+		for _, o := range out {
+			if o.Column != 0 || o.Kind != f.Kind || strings.TrimSpace(o.Text) != strings.TrimSpace(f.Text) {
+				continue
+			}
+			dx := f.X - f.Column*pitchDots - o.X
+			dy := f.Y - o.Y
+			if dx >= -tol && dx <= tol && dy >= -tol && dy <= tol {
+				f.Twin = o.Index
+				break
+			}
+		}
 	}
 	return out
 }

@@ -589,15 +589,28 @@ async function openEditor(it) {
   let fields;
   try { fields = await App.ItemFields(it.id); } catch (err) { toast(String(err), 'error'); return; }
   const lockLabel = { codigo: 'Código de barras', qr: 'QR code', 'codigo-texto': 'Número do código' };
-  let n = 0;
-  const rows = fields.map((f) => {
+  // Rolo de 2+ colunas: a mesma etiqueta aparece lado a lado. Os campos da 2ª coluna que
+  // repetem a 1ª (twin) mudam junto, a menos que a pessoa desmarque "mudar as colunas juntas".
+  const cols = Math.max(1, ...fields.map((f) => f.column + 1));
+  const hasTwins = fields.some((f) => f.twin >= 0);
+  const fieldRow = (f, n) => {
+    const twin = f.twin >= 0 ? ' ed-twin' : '';
     if (f.editable) {
-      n++;
-      const rows = Math.max(1, Math.min(6, (f.text || '').split('\n').length));
-      return `<label>Texto ${n}<textarea class="ed-field" data-i="${f.index}" rows="${rows}" placeholder="(vazio)"></textarea></label>`;
+      const lines = Math.max(1, Math.min(6, (f.text || '').split('\n').length));
+      return `<label class="ed-row${twin}">Texto ${n}<textarea class="ed-field" data-i="${f.index}" rows="${lines}" placeholder="(vazio)"></textarea></label>`;
     }
-    return `<div class="locked" title="${esc(f.note)}"><span class="lock">🔒 ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
-  }).join('');
+    return `<div class="locked ed-row${twin}" title="${esc(f.note)}"><span class="lock">🔒 ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
+  };
+  const column = (c) => {
+    let n = 0;
+    const list = fields.filter((f) => f.column === c).map((f) => fieldRow(f, f.editable ? ++n : n)).join('');
+    if (cols < 2) return list;
+    const onlyTwins = fields.filter((f) => f.column === c).every((f) => f.twin >= 0);
+    return `<section class="ed-col${c > 0 && onlyTwins ? ' ed-col-twins' : ''}" data-col="${c}"><h3>Coluna ${c + 1}</h3>${list}</section>`;
+  };
+  const rows = Array.from({ length: cols }, (_, c) => column(c)).join('');
+  const syncBox = hasTwins ? `<label class="check-row ed-sync"><input type="checkbox" id="ed-sync" checked> Mudar as ${cols} colunas juntas</label>
+    <p class="hint">A etiqueta sai em ${cols} colunas com os mesmos textos. Desmarque para escrever um texto diferente em cada coluna.</p>` : '';
   const box = openModal(`
     <div class="modal-head"><h2>Editar etiqueta</h2>
       <p>Só os textos podem mudar. Códigos de barras, QR codes, posições e imagens continuam iguais.</p></div>
@@ -606,9 +619,10 @@ async function openEditor(it) {
       <div class="form">
         <label>Nome<input id="ed-name"></label>
         <label>Tags (separe por vírgula)<input id="ed-tags"></label>
-        <h4>Campos da etiqueta</h4>
+        <h3>Campos da etiqueta</h3>
         <p class="hint">Enter quebra a linha.</p>
-        ${rows || '<p class="muted small">Esta etiqueta não tem textos editáveis.</p>'}
+        ${syncBox}
+        <div id="ed-fields" class="ed-fields">${rows || '<p class="muted small">Esta etiqueta não tem textos editáveis.</p>'}</div>
       </div>
     </div>
     <div class="modal-foot">
@@ -622,7 +636,20 @@ async function openEditor(it) {
     const f = fields.find((x) => x.index === parseInt(input.dataset.i));
     input.value = f.text;
   });
-  const values = () => Object.fromEntries([...box.querySelectorAll('.ed-field')].map((i) => [i.dataset.i, i.value]));
+  const sync = () => !!box.querySelector('#ed-sync')?.checked;
+  const fieldInput = (index) => box.querySelector(`.ed-field[data-i="${index}"]`);
+  const values = () => {
+    const out = Object.fromEntries([...box.querySelectorAll('.ed-field')].map((i) => [i.dataset.i, i.value]));
+    if (sync()) fields.filter((f) => f.twin >= 0 && f.editable).forEach((f) => { out[f.index] = fieldInput(f.twin)?.value ?? out[f.index]; });
+    return out;
+  };
+  const paintSync = () => box.querySelector('#ed-fields').classList.toggle('synced', sync());
+  box.querySelector('#ed-sync')?.addEventListener('change', () => {
+    // Ao separar as colunas, cada cópia começa com o texto atual da primeira coluna.
+    if (!sync()) fields.filter((f) => f.twin >= 0 && f.editable).forEach((f) => { fieldInput(f.index).value = fieldInput(f.twin).value; });
+    paintSync();
+    refresh();
+  });
   let timer;
   const refresh = () => {
     clearTimeout(timer);
@@ -637,6 +664,7 @@ async function openEditor(it) {
     }, 250);
   };
   box.querySelectorAll('.ed-field').forEach((i) => i.addEventListener('input', refresh));
+  paintSync();
   refresh();
   const save = async (asNew) => {
     let name = box.querySelector('#ed-name').value.trim();

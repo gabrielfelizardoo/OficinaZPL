@@ -858,7 +858,11 @@ func (a *App) ItemFields(id string) ([]zpl.EditField, error) {
 	if !found {
 		return nil, errors.New("etiqueta não encontrada")
 	}
-	return zpl.Fields(it.Raw), nil
+	pitch := it.PitchMM
+	if it.Columns > 1 && pitch <= 0 {
+		pitch = it.WidthMM
+	}
+	return zpl.ColumnFields(it.Raw, it.Columns, zpl.Dots(pitch)), nil
 }
 
 func (a *App) editedRaw(id string, values map[int]string) (library.Item, string, error) {
