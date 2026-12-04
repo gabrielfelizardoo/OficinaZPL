@@ -300,19 +300,6 @@ func rawBits(m Mono, invert bool) []byte {
 	return out
 }
 
-// rotate180 devolve o bitmap girado meia volta.
-func rotate180(m Mono) Mono {
-	r := NewMono(m.W, m.H)
-	for y := 0; y < m.H; y++ {
-		for x := 0; x < m.W; x++ {
-			if m.At(x, y) {
-				r.Set(m.W-1-x, m.H-1-y, true)
-			}
-		}
-	}
-	return r
-}
-
 func mm(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // TSPL monta um trabalho para impressoras TSC (linguagem TSPL/TSPL2) com o
@@ -323,20 +310,11 @@ func mm(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 // Por isso os bits do Mono são invertidos. invert=true envia os bits como
 // estão (1 = preto), para impressoras/clones que se comportam ao contrário.
 // Os bits de sobra no fim de cada linha seguem a mesma regra (ficam brancos).
-//
-// Orientação igual à do driver oficial da Elgin/4BARCODE (DIRECTION 0,0 e
-// REFERENCE 0,0): a Elgin L42DT ignora o BITMAP com DIRECTION 1 e solta a
-// etiqueta em branco. Para a etiqueta sair na mesma posição de antes (a do
-// DIRECTION 1, que é a do ZPL), a imagem é girada 180° aqui. O BITMAP fica no
-// modo 0 (sobrescrever): na L42DT o CLS não limpa a etiqueta anterior, e no
-// modo 1 (OR) a imagem nova sai misturada com a velha.
 func TSPL(m Mono, wMM, hMM, gapMM float64, invert bool) []byte {
-	m = rotate180(m)
 	var b []byte
 	b = append(b, "SIZE "+mm(wMM)+" mm,"+mm(hMM)+" mm\r\n"...)
 	b = append(b, "GAP "+mm(gapMM)+" mm,0\r\n"...)
-	b = append(b, "DIRECTION 0,0\r\n"...)
-	b = append(b, "REFERENCE 0,0\r\n"...)
+	b = append(b, "DIRECTION 1\r\n"...)
 	b = append(b, "CLS\r\n"...)
 	b = append(b, fmt.Sprintf("BITMAP 0,0,%d,%d,0,", m.BytesPerRow(), m.H)...)
 	b = append(b, rawBits(m, invert)...)

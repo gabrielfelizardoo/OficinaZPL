@@ -332,7 +332,7 @@ func testMono() Mono {
 func TestTSPL(t *testing.T) {
 	m := testMono()
 	job := TSPL(m, 50, 30, 2, false)
-	head := "SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nDIRECTION 0,0\r\nREFERENCE 0,0\r\nCLS\r\nBITMAP 0,0,3,3,0,"
+	head := "SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nDIRECTION 1\r\nCLS\r\nBITMAP 0,0,3,3,0,"
 	if !bytes.HasPrefix(job, []byte(head)) {
 		t.Fatalf("cabeçalho: %q", job[:min(len(job), 80)])
 	}
@@ -391,16 +391,5 @@ func TestLabelImage(t *testing.T) {
 	s := LabelImage(sintetica(300, 200), 50, 25, Options{AutoRotate: true, Dither: true})
 	if !strings.HasPrefix(s, "^XA^PW400^LL200^FO0,0^GFA,10000,10000,50,") || !strings.HasSuffix(s, "^FS^XZ") {
 		t.Fatalf("etiqueta: %.70s", s)
-	}
-}
-
-func TestTSPLRotates180(t *testing.T) {
-	m := NewMono(20, 3)
-	m.Set(0, 0, true) // canto de cima à esquerda vira canto de baixo à direita
-	job := TSPL(m, 50, 30, 2, false)
-	i := bytes.Index(job, []byte("BITMAP 0,0,3,3,0,")) + len("BITMAP 0,0,3,3,0,")
-	data := job[i : i+9]
-	if data[0] != 0xFF || data[8] != 0xEF {
-		t.Fatalf("giro de 180°: % x", data)
 	}
 }

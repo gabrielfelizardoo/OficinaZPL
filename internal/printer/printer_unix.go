@@ -51,7 +51,7 @@ func List() ([]string, error) {
 // SendRaw envia os dados sem passar por driver.
 func SendRaw(queue, title string, data []byte) error {
 	cmd := exec.Command("lp", "-d", queue, "-o", "raw", "-t", title)
-	cmd.Stdin = bytes.NewReader(data)
+	cmd.Stdin = bytes.NewReader(withLeadIn(data))
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {

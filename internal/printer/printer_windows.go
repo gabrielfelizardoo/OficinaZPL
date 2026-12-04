@@ -71,6 +71,7 @@ func SendRaw(queue, title string, data []byte) error {
 	if len(data) == 0 {
 		return nil
 	}
+	data = withLeadIn(data)
 	name, err := windows.UTF16PtrFromString(queue)
 	if err != nil {
 		return err
