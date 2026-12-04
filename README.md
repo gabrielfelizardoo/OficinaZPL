@@ -137,6 +137,8 @@ A OficinaZPL é software livre, distribuído sob a **[GNU GPL v3](LICENSE)**:
 - ✅ Pode estudar, modificar e compartilhar.
 - ⚠️ Quem **distribuir** uma versão modificada, ou um programa que **incorpore** o código da OficinaZPL, precisa publicar o código completo também sob a GPL v3. Não é permitido embutir a OficinaZPL em software fechado.
 
+A exceção é o cliente de integração [`docs/oficinazpl.js`](docs/oficinazpl.js), que os sites copiam para imprimir pelo app: ele está sob a licença MIT (texto no próprio arquivo) e pode entrar em qualquer sistema, inclusive fechado.
+
 Interessado em usar o código num produto comercial fechado? Abra uma [issue](../../issues) para conversar sobre licenciamento.
 
 ---
@@ -166,4 +168,4 @@ Download from [Releases](../../releases). Build with `wails build` (see above). 
 
 ZPL is a trademark of Zebra Technologies. OficinaZPL is an independent project, not affiliated with Zebra or any printer manufacturer.
 
-Licensed under the **[GNU GPL v3](LICENSE)**: free to use (including commercially, in your own operation), study, modify and share. Anyone who distributes a modified version, or software that incorporates OficinaZPL code, must release the full source under GPL v3 too. Embedding it in closed-source software is not allowed. For other licensing, open an issue.
+Licensed under the **[GNU GPL v3](LICENSE)**: free to use (including commercially, in your own operation), study, modify and share. Anyone who distributes a modified version, or software that incorporates OficinaZPL code, must release the full source under GPL v3 too. Embedding it in closed-source software is not allowed. The exception is the integration client [`docs/oficinazpl.js`](docs/oficinazpl.js), which is MIT-licensed (text in the file) so any website, open or closed source, can copy it. For other licensing, open an issue.
