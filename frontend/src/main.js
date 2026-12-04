@@ -19,6 +19,7 @@ function toast(msg, kind = '') {
   msg = String(msg).replace(/^Error:\s*/, '');
   msg = msg.charAt(0).toUpperCase() + msg.slice(1);
   const t = $('#toast');
+  t.setAttribute('aria-live', kind === 'error' ? 'assertive' : 'polite');
   t.textContent = msg;
   t.className = 'toast ' + kind;
   clearTimeout(toastTimer);
@@ -31,15 +32,27 @@ function showResult(r) {
 // onDismiss roda quando o modal fecha sem resposta (Esc, clique fora, outro modal por cima),
 // para quem está esperando o diálogo não ficar esperando para sempre.
 let modalDismiss = null;
+let modalReturn = null; // onde o foco estava antes da janela abrir
+const focusables = (root) => [...root.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])')]
+  .filter((el) => !el.disabled && el.offsetParent !== null);
 function openModal(html, cls = '', onDismiss = null) {
   const pending = modalDismiss;
   modalDismiss = null;
   if (pending) pending();
   const box = $('#modal-box');
+  if ($('#modal').classList.contains('hidden')) modalReturn = document.activeElement;
   box.className = 'modal-box ' + cls;
   box.innerHTML = html;
+  const title = box.querySelector('h2');
+  if (title) { title.id = 'modal-title'; box.setAttribute('aria-labelledby', 'modal-title'); } else box.removeAttribute('aria-labelledby');
   $('#modal').classList.remove('hidden');
   modalDismiss = onDismiss;
+  // o foco entra na janela: no primeiro campo, ou no botão principal
+  requestAnimationFrame(() => {
+    if (box.contains(document.activeElement)) return;
+    const first = box.querySelector('.modal-body input, .modal-body textarea, .modal-body select') || box.querySelector('.modal-foot .primary, .modal-foot .danger-fill') || focusables(box)[0];
+    first?.focus();
+  });
   return box;
 }
 function closeModal() {
@@ -48,7 +61,19 @@ function closeModal() {
   const pending = modalDismiss;
   modalDismiss = null;
   if (pending) pending();
+  if (modalReturn && document.contains(modalReturn)) modalReturn.focus();
+  modalReturn = null;
 }
+// Tab não sai da janela aberta
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Tab' || $('#modal').classList.contains('hidden')) return;
+  const list = focusables($('#modal-box'));
+  if (!list.length) return;
+  const first = list[0], last = list[list.length - 1];
+  if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first.focus(); }
+  else if (!$('#modal-box').contains(document.activeElement)) { e.preventDefault(); first.focus(); }
+});
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
@@ -63,7 +88,8 @@ function confirmDialog(title, text, okLabel = 'Confirmar', danger = false, bodyH
       </div>`, 'small', () => resolve(false));
     box.querySelector('[data-a=no]').onclick = () => { resolve(false); closeModal(); };
     box.querySelector('[data-a=yes]').onclick = () => { resolve(true); closeModal(); };
-    box.querySelector('[data-a=yes]').focus();
+    // Em ações perigosas (excluir, descartar) o foco fica em Cancelar: Enter não apaga nada sem querer.
+    box.querySelector(danger ? '[data-a=no]' : '[data-a=yes]').focus();
   });
 }
 
@@ -121,7 +147,12 @@ let libTag = '';
 let designer = null;
 function switchTab(name) {
   document.body.dataset.tab = name;
-  document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
+  document.querySelectorAll('.tab').forEach((x) => {
+    const on = x.dataset.tab === name;
+    x.classList.toggle('active', on);
+    x.setAttribute('aria-selected', on ? 'true' : 'false');
+    x.tabIndex = on ? 0 : -1;
+  });
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   $('#actionbar').classList.toggle('hidden', name !== 'arquivos' || files.length === 0);
   if (name === 'biblioteca') loadLibrary();
@@ -131,7 +162,24 @@ function switchTab(name) {
   if (name === 'config' && config) config.show();
 }
 let station = null, config = null;
-document.querySelectorAll('.tab').forEach((b) => { b.onclick = () => switchTab(b.dataset.tab); });
+document.querySelectorAll('.tab').forEach((b) => {
+  b.id = 'tabbtn-' + b.dataset.tab;
+  b.setAttribute('aria-controls', 'tab-' + b.dataset.tab);
+  $('#tab-' + b.dataset.tab).setAttribute('aria-labelledby', b.id);
+  b.onclick = () => switchTab(b.dataset.tab);
+});
+// setas, Home e End andam entre as abas (padrão de abas do teclado)
+$('.tabs').addEventListener('keydown', (e) => {
+  const tabs = [...document.querySelectorAll('.tab')];
+  const i = tabs.indexOf(document.activeElement);
+  if (i < 0) return;
+  const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+  if (next === undefined) return;
+  e.preventDefault();
+  const t = tabs[(next + tabs.length) % tabs.length];
+  t.focus();
+  switchTab(t.dataset.tab);
+});
 
 // ---------- impressoras e preferências ----------
 async function loadPrinters() {
@@ -299,8 +347,9 @@ function renderFiles() {
       n++;
       const sel = selected.get(f.id)?.has(l.index);
       const title = l.isSeparator ? 'Separador' : (l.sku ? 'SKU ' + l.sku : l.title);
-      return `<div class="card${sel ? ' selected' : ''}" data-file="${f.id}" data-index="${l.index}" data-n="${n}" title="${esc(l.title)}">
-        <div class="check">${sel ? '✓' : ''}</div>
+      return `<div class="card${sel ? ' selected' : ''}" data-file="${f.id}" data-index="${l.index}" data-n="${n}" title="${esc(l.title)}"
+        role="checkbox" tabindex="0" aria-checked="${sel ? 'true' : 'false'}" aria-label="Etiqueta ${n}: ${esc(title)}">
+        <div class="check" aria-hidden="true">${sel ? '✓' : ''}</div>
         <div class="thumb" data-file="${f.id}" data-index="${l.index}"><span class="loading">carregando…</span></div>
         <div class="meta"><span class="num">${n}</span><span class="title">${esc(title)}</span></div>
         <div class="stripe" style="background:${groupColor(l.group)}"></div>
@@ -314,7 +363,7 @@ function renderFiles() {
         ${!f.hasSize && settings.preset === 'auto' ? '<span class="badge warn" title="Escolha o tamanho do rolo no painel ao lado">sem tamanho no arquivo</span>' : ''}
         <span class="grow"></span>
         <button data-act="save" data-file="${f.id}">Salvar na biblioteca…</button>
-        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo">✕</button>
+        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">✕</button>
       </div>
       <div class="grid">${cards || '<div class="empty">Sem etiquetas</div>'}</div>
     </section>`;
@@ -323,6 +372,13 @@ function renderFiles() {
   updateSummary();
 }
 
+// Espaço ou Enter marca/desmarca o cartão com foco, como um clique
+$('#files').addEventListener('keydown', (e) => {
+  const card = e.target.closest('.card[data-file]');
+  if (!card || e.target !== card || (e.key !== ' ' && e.key !== 'Enter')) return;
+  e.preventDefault();
+  card.dispatchEvent(new MouseEvent('click', { bubbles: true, shiftKey: e.shiftKey }));
+});
 $('#files').addEventListener('click', async (e) => {
   const btn = e.target.closest('button[data-act]');
   if (btn) {
@@ -366,6 +422,7 @@ function syncCards() {
   document.querySelectorAll('.card[data-file]').forEach((c) => {
     const on = selected.get(c.dataset.file)?.has(parseInt(c.dataset.index));
     c.classList.toggle('selected', !!on);
+    c.setAttribute('aria-checked', on ? 'true' : 'false');
     c.querySelector('.check').textContent = on ? '✓' : '';
   });
   updateSummary();
@@ -542,11 +599,11 @@ function renderLibrary() {
       <div class="tags">${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
-        <input type="number" min="1" value="1" class="qty" title="Quantidade">
+        <input type="number" min="1" value="1" class="qty" title="Quantidade" aria-label="Quantidade de ${esc(it.name)}">
         <button data-a="add" class="soft">Adicionar</button>
         <span class="grow"></span>
-        <button data-a="edit" class="ghost" title="Editar nome, tags e textos">✎</button>
-        <button data-a="del" class="ghost danger" title="Excluir da biblioteca">🗑</button>
+        <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">✎</button>
+        <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">🗑</button>
       </div>
     </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
   $('#lib-grid').querySelectorAll('[data-lib]').forEach((el) => {
@@ -698,7 +755,7 @@ function updateQueue() {
     ? queue.map((q, i) => `<div class="queue-item" data-i="${i}">
         <span class="name" title="${esc(q.name)}">${esc(q.name)}</span>
         <input type="number" min="1" value="${q.quantity}">
-        <button class="ghost" data-a="rm" title="Tirar da fila">✕</button></div>`).join('')
+        <button class="ghost" data-a="rm" title="Tirar da fila" aria-label="Tirar ${esc(q.name)} da fila">✕</button></div>`).join('')
     : '<div class="muted small">Escolha etiquetas ao lado, a quantidade e clique em “Adicionar”.</div>';
   const empty = !queue.length;
   ['#queue-pdf', '#queue-zpl', '#queue-clear'].forEach((id) => { $(id).disabled = empty; });

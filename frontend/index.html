@@ -20,17 +20,17 @@
             OficinaZPL
         </div>
         <nav class="tabs" role="tablist">
-            <button class="tab active" data-tab="arquivos" role="tab">Arquivos</button>
-            <button class="tab" data-tab="biblioteca" role="tab">Biblioteca</button>
-            <button class="tab" data-tab="criador" role="tab">Criador</button>
-            <button class="tab" data-tab="estacao" role="tab">Estação</button>
-            <button class="tab" data-tab="historico" role="tab">Histórico</button>
-            <button class="tab" data-tab="config" role="tab">Configurações</button>
+            <button class="tab active" data-tab="arquivos" role="tab" aria-selected="true">Arquivos</button>
+            <button class="tab" data-tab="biblioteca" role="tab" aria-selected="false" tabindex="-1">Biblioteca</button>
+            <button class="tab" data-tab="criador" role="tab" aria-selected="false" tabindex="-1">Criador</button>
+            <button class="tab" data-tab="estacao" role="tab" aria-selected="false" tabindex="-1">Estação</button>
+            <button class="tab" data-tab="historico" role="tab" aria-selected="false" tabindex="-1">Histórico</button>
+            <button class="tab" data-tab="config" role="tab" aria-selected="false" tabindex="-1">Configurações</button>
         </nav>
         <div class="printer">
             <label for="printer">Impressora</label>
             <select id="printer"></select>
-            <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras">⟳</button>
+            <button id="refresh-printers" class="icon" title="Atualizar lista de impressoras" aria-label="Atualizar lista de impressoras">⟳</button>
         </div>
     </header>
     <div id="update-bar" class="update-bar hidden" role="status">
@@ -44,7 +44,7 @@
     <div class="layout">
         <main class="content">
             <!-- ARQUIVOS -->
-            <section id="tab-arquivos" class="pane active">
+            <section id="tab-arquivos" class="pane active" role="tabpanel">
                 <div id="dropzone" class="dropzone">
                     <div class="drop-icon">⬇</div>
                     <h2>Solte aqui seus arquivos de etiqueta</h2>
@@ -66,7 +66,7 @@
             </section>
 
             <!-- BIBLIOTECA -->
-            <section id="tab-biblioteca" class="pane">
+            <section id="tab-biblioteca" class="pane" role="tabpanel">
                 <div class="toolbar">
                     <input id="lib-search" class="grow" placeholder="Buscar por nome ou tag…"/>
                     <button id="lib-import">Importar…</button>
@@ -92,7 +92,7 @@
             </section>
 
             <!-- CRIADOR -->
-            <section id="tab-criador" class="pane">
+            <section id="tab-criador" class="pane" role="tabpanel">
                 <div class="toolbar">
                     <button id="dz-new">Nova etiqueta</button>
                     <button id="dz-undo" class="ghost" title="Desfazer (Ctrl+Z / ⌘Z)" disabled>Desfazer</button>
@@ -148,7 +148,7 @@
             </section>
 
             <!-- ESTAÇÃO -->
-            <section id="tab-estacao" class="pane">
+            <section id="tab-estacao" class="pane" role="tabpanel">
                 <div class="station">
                     <div class="station-top">
                         <div>
@@ -172,7 +172,7 @@
             </section>
 
             <!-- CONFIGURAÇÕES -->
-            <section id="tab-config" class="pane">
+            <section id="tab-config" class="pane" role="tabpanel">
                 <div class="config-grid">
                     <div class="card-box">
                         <h3>Impressoras de rede</h3>
@@ -254,7 +254,7 @@
             </section>
 
             <!-- HISTÓRICO -->
-            <section id="tab-historico" class="pane">
+            <section id="tab-historico" class="pane" role="tabpanel">
                 <div class="toolbar">
                     <span class="muted">Últimas impressões (até 200)</span>
                     <span class="grow"></span>
@@ -335,8 +335,8 @@
         <button id="act-print" class="primary print-go" disabled>Imprimir</button>
     </footer>
 
-    <div id="toast" class="toast hidden"></div>
-    <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box"></div></div>
+    <div id="toast" class="toast hidden" role="status" aria-live="polite" aria-atomic="true"></div>
+    <div id="modal" class="modal hidden"><div class="modal-box" id="modal-box" role="dialog" aria-modal="true"></div></div>
 </div>
 <script src="./src/main.js" type="module"></script>
 </body>
