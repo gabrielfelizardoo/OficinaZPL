@@ -351,7 +351,8 @@ type ComposeItem struct {
 // Compose monta as linhas para imprimir, encaixando as unidades nas colunas do rolo.
 // Com separador, cada produto começa numa linha nova e ganha uma etiqueta separadora antes.
 func Compose(items []ComposeItem, size Size, sep SeparatorMode) []string {
-	if sep == "" {
+	// Etiqueta de envio 10 x 15 nunca ganha separador (fila, Estação, planilha…).
+	if sep == "" || (size.Columns <= 1 && IsShipping(size.WidthMM, size.HeightMM)) {
 		sep = SeparatorNone
 	}
 	cols := size.Columns

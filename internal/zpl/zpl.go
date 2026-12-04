@@ -270,10 +270,27 @@ type JobItem struct {
 	Generated bool
 }
 
+// shippingJob diz se o trabalho sai em etiqueta de envio 10 x 15: pelo rolo escolhido, se houver;
+// senão pelo tamanho que a primeira etiqueta de verdade declara.
+func shippingJob(labels []Label, adj Adjust) bool {
+	if adj.Size != nil {
+		return adj.Size.Columns <= 1 && IsShipping(adj.Size.WidthMM, adj.Size.HeightMM)
+	}
+	for _, l := range labels {
+		if !l.IsSeparator && l.WidthDots > 0 && l.HeightDots > 0 {
+			w, h := l.LabelSizeMM()
+			return IsShipping(w, h)
+		}
+	}
+	return false
+}
+
 // BuildJob monta a sequência final a partir das etiquetas escolhidas (na ordem do arquivo).
 // Com separador ligado, os separadores antigos do arquivo são trocados pelos novos.
+// Etiqueta de envio 10 x 15 nunca ganha separador (é uma por pacote): vale para qualquer
+// caminho de impressão (Arquivos, pasta monitorada…).
 func BuildJob(labels []Label, opts JobOptions) []JobItem {
-	if opts.Separator == "" {
+	if opts.Separator == "" || shippingJob(labels, opts.Adjust) {
 		opts.Separator = SeparatorNone
 	}
 	counts := map[int]int{}

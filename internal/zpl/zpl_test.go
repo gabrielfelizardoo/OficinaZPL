@@ -1,6 +1,7 @@
 package zpl
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -223,5 +224,37 @@ func TestIsShipping(t *testing.T) {
 		if got := IsShipping(c.w, c.h); got != c.want {
 			t.Errorf("IsShipping(%v, %v) = %v, esperado %v", c.w, c.h, got, c.want)
 		}
+	}
+}
+
+func TestShippingLabelsNeverGetSeparators(t *testing.T) {
+	lbl := func(pw, ll int, sku string) string {
+		return fmt.Sprintf("^XA^PW%d^LL%d^FO20,20^A0N,30,30^FDProduto %s^FS^FO20,60^A0N,20,20^FDSKU: %s^FS^XZ\n", pw, ll, sku, sku)
+	}
+	count := func(items []JobItem) (n int) {
+		for _, it := range items {
+			if it.Generated {
+				n++
+			}
+		}
+		return
+	}
+	envio := Parse(lbl(800, 1200, "A1") + lbl(800, 1200, "B2")).Labels
+	if n := count(BuildJob(envio, JobOptions{Separator: SeparatorText})); n != 0 {
+		t.Fatalf("10x15 pelo tamanho do arquivo: %d separador(es)", n)
+	}
+	pequena := Parse(lbl(320, 200, "A1") + lbl(320, 200, "B2")).Labels
+	if n := count(BuildJob(pequena, JobOptions{Separator: SeparatorText})); n != 1 {
+		t.Fatalf("40x25 deveria ganhar 1 separador, ganhou %d", n)
+	}
+	// rolo 10x15 escolhido no painel vale mesmo se o arquivo não diz o tamanho
+	semTam := Parse("^XA^FO20,20^FDA^FS^FO20,60^FDSKU: A1^FS^XZ\n^XA^FO20,20^FDB^FS^FO20,60^FDSKU: B2^FS^XZ\n").Labels
+	if n := count(BuildJob(semTam, JobOptions{Separator: SeparatorBlank, Adjust: Adjust{Size: &Size{WidthMM: 100, HeightMM: 150, Columns: 1}}})); n != 0 {
+		t.Fatalf("rolo 10x15 no painel: %d separador(es)", n)
+	}
+	rows := Compose([]ComposeItem{{Raw: lbl(800, 1200, "A1"), Name: "A", Quantity: 2}, {Raw: lbl(800, 1200, "B2"), Name: "B", Quantity: 1}},
+		Size{WidthMM: 100, HeightMM: 150, Columns: 1}, SeparatorText)
+	if len(rows) != 3 {
+		t.Fatalf("fila 10x15 deveria ter 3 linhas sem separador, veio %d", len(rows))
 	}
 }

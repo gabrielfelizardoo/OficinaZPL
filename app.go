@@ -409,11 +409,7 @@ func (a *App) buildParts(sel []Selection) ([]part, zpl.Adjust, error) {
 		}
 		w, h := partSize(labels, adj)
 		dw, dh := partSize(labels, zpl.Adjust{})
-		partSep := sep
-		if zpl.IsShipping(w, h) {
-			partSep = zpl.SeparatorNone
-		}
-		items := zpl.BuildJob(labels, zpl.JobOptions{Separator: partSep, Adjust: adj})
+		items := zpl.BuildJob(labels, zpl.JobOptions{Separator: sep, Adjust: adj})
 		parts = append(parts, part{name: f.Name, preamble: f.Doc.Preamble, items: items,
 			widthMM: w, heightMM: h, cols: partCols(adj), declW: dw, declH: dh})
 	}
@@ -1050,9 +1046,6 @@ func (a *App) composeQueue(queue []QueueItem) ([]string, zpl.Adjust, int, error)
 			cols, pitch = 1, first.WidthMM
 		}
 		adj.Size = &zpl.Size{WidthMM: pitch*float64(cols-1) + first.WidthMM, HeightMM: first.HeightMM, Columns: cols, PitchMM: pitch}
-	}
-	if adj.Size.Columns <= 1 && zpl.IsShipping(adj.Size.WidthMM, adj.Size.HeightMM) {
-		sep = zpl.SeparatorNone
 	}
 	return zpl.Compose(items, *adj.Size, sep), adj, units, nil
 }
