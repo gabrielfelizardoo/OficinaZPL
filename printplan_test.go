@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/library"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
@@ -102,5 +103,33 @@ func TestPlanPrintWarnsFileWithoutSize(t *testing.T) {
 	a.settings.Preset = "envio" // com o rolo escolhido no painel, não precisa avisar
 	if p = a.PlanPrint(sel, 1); len(p.Warnings) != 0 {
 		t.Fatalf("com rolo escolhido não deveria avisar: %+v", p)
+	}
+}
+
+func TestChangeSeparatorsOnReprint(t *testing.T) {
+	lbl := func(sku string) string {
+		return "^XA^PW320^LL200^FO20,20^A0N,30,30^FDProduto " + sku + "^FS^FO20,60^A0N,20,20^FDSKU: " + sku + "^FS^XZ\n"
+	}
+	job := lbl("A1") + zpl.BlankLabel + "\n" + lbl("B2")
+	none := changeSeparators(job, zpl.SeparatorNone)
+	if strings.Count(none, "^XA") != 2 {
+		t.Fatalf("sem separador deveria sobrar 2 etiquetas: %q", none)
+	}
+	text := changeSeparators(job, zpl.SeparatorText)
+	if strings.Count(text, ">>> PROXIMO <<<") != 1 || strings.Count(text, "^XA") != 3 {
+		t.Fatalf("com nome deveria ter 1 separador novo: %q", text)
+	}
+}
+
+// A prévia e o PDF passam pelo mesmo ajuste: ^PR e ~SD não podem atrapalhar o desenho.
+func TestRenderIgnoresSpeedDarkness(t *testing.T) {
+	raw := "^XA^FO20,20^GB200,100,100^FS^XZ"
+	img, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Speed: 4, Darkness: 12, Size: &zpl.Size{WidthMM: 40, HeightMM: 25, Columns: 1}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _, _, _ := img.At(60, 60).RGBA()
+	if r > 0x8000 {
+		t.Fatal("a caixa preta sumiu do desenho com velocidade/densidade ligadas")
 	}
 }

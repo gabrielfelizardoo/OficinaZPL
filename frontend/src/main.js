@@ -210,6 +210,8 @@ function fillSettings() {
   $('#custom-h').value = settings.customH;
   $('#custom-c').value = settings.customCol || 1;
   $('#separator').value = settings.separator || 'nenhum';
+  $('#speed').value = String(settings.speed || 0);
+  $('#darkness').value = String(settings.darkness || 0);
   $('#pdf-mode').value = settings.pdf.mode || 'etiqueta';
   $('#pdf-w').value = settings.pdf.widthMM || 100;
   $('#pdf-h').value = settings.pdf.heightMM || 150;
@@ -262,6 +264,11 @@ document.querySelectorAll('[data-step]').forEach((b) => {
 });
 $('#reset-adjust').onclick = () => { settings.upMM = 0; settings.rightMM = 0; save(true); };
 $('#separator').onchange = () => { settings.separator = $('#separator').value; save(); updateQueue(); };
+// densidade de 1 a 15, como no painel das térmicas; 8 é o normal
+$('#darkness').insertAdjacentHTML('beforeend', Array.from({ length: 15 }, (_, i) => i + 1)
+  .map((d) => `<option value="${d}">${d}${d === 8 ? ' (normal)' : d === 1 ? ' (mais clara)' : d === 15 ? ' (mais escura)' : ''}</option>`).join(''));
+$('#speed').onchange = () => { settings.speed = parseInt($('#speed').value) || 0; save(); };
+$('#darkness').onchange = () => { settings.darkness = parseInt($('#darkness').value) || 0; save(); };
 $('#pdf-mode').onchange = () => { settings.pdf.mode = $('#pdf-mode').value; save(); };
 ['pdf-w', 'pdf-h'].forEach((id) => {
   $('#' + id).onchange = () => {
@@ -599,15 +606,18 @@ function renderLibrary() {
   $('#lib-grid').innerHTML = list.map((it) => `
     <div class="card lib-card" data-id="${it.id}">
       <div class="thumb" data-lib="${it.id}"><span class="loading">carregando…</span></div>
-      <div class="name">${esc(it.name)}</div>
+      <div class="name-row">
+        <div class="name">${esc(it.name)}</div>
+        <div class="card-tools">
+          <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">${icon('editar')}</button>
+          <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">${icon('excluir')}</button>
+        </div>
+      </div>
       <div class="tags">${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
         <input type="number" min="1" value="1" class="qty" title="Quantidade" aria-label="Quantidade de ${esc(it.name)}">
         <button data-a="add" class="soft">Adicionar</button>
-        <span class="grow"></span>
-        <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">${icon('editar')}</button>
-        <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">${icon('excluir')}</button>
       </div>
     </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
   $('#lib-grid').querySelectorAll('[data-lib]').forEach((el) => {
@@ -867,28 +877,58 @@ async function loadHistory() {
   let day = '';
   $('#history').innerHTML = list.map((h) => {
     const head = h.day !== day ? `<div class="hist-day">${esc((day = h.day))}</div>` : '';
-    return `${head}<div class="hist-row">
+    const how = [h.speed ? `${h.speed} pol/s` : '', h.darkness ? `densidade ${h.darkness}` : ''].filter(Boolean).join(' · ');
+    return `${head}<div class="hist-row" data-row="${h.id}" title="Clique para reimprimir, com ou sem mudanças">
       <span class="time">${esc(h.time)}</span>
-      <span class="name" title="${esc(h.name)}">${esc(h.name)}</span>
-      <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · ${esc(h.printer)}</span>
-      <button data-id="${h.id}">Reimprimir</button></div>`;
+      <span class="name">${esc(h.name)}</span>
+      <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · ${esc(h.printer)}${how ? ' · ' + esc(how) : ''}</span>
+      <button data-id="${h.id}">Reimprimir…</button></div>`;
   }).join('');
 }
-$('#history').addEventListener('click', async (e) => {
-  const id = e.target.dataset.id;
-  if (!id) return;
-  const h = historyList.find((x) => x.id === id);
-  if (h) {
+// Reimprimir: mostra como saiu e deixa trocar velocidade, densidade e separador.
+const SEP_NAMES = { nenhum: 'Nenhum', branco: 'Etiqueta em branco', texto: 'Etiqueta com o nome do próximo' };
+function reprintDialog(h) {
+  return new Promise((resolve) => {
     const now = printerName();
-    const plan = { count: h.labels * Math.max(1, h.copies), unit: 'etiqueta', printer: now, roll: '', warnings: [], separators: 0 };
-    const facts = [['Impressora', now || 'nenhuma escolhida'], ['Quantidade', unitWord(plan)], ['Primeira vez', `${h.day} às ${h.time}`]];
-    const body = `<dl class="print-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
-      ${h.printer && h.printer !== now ? `<p class="print-warn">Da primeira vez foi para ${esc(h.printer)}. Agora vai para ${esc(now || 'nenhuma impressora')}.</p>` : ''}`;
-    if (!(await confirmDialog(`Reimprimir “${h.name}”?`, '', `Reimprimir ${plan.count.toLocaleString('pt-BR')}`, false, body))) return;
-  }
-  e.target.disabled = true;
-  showResult(await App.Reprint(id));
-  e.target.disabled = false;
+    const count = h.labels * Math.max(1, h.copies);
+    const facts = [['Impressora', now || 'nenhuma escolhida'], ['Quantidade', plural(count, 'etiqueta', 'etiquetas')], ['Primeira vez', `${h.day} às ${h.time}`]];
+    const was = (v, txt) => `<option value="-1">Igual à primeira vez (${esc(v ? txt : 'da impressora')})</option>`;
+    const speeds = [2, 3, 4, 5, 6].map((v) => `<option value="${v}">${v} pol/s</option>`).join('');
+    const darks = Array.from({ length: 15 }, (_, i) => i + 1).map((v) => `<option value="${v}">${v}${v === 8 ? ' (normal)' : ''}</option>`).join('');
+    const box = openModal(`
+      <div class="modal-head"><h2>Reimprimir “${esc(h.name)}”</h2><p>Sai do jeito que saiu da primeira vez, a menos que você troque algo abaixo.</p></div>
+      <div class="modal-body form">
+        <dl class="print-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+        ${h.printer && h.printer !== now ? `<p class="print-warn">Da primeira vez foi para ${esc(h.printer)}. Agora vai para ${esc(now || 'nenhuma impressora')}.</p>` : ''}
+        <div class="reprint-opts">
+          <label>Velocidade<select id="rp-speed">${was(h.speed, `${h.speed} pol/s`)}<option value="0">Da impressora</option>${speeds}</select></label>
+          <label>Densidade<select id="rp-dark">${was(h.darkness, String(h.darkness))}<option value="0">Da impressora</option>${darks}</select></label>
+          <label>Separador entre produtos<select id="rp-sep">
+            <option value="">Igual à primeira vez${h.separator ? ` (${esc(SEP_NAMES[h.separator] || h.separator)})` : ''}</option>
+            ${Object.entries(SEP_NAMES).map(([v, n]) => `<option value="${v}">${esc(n)}</option>`).join('')}</select></label>
+        </div>
+        <p class="hint">Etiquetas de envio (10 x 15) nunca recebem separador.</p>
+      </div>
+      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">Reimprimir ${count.toLocaleString('pt-BR')}</button></div>`, 'small', () => resolve(null));
+    box.querySelector('[data-a=c]').onclick = () => { resolve(null); closeModal(); };
+    box.querySelector('[data-a=ok]').onclick = () => {
+      resolve({ speed: parseInt(box.querySelector('#rp-speed').value), darkness: parseInt(box.querySelector('#rp-dark').value), separator: box.querySelector('#rp-sep').value });
+      closeModal();
+    };
+    box.querySelector('[data-a=ok]').focus();
+  });
+}
+$('#history').addEventListener('click', async (e) => {
+  const row = e.target.closest('.hist-row');
+  if (!row) return;
+  const h = historyList.find((x) => x.id === row.dataset.row);
+  if (!h) return;
+  const opts = await reprintDialog(h);
+  if (!opts) return;
+  const btn = row.querySelector('button');
+  btn.disabled = true;
+  showResult(await App.ReprintWith(h.id, opts));
+  btn.disabled = false;
   loadHistory();
 });
 $('#hist-clear').onclick = async () => {
@@ -911,7 +951,9 @@ initUpdate(helpers);
   initI18n(st0.language || 'pt-BR');
   await loadPrinters();
   fillSettings();
-  $('#version').textContent = 'OficinaZPL ' + (await App.AppVersion());
+  const ver = await App.AppVersion();
+  $('#version').textContent = 'OficinaZPL ' + ver;
+  $('#app-version').textContent = ver === 'dev' ? 'versão de teste' : 'versão ' + ver;
   await reloadFiles(true);
   const pend = await App.PendingPDFs();
   if (pend.length) openPaths(pend);

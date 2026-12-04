@@ -258,3 +258,26 @@ func TestShippingLabelsNeverGetSeparators(t *testing.T) {
 		t.Fatalf("fila 10x15 deveria ter 3 linhas sem separador, veio %d", len(rows))
 	}
 }
+
+func TestSpeedDarkness(t *testing.T) {
+	adj := Adjust{Speed: 4, Darkness: 10}
+	got := adj.Apply("^XA^FO10,10^FDoi^FS^XZ")
+	if !strings.Contains(got, "^PR4") || !strings.Contains(got, "~SD20") {
+		t.Fatalf("velocidade/densidade não entraram: %s", got)
+	}
+	if s, d := SpeedDarknessOf(got); s != 4 || d != 10 {
+		t.Fatalf("leitura errada: %d %d", s, d)
+	}
+	// reimpressão: troca a densidade, mantém a velocidade
+	re := SetSpeedDarkness(got, -1, 6)
+	if s, d := SpeedDarknessOf(re); s != 4 || d != 6 || strings.Count(re, "~SD") != 1 {
+		t.Fatalf("troca errada: %s", re)
+	}
+	// 0 = volta a valer o da impressora
+	if re = SetSpeedDarkness(got, 0, 0); strings.Contains(re, "^PR") || strings.Contains(re, "~SD") {
+		t.Fatalf("deveria tirar os comandos: %s", re)
+	}
+	if p := (Adjust{}).Prefix(); strings.Contains(p, "^PR") || strings.Contains(p, "~SD") {
+		t.Fatalf("sem escolha não pode mandar velocidade/densidade: %s", p)
+	}
+}

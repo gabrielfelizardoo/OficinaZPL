@@ -210,6 +210,10 @@ export function Reprint(arg1) {
   return window['go']['main']['App']['Reprint'](arg1);
 }
 
+export function ReprintWith(arg1, arg2) {
+  return window['go']['main']['App']['ReprintWith'](arg1, arg2);
+}
+
 export function RestoreBackup() {
   return window['go']['main']['App']['RestoreBackup']();
 }

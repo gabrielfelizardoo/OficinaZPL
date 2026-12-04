@@ -109,6 +109,8 @@ export function RenderDesign(arg1:designer.Design,arg2:designer.Values):Promise<
 
 export function Reprint(arg1:string):Promise<main.Result>;
 
+export function ReprintWith(arg1:string,arg2:main.ReprintOptions):Promise<main.Result>;
+
 export function RestoreBackup():Promise<main.Result>;
 
 export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;

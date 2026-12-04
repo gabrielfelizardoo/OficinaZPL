@@ -445,6 +445,15 @@ func (a *App) currentPrinter() string {
 }
 
 func (a *App) send(name string, data []byte, labels, copies int) error {
+	a.mu.Lock()
+	sep := a.settings.Separator
+	a.mu.Unlock()
+	return a.sendJob(name, data, labels, copies, sep)
+}
+
+// sendJob imprime e guarda no histórico como saiu (velocidade e densidade lidas do próprio
+// trabalho; sep é o separador que estava valendo).
+func (a *App) sendJob(name string, data []byte, labels, copies int, sep zpl.SeparatorMode) error {
 	q := a.currentPrinter()
 	if q == "" {
 		return errors.New("escolha uma impressora")
@@ -452,7 +461,9 @@ func (a *App) send(name string, data []byte, labels, copies int) error {
 	if err := a.deliver(q, name, data); err != nil {
 		return err
 	}
-	a.store.AddHistory(store.HistoryItem{ID: newID(), Date: time.Now(), Name: name, Labels: labels, Copies: copies, Printer: q}, data)
+	speed, dark := zpl.SpeedDarknessOf(string(data))
+	a.store.AddHistory(store.HistoryItem{ID: newID(), Date: time.Now(), Name: name, Labels: labels, Copies: copies, Printer: q,
+		Speed: speed, Darkness: dark, Separator: sep}, data)
 	return nil
 }
 
@@ -1184,13 +1195,16 @@ func (a *App) Printers() []string {
 // ---------- histórico ----------
 
 type HistoryView struct {
-	ID      string `json:"id"`
-	Day     string `json:"day"`
-	Time    string `json:"time"`
-	Name    string `json:"name"`
-	Labels  int    `json:"labels"`
-	Copies  int    `json:"copies"`
-	Printer string `json:"printer"`
+	ID        string `json:"id"`
+	Day       string `json:"day"`
+	Time      string `json:"time"`
+	Name      string `json:"name"`
+	Labels    int    `json:"labels"`
+	Copies    int    `json:"copies"`
+	Printer   string `json:"printer"`
+	Speed     int    `json:"speed"`
+	Darkness  int    `json:"darkness"`
+	Separator string `json:"separator"`
 }
 
 func (a *App) History() []HistoryView {
@@ -1204,7 +1218,8 @@ func (a *App) History() []HistoryView {
 		case sameDay(h.Date, now.AddDate(0, 0, -1)):
 			day = "Ontem"
 		}
-		out = append(out, HistoryView{ID: h.ID, Day: day, Time: h.Date.Format("15:04"), Name: h.Name, Labels: h.Labels, Copies: h.Copies, Printer: h.Printer})
+		out = append(out, HistoryView{ID: h.ID, Day: day, Time: h.Date.Format("15:04"), Name: h.Name, Labels: h.Labels, Copies: h.Copies, Printer: h.Printer,
+			Speed: h.Speed, Darkness: h.Darkness, Separator: string(h.Separator)})
 	}
 	return out
 }
@@ -1216,18 +1231,60 @@ func sameDay(a, b time.Time) bool {
 }
 
 func (a *App) Reprint(id string) Result {
+	return a.ReprintWith(id, ReprintOptions{Speed: -1, Darkness: -1})
+}
+
+// ReprintOptions muda uma reimpressão. Speed e Darkness: -1 mantém como saiu da primeira vez,
+// 0 deixa valer o da impressora. Separator vazio mantém.
+type ReprintOptions struct {
+	Speed     int    `json:"speed"`
+	Darkness  int    `json:"darkness"`
+	Separator string `json:"separator"`
+}
+
+// ReprintWith reimprime do histórico, com outra velocidade, densidade ou separador.
+func (a *App) ReprintWith(id string, o ReprintOptions) Result {
 	h, found := a.store.Find(id)
 	if !found {
 		return fail("impressão não encontrada no histórico")
 	}
-	data, err := a.store.JobData(id)
+	raw, err := a.store.JobData(id)
 	if err != nil {
 		return fail("o conteúdo dessa impressão não está mais salvo")
 	}
-	if err := a.send(h.Name, data, h.Labels, h.Copies); err != nil {
+	data := string(raw)
+	sep := h.Separator
+	if o.Separator != "" && zpl.SeparatorMode(o.Separator) != h.Separator {
+		sep = zpl.SeparatorMode(o.Separator)
+		data = changeSeparators(data, sep)
+	}
+	data = zpl.SetSpeedDarkness(data, o.Speed, o.Darkness)
+	if err := a.sendJob(h.Name, []byte(data), h.Labels, h.Copies, sep); err != nil {
 		return fail("%v", err)
 	}
 	return ok("%s reimpresso em %s.", h.Name, a.currentPrinter())
+}
+
+// changeSeparators tira os separadores de um trabalho pronto e põe os do modo escolhido.
+func changeSeparators(data string, sep zpl.SeparatorMode) string {
+	doc := zpl.Parse(data)
+	var labels []zpl.Label
+	for _, l := range doc.Labels {
+		if l.IsSeparator || strings.Contains(l.Raw, ">>> PROXIMO <<<") {
+			continue
+		}
+		labels = append(labels, l)
+	}
+	var b strings.Builder
+	if strings.TrimSpace(doc.Preamble) != "" {
+		b.WriteString(doc.Preamble)
+		b.WriteString("\n")
+	}
+	for _, it := range zpl.BuildJob(labels, zpl.JobOptions{Separator: sep, RemoveExisting: true}) {
+		b.WriteString(it.Raw)
+		b.WriteString("\n")
+	}
+	return b.String()
 }
 
 func (a *App) ClearHistory() { a.store.ClearHistory() }

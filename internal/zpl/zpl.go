@@ -180,6 +180,56 @@ type Adjust struct {
 	Size    *Size   `json:"size"`
 	UpMM    float64 `json:"upMM"`
 	RightMM float64 `json:"rightMM"`
+	// Speed é a velocidade em polegadas por segundo (0 = a que está na impressora).
+	Speed int `json:"speed"`
+	// Darkness é a densidade de 1 a 15, como no painel das térmicas (0 = a da impressora).
+	Darkness int `json:"darkness"`
+}
+
+// Comandos de velocidade e densidade, para trocar numa reimpressão.
+var (
+	speedRe    = regexp.MustCompile(`\^PR\d+(,\d+)*`)
+	darknessRe = regexp.MustCompile(`~SD\d+`)
+)
+
+// SpeedDarknessPrefix devolve ^PR (velocidade) e ~SD (densidade, 0-30 no ZPL) para pôr depois de ^XA.
+func SpeedDarknessPrefix(speed, darkness int) string {
+	var b strings.Builder
+	if speed > 0 {
+		fmt.Fprintf(&b, "^PR%d", clamp(speed, 1, 14))
+	}
+	if darkness > 0 {
+		fmt.Fprintf(&b, "~SD%02d", clamp(darkness*2, 0, 30))
+	}
+	return b.String()
+}
+
+// SetSpeedDarkness troca velocidade e densidade de um trabalho pronto. -1 mantém o que já está;
+// 0 tira o comando (volta a valer o da impressora).
+func SetSpeedDarkness(data string, speed, darkness int) string {
+	if speed >= 0 {
+		data = speedRe.ReplaceAllString(data, "")
+	}
+	if darkness >= 0 {
+		data = darknessRe.ReplaceAllString(data, "")
+	}
+	add := SpeedDarknessPrefix(max(speed, 0), max(darkness, 0))
+	if add == "" {
+		return data
+	}
+	return startRe.ReplaceAllLiteralString(data, "^XA"+add)
+}
+
+// SpeedDarknessOf lê velocidade e densidade (1-15) que um trabalho ZPL pede, 0 se não pede.
+func SpeedDarknessOf(data string) (speed, darkness int) {
+	if m := regexp.MustCompile(`\^PR(\d+)`).FindStringSubmatch(data); m != nil {
+		fmt.Sscan(m[1], &speed)
+	}
+	if m := regexp.MustCompile(`~SD(\d+)`).FindStringSubmatch(data); m != nil {
+		fmt.Sscan(m[1], &darkness)
+		darkness = (darkness + 1) / 2
+	}
+	return
 }
 
 // Prefix devolve os comandos colocados logo depois de cada ^XA.
@@ -191,6 +241,7 @@ func (a Adjust) Prefix() string {
 	}
 	lt := clamp(-Dots(a.UpMM), -120, 120)
 	fmt.Fprintf(&b, "^LT%d^LS%d", lt, -Dots(a.RightMM))
+	b.WriteString(SpeedDarknessPrefix(a.Speed, a.Darkness))
 	return b.String()
 }
 

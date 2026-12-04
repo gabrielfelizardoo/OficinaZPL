@@ -23,6 +23,24 @@ func convertLanguage(data []byte, lang store.PrinterLang) ([]byte, error) {
 		gap = 2
 	}
 	var out bytes.Buffer
+	// Velocidade e densidade pedidas no trabalho (^PR, ~SD) vão nos comandos da outra linguagem.
+	speed, dark := zpl.SpeedDarknessOf(string(data))
+	switch lang.Lang {
+	case "tspl":
+		if speed > 0 {
+			fmt.Fprintf(&out, "SPEED %d\r\n", speed)
+		}
+		if dark > 0 {
+			fmt.Fprintf(&out, "DENSITY %d\r\n", dark)
+		}
+	case "epl":
+		if speed > 0 {
+			fmt.Fprintf(&out, "\nS%d\n", min(speed, 6))
+		}
+		if dark > 0 {
+			fmt.Fprintf(&out, "\nD%d\n", dark)
+		}
+	}
 	for _, l := range doc.Labels {
 		img, err := render.Image(render.Request{Preamble: doc.Preamble, Raw: l.Raw, Label: l})
 		if err != nil {

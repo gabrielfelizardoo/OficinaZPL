@@ -23,6 +23,9 @@ type Settings struct {
 	RightMM   float64           `json:"rightMM"`
 	Separator zpl.SeparatorMode `json:"separator"`
 	PDF       pdf.Layout        `json:"pdf"`
+	// Velocidade (pol/s) e densidade (1-15) de impressão; 0 = o que está na impressora.
+	Speed    int `json:"speed"`
+	Darkness int `json:"darkness"`
 
 	// Impressoras de rede cadastradas (IP + porta, normalmente 9100).
 	NetPrinters []NetPrinter `json:"netPrinters"`
@@ -93,7 +96,7 @@ func (s Settings) Size() *zpl.Size {
 
 // Adjust monta os ajustes aplicados às etiquetas.
 func (s Settings) Adjust() zpl.Adjust {
-	return zpl.Adjust{Size: s.Size(), UpMM: s.UpMM, RightMM: s.RightMM}
+	return zpl.Adjust{Size: s.Size(), UpMM: s.UpMM, RightMM: s.RightMM, Speed: s.Speed, Darkness: s.Darkness}
 }
 
 func defaults() Settings {
@@ -110,6 +113,10 @@ type HistoryItem struct {
 	Labels  int       `json:"labels"`
 	Copies  int       `json:"copies"`
 	Printer string    `json:"printer"`
+	// Como saiu: velocidade, densidade (0 = a da impressora) e separador.
+	Speed     int               `json:"speed,omitempty"`
+	Darkness  int               `json:"darkness,omitempty"`
+	Separator zpl.SeparatorMode `json:"separator,omitempty"`
 }
 
 // Store lê e grava os dados em disco.

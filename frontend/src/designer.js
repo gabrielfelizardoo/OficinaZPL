@@ -14,6 +14,8 @@ const SYMBOLOGIES = [
 const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa', imagem: 'Imagem' };
 const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
 
+import { icon } from './icons.js';
+
 export function initDesigner(h) {
   const { $, esc, toast, showResult, openModal, closeModal, busy, confirmPrint, paintPrintButton, printerName } = h;
 
@@ -168,28 +170,57 @@ export function initDesigner(h) {
     extra.delete(box.dataset.id);
     selectedId = box.dataset.id;
     const e = sel();
-    drag = { id: e.id, sx: ev.clientX, sy: ev.clientY, ex: e.x, ey: e.y, el: box, bl: parseFloat(box.style.left), bt: parseFloat(box.style.top), moved: false };
+    const b = boxes.find((x) => x.id === e.id) || { x: e.x, y: e.y, w: 0, h: 0 };
+    drag = { id: e.id, sx: ev.clientX, sy: ev.clientY, ex: e.x, ey: e.y, el: box, bl: parseFloat(box.style.left), bt: parseFloat(box.style.top), moved: false,
+      ox: b.x - e.x, oy: b.y - e.y, bw: b.w, bh: b.h };
     box.setPointerCapture(ev.pointerId);
     drawOverlay();
     drag.el = document.querySelector(`.dz-box[data-id="${e.id}"]`);
     drag.el.setPointerCapture(ev.pointerId);
     renderProps();
   });
+  // Ímã: perto da borda ou do centro da etiqueta, o elemento encaixa e aparece uma guia.
+  // Alt solta o ímã para posicionar livremente.
+  function snapTo(pos, size, total) {
+    const tol = 6 / scale; // 6 px na tela, em mm
+    const spots = [[0, pos], [total / 2, pos + size / 2], [total, pos + size]];
+    for (const [line, at] of spots) if (Math.abs(at - line) <= tol) return { pos: pos + (line - at), line };
+    return { pos, line: null };
+  }
+  function drawGuides(gx, gy) {
+    const ov = $('#dz-overlay');
+    ov.querySelectorAll('.dz-guide').forEach((g) => g.remove());
+    if (gx !== null) ov.insertAdjacentHTML('beforeend', `<div class="dz-guide v" style="left:${gx * scale}px"></div>`);
+    if (gy !== null) ov.insertAdjacentHTML('beforeend', `<div class="dz-guide h" style="top:${gy * scale}px"></div>`);
+  }
   $('#dz-overlay').addEventListener('pointermove', (ev) => {
     if (!drag) return;
     const dx = (ev.clientX - drag.sx) / scale, dy = (ev.clientY - drag.sy) / scale;
     const e = sel();
-    e.x = Math.max(0, r1(drag.ex + dx));
-    e.y = Math.max(0, r1(drag.ey + dy));
+    let bx = drag.ex + dx + drag.ox, by = drag.ey + dy + drag.oy;
+    let gx = null, gy = null;
+    if (!ev.altKey && drag.bw > 0) {
+      const sx = snapTo(bx, drag.bw, design.widthMM), sy = snapTo(by, drag.bh, design.heightMM);
+      bx = sx.pos; gx = sx.line; by = sy.pos; gy = sy.line;
+    }
+    e.x = Math.max(0, r1(bx - drag.ox));
+    e.y = Math.max(0, r1(by - drag.oy));
     drag.el.style.left = drag.bl + (e.x - drag.ex) * scale + 'px';
     drag.el.style.top = drag.bt + (e.y - drag.ey) * scale + 'px';
     drag.moved = true;
+    drawGuides(gx, gy);
     syncXY();
   });
-  $('#dz-overlay').addEventListener('pointerup', () => {
+  // Fim do arrasto, inclusive quando o sistema cancela o gesto ou a janela perde o foco.
+  function endDrag() {
     if (drag && drag.moved) scheduleRender(0);
     drag = null;
-  });
+    drawGuides(null, null);
+  }
+  $('#dz-overlay').addEventListener('pointerup', endDrag);
+  $('#dz-overlay').addEventListener('pointercancel', endDrag);
+  $('#dz-overlay').addEventListener('lostpointercapture', () => { if (drag) endDrag(); });
+  window.addEventListener('blur', () => { if (drag) endDrag(); });
   $('#dz-stage').addEventListener('pointerdown', (ev) => {
     if (ev.target.closest('.dz-box')) return;
     selectedId = null;
@@ -206,6 +237,8 @@ export function initDesigner(h) {
     if (mod && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); stepUndo(!ev.shiftKey); return; }
     if (mod && (ev.key === 'y' || ev.key === 'Y')) { ev.preventDefault(); stepUndo(false); return; }
     if (!selectedId) return;
+    if (ev.key === 'Escape') { selectedId = null; extra.clear(); drawOverlay(); renderProps(); return; }
+    if (mod && (ev.key === 'd' || ev.key === 'D')) { ev.preventDefault(); duplicateSelected(); return; }
     const e = sel();
     const step = ev.shiftKey ? 5 : ev.altKey ? 0.1 : 0.5;
     const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
@@ -270,8 +303,8 @@ export function initDesigner(h) {
 
   // ---------- alinhar ----------
   const ALIGNS = [
-    ['left', '⇤', 'Alinhar à esquerda'], ['hcenter', '↔', 'Centralizar na horizontal'], ['right', '⇥', 'Alinhar à direita'],
-    ['top', '⤒', 'Alinhar em cima'], ['vcenter', '↕', 'Centralizar na vertical'], ['bottom', '⤓', 'Alinhar embaixo'],
+    ['left', icon('al-left'), 'Alinhar à esquerda'], ['hcenter', icon('al-hcenter'), 'Centralizar na horizontal'], ['right', icon('al-right'), 'Alinhar à direita'],
+    ['top', icon('al-top'), 'Alinhar em cima'], ['vcenter', icon('al-vcenter'), 'Centralizar na vertical'], ['bottom', icon('al-bottom'), 'Alinhar embaixo'],
   ];
   // Usa a área desenhada de cada elemento (o que aparece na prévia), não só o ponto X/Y.
   // Um elemento: alinha na etiqueta. Vários: alinha entre eles.
@@ -315,11 +348,15 @@ export function initDesigner(h) {
     const p = $('#dz-props');
     const e = sel();
     if (!e) {
-      p.innerHTML = `<h4>Valores de teste</h4>
+      p.innerHTML = `<h4>Elementos</h4>${elementList()}
+        <h4>Valores de teste</h4>
         <p class="hint">A prévia usa estes valores. Na hora de imprimir você confirma ou troca.</p>
         ${info.custom.length ? info.custom.map((v) => `<label>{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
         ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
-        <p class="hint">Clique num elemento da etiqueta para editar.</p>`;
+        `;
+      p.querySelectorAll('[data-pick]').forEach((b) => {
+        b.onclick = () => { selectedId = b.dataset.pick; extra.clear(); drawOverlay(); renderProps(); };
+      });
       p.querySelectorAll('[data-var]').forEach((i) => {
         i.value = test.vars[i.dataset.var] || '';
         i.oninput = () => { test.vars[i.dataset.var] = i.value; scheduleRender(); };
@@ -395,13 +432,29 @@ export function initDesigner(h) {
     const imgBtn = p.querySelector('[data-act=img]');
     if (imgBtn) imgBtn.onclick = () => pickImage(e);
     p.querySelector('[data-act=del]').onclick = removeSelected;
-    p.querySelector('[data-act=dup]').onclick = () => {
-      const c = { ...e, id: newId(), x: e.x + 2, y: e.y + 2 };
-      design.elements.push(c);
-      selectedId = c.id;
-      renderProps();
-      scheduleRender(0);
+    p.querySelector('[data-act=dup]').onclick = duplicateSelected;
+  }
+  function duplicateSelected() {
+    const e = sel();
+    if (!e) return;
+    const c = { ...e, id: newId(), x: r1(e.x + 2), y: r1(e.y + 2) };
+    design.elements.push(c);
+    selectedId = c.id;
+    extra.clear();
+    renderProps();
+    scheduleRender(0);
+  }
+
+  // Lista dos elementos: escolher pelo nome, inclusive os que estão por baixo de outros,
+  // e pelo teclado (Tab até a lista, Enter escolhe, setas movem).
+  function elementList() {
+    if (!design.elements.length) return '<p class="muted small">A etiqueta está vazia. Use “Adicionar”, ao lado.</p>';
+    const label = (e) => {
+      const t = (e.text || '').replace(/\s+/g, ' ').trim();
+      return t && ['texto', 'codigo', 'qr'].includes(e.type) ? `${TYPE_NAMES[e.type]}: ${t.length > 22 ? t.slice(0, 21) + '…' : t}` : TYPE_NAMES[e.type];
     };
+    return `<ol class="dz-layers">${design.elements.map((e, i) =>
+      `<li><button type="button" data-pick="${e.id}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
   }
 
   // Lê a imagem escolhida e reduz para no máximo 1000 px (o desenho fica leve).

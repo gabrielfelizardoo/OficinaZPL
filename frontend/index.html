@@ -17,7 +17,10 @@
                 <rect x="4" y="12" width="16" height="7" rx="2" fill="#23262e"/>
                 <rect x="7" y="13.4" width="10" height="1.3" rx=".6" fill="#ff7a3c"/>
             </svg>
-            OficinaZPL
+            <div class="brand-text">
+                <span class="brand-name">OficinaZPL</span>
+                <span id="app-version" class="brand-version"></span>
+            </div>
         </div>
         <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="arquivos" role="tab" aria-selected="true">Arquivos</button>
@@ -228,19 +231,19 @@
                         <h3>Atualizações</h3>
                         <p id="cfg-upd-version" class="small muted"></p>
                         <label class="check-row"><input type="checkbox" id="cfg-upd-on" checked> Procurar versões novas ao abrir</label>
-                        <div class="btn-row"><button id="cfg-upd-check">Procurar agora</button></div>
-                        <p id="cfg-upd-status" class="small muted"></p>
                         <p class="hint">Cada versão é assinada: o app só instala o que veio da OficinaZPL. Nenhum dado seu ou das etiquetas é enviado. A atualização nunca acontece no meio de uma impressão.</p>
+                        <p id="cfg-upd-status" class="small muted"></p>
+                        <div class="btn-row"><button id="cfg-upd-check">Procurar agora</button></div>
                     </div>
                     <div class="card-box">
                         <h3>Cópia de segurança</h3>
                         <p class="hint">A biblioteca é copiada sozinha uma vez por dia e as cópias dos últimos 30 dias ficam guardadas. Se o arquivo se estragar (queda de energia, disco cheio), o app recupera da cópia mais recente ao abrir.</p>
                         <p id="cfg-bkp-info" class="small muted"></p>
-                        <div class="btn-row">
-                            <button id="cfg-bkp-restore">Restaurar uma cópia…</button>
-                            <button id="cfg-bkp-open" class="ghost">Abrir pasta das cópias</button>
-                        </div>
                         <p class="hint">Para não perder nada se o computador quebrar, use também "Exportar…" na Biblioteca e guarde o arquivo num pen drive ou na nuvem.</p>
+                        <div class="btn-row">
+                            <button id="cfg-bkp-open" class="ghost">Abrir pasta das cópias</button>
+                            <button id="cfg-bkp-restore">Restaurar uma cópia…</button>
+                        </div>
                     </div>
                     <div class="card-box">
                         <h3>Idioma</h3>
@@ -281,6 +284,22 @@
                 <label>Colunas<input id="custom-c" type="number" min="1" max="4" step="1"/></label>
             </div>
             <p class="hint" id="preset-hint"></p>
+            <div class="row">
+                <label>Velocidade
+                    <select id="speed">
+                        <option value="0">Da impressora</option>
+                        <option value="2">2 pol/s (mais lenta)</option>
+                        <option value="3">3 pol/s</option>
+                        <option value="4">4 pol/s</option>
+                        <option value="5">5 pol/s</option>
+                        <option value="6">6 pol/s (mais rápida)</option>
+                    </select>
+                </label>
+                <label>Densidade
+                    <select id="darkness"><option value="0">Da impressora</option></select>
+                </label>
+            </div>
+            <p class="hint">Densidade mais alta escurece o preto (códigos de barras mais fáceis de ler). Velocidade mais baixa ajuda em detalhes pequenos.</p>
 
             <h3>Ajuste de posição</h3>
             <div class="stepper">

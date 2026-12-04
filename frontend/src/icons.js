@@ -13,6 +13,13 @@ const P = {
   travado: '<rect x="3.5" y="7" width="9" height="6.5" rx="1"/><path d="M5.5 7V5a2.5 2.5 0 0 1 5 0v2"/>',
   atualizar: '<path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5v3h-3"/>',
   fechar: '<path d="M4 4l8 8M12 4l-8 8"/>',
+  // alinhar: a barra é a referência, os retângulos são os elementos
+  'al-left': '<path d="M2.5 2v12"/><rect x="4.5" y="4" width="8" height="3" rx=".5"/><rect x="4.5" y="9" width="5" height="3" rx=".5"/>',
+  'al-hcenter': '<path d="M8 2v12"/><rect x="3" y="4" width="10" height="3" rx=".5"/><rect x="4.5" y="9" width="7" height="3" rx=".5"/>',
+  'al-right': '<path d="M13.5 2v12"/><rect x="3.5" y="4" width="8" height="3" rx=".5"/><rect x="6.5" y="9" width="5" height="3" rx=".5"/>',
+  'al-top': '<path d="M2 2.5h12"/><rect x="4" y="4.5" width="3" height="8" rx=".5"/><rect x="9" y="4.5" width="3" height="5" rx=".5"/>',
+  'al-vcenter': '<path d="M2 8h12"/><rect x="4" y="3" width="3" height="10" rx=".5"/><rect x="9" y="4.5" width="3" height="7" rx=".5"/>',
+  'al-bottom': '<path d="M2 13.5h12"/><rect x="4" y="3.5" width="3" height="8" rx=".5"/><rect x="9" y="6.5" width="3" height="5" rx=".5"/>',
 };
 
 export function icon(name) {

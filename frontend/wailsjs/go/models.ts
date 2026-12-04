@@ -288,6 +288,9 @@ export namespace main {
 	    labels: number;
 	    copies: number;
 	    printer: string;
+	    speed: number;
+	    darkness: number;
+	    separator: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new HistoryView(source);
@@ -302,6 +305,9 @@ export namespace main {
 	        this.labels = source["labels"];
 	        this.copies = source["copies"];
 	        this.printer = source["printer"];
+	        this.speed = source["speed"];
+	        this.darkness = source["darkness"];
+	        this.separator = source["separator"];
 	    }
 	}
 	export class ImageLabelsRequest {
@@ -465,6 +471,22 @@ export namespace main {
 		    }
 		    return a;
 		}
+	}
+	export class ReprintOptions {
+	    speed: number;
+	    darkness: number;
+	    separator: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new ReprintOptions(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.speed = source["speed"];
+	        this.darkness = source["darkness"];
+	        this.separator = source["separator"];
+	    }
 	}
 	export class Result {
 	    ok: boolean;
@@ -770,6 +792,8 @@ export namespace store {
 	    rightMM: number;
 	    separator: string;
 	    pdf: pdf.Layout;
+	    speed: number;
+	    darkness: number;
 	    netPrinters: NetPrinter[];
 	    languages: Record<string, PrinterLang>;
 	    watchEnabled: boolean;
@@ -798,6 +822,8 @@ export namespace store {
 	        this.rightMM = source["rightMM"];
 	        this.separator = source["separator"];
 	        this.pdf = this.convertValues(source["pdf"], pdf.Layout);
+	        this.speed = source["speed"];
+	        this.darkness = source["darkness"];
 	        this.netPrinters = this.convertValues(source["netPrinters"], NetPrinter);
 	        this.languages = this.convertValues(source["languages"], PrinterLang, true);
 	        this.watchEnabled = source["watchEnabled"];

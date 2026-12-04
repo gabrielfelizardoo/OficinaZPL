@@ -134,14 +134,17 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .chip.active, .chip.active:hover { background: var(--accent); border-color: var(--accent); color: #fff; }
 .lib-layout { display: flex; gap: 16px; align-items: flex-start; }
 .grid.lib { flex: 1; padding: 0; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); }
-.lib-card { cursor: default; }
-.lib-card .name { font-weight: 600; margin-top: 6px; font-size: 13px; }
+/* O cartão ocupa a altura da linha; quantidade e "Adicionar" ficam sempre no rodapé. */
+.lib-card { cursor: default; display: flex; flex-direction: column; }
+.lib-card .name-row { display: flex; align-items: flex-start; gap: 4px; margin-top: 6px; }
+.lib-card .name { flex: 1; min-width: 0; font-weight: 600; font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; }
+.lib-card .card-tools { display: flex; flex-shrink: 0; margin: -3px -4px 0 0; }
+.lib-card .card-tools button { padding: 3px 5px; }
 .lib-card .tags { margin-top: 4px; display: flex; gap: 4px; flex-wrap: wrap; }
-.lib-card .actions { display: flex; gap: 4px; margin-top: 8px; align-items: center; min-width: 0; }
+.lib-card .actions { display: flex; gap: 6px; margin-top: auto; padding-top: 10px; align-items: center; min-width: 0; }
 .lib-card .actions input { width: 64px; flex: 0 0 auto; }
 .lib-card .actions .soft { flex: 1 1 auto; min-width: 0; padding-left: 8px; padding-right: 8px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lib-card .actions .grow { display: none; }
-.lib-card .actions .ghost { flex: 0 0 auto; padding: 4px 6px; }
+
 .queue { width: 280px; flex-shrink: 0; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; position: sticky; top: 0; }
 .queue h3 { margin: 0 0 10px; font-size: 14px; }
 .queue-list { display: flex; flex-direction: column; gap: 6px; margin-bottom: 10px; max-height: 50vh; overflow: auto; }
@@ -293,8 +296,10 @@ button.big { font-size: 22px; padding: 6px 18px; min-width: 52px; }
 body.station-full .topbar, body.station-full .side { display: none; }
 
 /* Configurações */
-.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: start; }
-.card-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+/* Cartões de uma mesma linha com a mesma altura; o botão de ação de cada um fica no rodapé. */
+.config-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; align-items: stretch; }
+.card-box { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; display: flex; flex-direction: column; }
+.card-box > .btn-row:last-child { margin-top: auto; padding-top: 10px; }
 .card-box h3 { margin: 0 0 6px; font-size: 15px; }
 .card-box label { display: block; font-size: 12px; color: var(--muted); margin-top: 10px; }
 .card-box select, .card-box input:not([type=checkbox]) { width: 100%; margin-top: 4px; }
@@ -336,3 +341,24 @@ button.icon > .ico, button[aria-label] > .ico { margin-right: 0; }
 .locked .lock .ico { width: 13px; height: 13px; vertical-align: -2px; margin-right: 2px; }
 /* Palavra sozinha no fim de uma dica: o navegador equilibra as linhas */
 p, .hint, .empty, .muted { text-wrap: pretty; }
+
+/* Cabeçalho: versão embaixo do nome */
+.brand-text { display: flex; flex-direction: column; line-height: 1.05; }
+.brand-name { font-weight: 700; font-size: 16px; }
+.brand-version { font-size: 11px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+
+/* Histórico: a linha toda abre a reimpressão */
+.hist-row[data-row] { cursor: pointer; }
+.hist-row[data-row]:hover { border-color: var(--accent-line); background: #fffaf6; }
+.reprint-opts { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; margin-top: 14px; }
+.reprint-opts label:last-child { grid-column: 1 / -1; }
+
+/* Criador: guias do ímã e lista de elementos */
+.dz-guide { position: absolute; pointer-events: none; z-index: 2; }
+.dz-guide.v { top: 0; bottom: 0; width: 0; border-left: 1px dashed var(--accent); }
+.dz-guide.h { left: 0; right: 0; height: 0; border-top: 1px dashed var(--accent); }
+.dz-layers { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 220px; overflow: auto; }
+.dz-layers button { width: 100%; text-align: left; background: transparent; border-color: transparent; padding: 4px 6px; font-size: 13px; display: flex; gap: 8px; align-items: center; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.dz-layers button:hover { background: var(--accent-soft); border-color: transparent; }
+.dz-num { flex-shrink: 0; min-width: 18px; height: 16px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
+.icon-btn .ico { margin-right: 0; }
