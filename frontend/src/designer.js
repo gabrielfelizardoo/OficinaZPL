@@ -107,7 +107,9 @@ export function initDesigner(h) {
   async function doRender() {
     const mySeq = ++renderSeq;
     const wrap = $('.dz-stage-wrap');
-    scale = Math.max(3, Math.min((wrap.clientWidth - 30) / design.widthMM, 460 / design.heightMM, 16));
+    // largura útil = a área menos o espaçamento interno real (antes sobrava uma barra de rolagem)
+    const pad = parseFloat(getComputedStyle(wrap).paddingLeft) + parseFloat(getComputedStyle(wrap).paddingRight);
+    scale = Math.max(3, Math.min((wrap.clientWidth - pad - 4) / design.widthMM, 460 / design.heightMM, 16));
     const stage = $('#dz-stage');
     refreshTarget();
     stage.style.width = design.widthMM * scale + 'px';

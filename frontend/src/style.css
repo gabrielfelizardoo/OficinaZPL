@@ -40,15 +40,17 @@ button.icon { padding: 4px 8px; }
 input[type=number] { width: 80px; }
 
 /* Topo */
-.topbar { display: flex; align-items: center; gap: 18px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); }
+.topbar { display: flex; align-items: center; gap: 16px; padding: 10px 16px; background: var(--panel); border-bottom: 1px solid var(--line); min-width: 0; }
 .brand { font-weight: 700; font-size: 16px; white-space: nowrap; }
 .brand-mark { color: var(--accent); }
-.tabs { display: flex; gap: 4px; background: #eef0f3; padding: 3px; border-radius: 9px; }
-.tab { border: none; background: transparent; padding: 6px 14px; border-radius: 7px; }
+.tabs { display: flex; gap: 4px; background: #eef0f3; padding: 3px; border-radius: 9px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { border: none; background: transparent; padding: 6px 14px; border-radius: 7px; white-space: nowrap; }
 .tab.active { background: var(--panel); box-shadow: 0 1px 2px rgba(0,0,0,.08); font-weight: 600; }
-.printer { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-.printer label { color: var(--muted); }
-.printer select { max-width: 240px; }
+.printer { margin-left: auto; display: flex; align-items: center; gap: 6px; min-width: 0; }
+.printer label { color: var(--muted); white-space: nowrap; }
+.printer select { max-width: 240px; min-width: 120px; text-overflow: ellipsis; }
+.printer button { flex-shrink: 0; }
 
 /* Corpo */
 .update-bar { display: flex; align-items: center; gap: 12px; padding: 8px 16px; background: var(--accent-soft); border-bottom: 1px solid #c9dafc; font-weight: 600; }
@@ -56,6 +58,9 @@ input[type=number] { width: 80px; }
 .layout { flex: 1; display: flex; min-height: 0; }
 .content { flex: 1; overflow: auto; padding: 16px; min-width: 0; }
 .side { width: 290px; flex-shrink: 0; overflow: auto; padding: 14px 16px; background: var(--panel); border-left: 1px solid var(--line); }
+/* Os ajustes de impressão só aparecem onde se imprime com eles: Arquivos, Biblioteca e Estação.
+   O Criador tem o próprio tamanho; Histórico e Configurações não imprimem. */
+body[data-tab="criador"] .side, body[data-tab="historico"] .side, body[data-tab="config"] .side { display: none; }
 .side h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); margin: 18px 0 8px; }
 .side h3:first-child { margin-top: 0; }
 .side label { display: block; font-size: 12px; color: var(--muted); }
@@ -203,7 +208,7 @@ textarea { resize: vertical; min-height: 2.4em; line-height: 1.35; font: inherit
 /* Criador */
 .inline { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 .inline input[type=number] { width: 68px; }
-.dz-layout { display: grid; grid-template-columns: 170px 1fr 270px; gap: 14px; align-items: start; }
+.dz-layout { display: grid; grid-template-columns: 170px minmax(0, 1fr) 270px; gap: 14px; align-items: start; }
 .dz-tools { display: flex; flex-direction: column; gap: 6px; }
 .dz-tools button { text-align: left; }
 .dz-tools h3, .dz-tools h4, .dz-props h4 { margin: 10px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
@@ -288,3 +293,13 @@ body.station-full .topbar, body.station-full .side { display: none; }
 .srv-info { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
 .srv-info img { width: 120px; height: 120px; border: 1px solid var(--line); border-radius: 8px; }
 .srv-info code { font-size: 14px; }
+
+/* Janelas estreitas (a mínima é 940 x 600): nada pode empurrar a tela para o lado. */
+@media (max-width: 1080px) {
+  .topbar { gap: 12px; }
+  .tab { padding: 6px 10px; }
+  .printer label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .printer select { max-width: 170px; }
+  .side { width: 250px; }
+  .dz-layout { grid-template-columns: 150px minmax(0, 1fr) 240px; gap: 12px; }
+}

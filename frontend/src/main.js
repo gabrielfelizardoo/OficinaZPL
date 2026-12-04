@@ -119,6 +119,7 @@ let libTag = '';
 // ---------- abas ----------
 let designer = null;
 function switchTab(name) {
+  document.body.dataset.tab = name;
   document.querySelectorAll('.tab').forEach((x) => x.classList.toggle('active', x.dataset.tab === name));
   document.querySelectorAll('.pane').forEach((p) => p.classList.toggle('active', p.id === 'tab-' + name));
   $('#actionbar').classList.toggle('hidden', name !== 'arquivos' || files.length === 0);
