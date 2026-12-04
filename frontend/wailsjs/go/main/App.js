@@ -150,6 +150,10 @@ export function PendingPDFs() {
   return window['go']['main']['App']['PendingPDFs']();
 }
 
+export function PlanPrint(arg1, arg2) {
+  return window['go']['main']['App']['PlanPrint'](arg1, arg2);
+}
+
 export function PreviewEdit(arg1, arg2) {
   return window['go']['main']['App']['PreviewEdit'](arg1, arg2);
 }

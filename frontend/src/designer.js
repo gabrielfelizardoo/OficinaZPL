@@ -15,7 +15,7 @@ const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code',
 const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
 
 export function initDesigner(h) {
-  const { $, esc, toast, showResult, openModal, closeModal, busy } = h;
+  const { $, esc, toast, showResult, openModal, closeModal, busy, confirmPrint, paintPrintButton, printerName } = h;
 
   const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
   let design = blank();
@@ -39,11 +39,20 @@ export function initDesigner(h) {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(doRender, delay);
   }
+  function designPlan(qty = Math.max(1, parseInt($('#dz-qty').value) || 1)) {
+    const cols = design.columns || 1;
+    const roll = `${String(design.widthMM).replace('.', ',')} x ${String(design.heightMM).replace('.', ',')} mm` + (cols > 1 ? ` (${cols} colunas)` : '');
+    return { count: design.elements.length ? qty : 0, unit: 'etiqueta', printer: printerName(), roll, warnings: [], separators: 0 };
+  }
+  function refreshTarget() { paintPrintButton($('#dz-print'), $('#dz-target'), designPlan()); }
+  $('#dz-qty').addEventListener('input', refreshTarget);
+
   async function doRender() {
     const mySeq = ++renderSeq;
     const wrap = $('.dz-stage-wrap');
     scale = Math.max(3, Math.min((wrap.clientWidth - 30) / design.widthMM, 460 / design.heightMM, 16));
     const stage = $('#dz-stage');
+    refreshTarget();
     stage.style.width = design.widthMM * scale + 'px';
     stage.style.height = design.heightMM * scale + 'px';
     try {
@@ -451,7 +460,7 @@ export function initDesigner(h) {
           ${info.usesSeq ? `<div class="row2"><label>Número inicial<input id="pv-seq" type="number" min="0"></label><label>Dígitos (ex.: 3 = 001)<input id="pv-dig" type="number" min="0" max="12"></label></div>
           <p class="hint" id="pv-seq-hint"></p>` : ''}
         </div>
-        <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small');
+        <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small', () => resolve(null));
       box.querySelectorAll('[data-var]').forEach((i) => { i.value = test.vars[i.dataset.var] || ''; });
       if (info.usesSeq) {
         const start = editing.lastSeq ? editing.lastSeq + 1 : test.seqStart;
@@ -467,7 +476,7 @@ export function initDesigner(h) {
         box.querySelectorAll('input').forEach((i) => i.addEventListener('input', hint));
         hint();
       }
-      box.querySelector('[data-a=c]').onclick = () => { closeModal(); resolve(null); };
+      box.querySelector('[data-a=c]').onclick = () => { resolve(null); closeModal(); };
       box.querySelector('[data-a=ok]').onclick = () => {
         const vars = {};
         box.querySelectorAll('[data-var]').forEach((i) => { vars[i.dataset.var] = i.value; test.vars[i.dataset.var] = i.value; });
@@ -478,19 +487,22 @@ export function initDesigner(h) {
           vals: { vars, seqStart: info.usesSeq ? parseInt(box.querySelector('#pv-seq').value) || 0 : 1, seqDigits: info.usesSeq ? parseInt(box.querySelector('#pv-dig').value) || 0 : 0 },
         };
         $('#dz-qty').value = out.qty;
-        closeModal();
+        refreshTarget();
         resolve(out);
+        closeModal();
       };
     });
   }
 
-  async function runOutput(btn, title, okLabel, fn) {
+  async function runOutput(btn, title, okLabel, fn, printing = false) {
     if (!design.elements.length) { toast('A etiqueta está vazia.', 'error'); return; }
     const v = await askValues(title, okLabel);
     if (!v) return;
+    if (printing && !(await confirmPrint(designPlan(v.qty)))) return;
     await busy(btn, () => fn(design, v.qty, v.vals));
+    refreshTarget();
   }
-  $('#dz-print').onclick = (e) => runOutput(e.target, 'Imprimir', 'Imprimir', App.PrintDesign);
+  $('#dz-print').onclick = (e) => runOutput(e.currentTarget, 'Imprimir', 'Imprimir', App.PrintDesign, true);
   $('#dz-pdf').onclick = (e) => runOutput(e.target, 'Exportar PDF', 'Gerar PDF', App.DesignPDF);
   $('#dz-zpl').onclick = (e) => runOutput(e.target, 'Salvar ZPL', 'Salvar', App.DesignZPL);
 
@@ -552,5 +564,6 @@ export function initDesigner(h) {
   return {
     show() { scheduleRender(0); },
     load,
+    refreshTarget,
   };
 }

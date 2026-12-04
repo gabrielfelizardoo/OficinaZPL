@@ -364,6 +364,32 @@ type part struct {
 	name     string
 	preamble string
 	items    []zpl.JobItem
+	// Tamanho do rolo em que este arquivo sai (0 quando nem o arquivo nem o painel dizem).
+	widthMM, heightMM float64
+	cols              int
+	// Tamanho que o próprio arquivo declara (^PW/^LL), para achar rolos misturados.
+	declW, declH float64
+}
+
+// partSize é o tamanho de um arquivo na impressão: o do painel, se escolhido; senão o que a
+// primeira etiqueta de verdade declara.
+func partSize(labels []zpl.Label, adj zpl.Adjust) (float64, float64) {
+	if adj.Size != nil {
+		return adj.Size.WidthMM, adj.Size.HeightMM
+	}
+	for _, l := range labels {
+		if !l.IsSeparator && l.WidthDots > 0 && l.HeightDots > 0 {
+			return l.LabelSizeMM()
+		}
+	}
+	return 0, 0
+}
+
+func partCols(adj zpl.Adjust) int {
+	if adj.Size != nil && adj.Size.Columns > 1 {
+		return adj.Size.Columns
+	}
+	return 1
 }
 
 func (a *App) buildParts(sel []Selection) ([]part, zpl.Adjust, error) {
@@ -381,8 +407,15 @@ func (a *App) buildParts(sel []Selection) ([]part, zpl.Adjust, error) {
 		if len(labels) == 0 {
 			continue
 		}
-		items := zpl.BuildJob(labels, zpl.JobOptions{Separator: sep, Adjust: adj})
-		parts = append(parts, part{name: f.Name, preamble: f.Doc.Preamble, items: items})
+		w, h := partSize(labels, adj)
+		dw, dh := partSize(labels, zpl.Adjust{})
+		partSep := sep
+		if zpl.IsShipping(w, h) {
+			partSep = zpl.SeparatorNone
+		}
+		items := zpl.BuildJob(labels, zpl.JobOptions{Separator: partSep, Adjust: adj})
+		parts = append(parts, part{name: f.Name, preamble: f.Doc.Preamble, items: items,
+			widthMM: w, heightMM: h, cols: partCols(adj), declW: dw, declH: dh})
 	}
 	if len(parts) == 0 {
 		return nil, adj, errors.New("selecione pelo menos uma etiqueta")
@@ -980,21 +1013,25 @@ func (a *App) composeQueue(queue []QueueItem) ([]string, zpl.Adjust, int, error)
 		}
 		adj.Size = &zpl.Size{WidthMM: pitch*float64(cols-1) + first.WidthMM, HeightMM: first.HeightMM, Columns: cols, PitchMM: pitch}
 	}
+	if adj.Size.Columns <= 1 && zpl.IsShipping(adj.Size.WidthMM, adj.Size.HeightMM) {
+		sep = zpl.SeparatorNone
+	}
 	return zpl.Compose(items, *adj.Size, sep), adj, units, nil
 }
 
 type QueueSummary struct {
-	Units int    `json:"units"`
-	Rows  int    `json:"rows"`
-	Error string `json:"error"`
+	Units int       `json:"units"`
+	Rows  int       `json:"rows"`
+	Error string    `json:"error"`
+	Plan  PrintPlan `json:"plan"`
 }
 
 func (a *App) QueueSummary(queue []QueueItem) QueueSummary {
 	rows, _, units, err := a.composeQueue(queue)
 	if err != nil {
-		return QueueSummary{Error: err.Error()}
+		return QueueSummary{Error: err.Error(), Plan: PrintPlan{Error: err.Error(), Printer: a.currentPrinter()}}
 	}
-	return QueueSummary{Units: units, Rows: len(rows)}
+	return QueueSummary{Units: units, Rows: len(rows), Plan: a.planQueue(queue)}
 }
 
 func rowsToItems(rows []string) []zpl.JobItem {

@@ -130,6 +130,18 @@ body.dragging .dropzone { border-color: var(--accent); background: var(--accent-
 .queue-actions button { flex: 1; padding: 6px 4px; }
 .empty { color: var(--muted); padding: 30px 10px; text-align: center; }
 
+/* Conferência antes de imprimir */
+.print-go { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.print-target { color: var(--muted); font-size: 12px; max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.print-target:empty { display: none; }
+.queue .print-go { width: 100%; margin-top: 10px; padding: 8px 10px; }
+.queue .print-target { max-width: none; margin-top: 6px; }
+.queue-done { margin-top: 10px; padding: 8px 10px; border-radius: 8px; background: #e7f4ec; color: #14532d; font-size: 12px; line-height: 1.4; }
+.print-facts { display: grid; grid-template-columns: max-content 1fr; gap: 6px 16px; margin: 0; }
+.print-facts dt { color: var(--muted); }
+.print-facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.print-warn { margin: 12px 0 0; padding: 8px 10px; border: 1px solid #f0c36d; background: #fff8e6; color: #6b4300; border-radius: 8px; line-height: 1.4; }
+
 /* Histórico */
 .hist-day { margin: 14px 0 6px; font-weight: 700; color: var(--muted); font-size: 12px; text-transform: uppercase; }
 .hist-row { display: flex; align-items: center; gap: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 9px; padding: 8px 12px; margin-bottom: 6px; }

@@ -199,6 +199,18 @@ func (a Adjust) Apply(raw string) string {
 	return startRe.ReplaceAllLiteralString(raw, "^XA"+a.Prefix())
 }
 
+// IsShipping diz se o tamanho é o de etiqueta de envio (10 x 15 cm, em pé ou deitada).
+// Etiqueta de envio é uma por pacote: separador entre elas só gasta etiqueta.
+func IsShipping(widthMM, heightMM float64) bool {
+	near := func(v, want float64) bool { return v >= want-5 && v <= want+5 }
+	return (near(widthMM, 100) && near(heightMM, 150)) || (near(widthMM, 150) && near(heightMM, 100))
+}
+
+// LabelSizeMM devolve o tamanho que a própria etiqueta declara (^PW/^LL), ou 0 se não declara.
+func (l Label) LabelSizeMM() (float64, float64) {
+	return float64(l.WidthDots) / DotsPerMM, float64(l.HeightDots) / DotsPerMM
+}
+
 // SeparatorMode define como separar produtos diferentes.
 type SeparatorMode string
 

@@ -69,12 +69,14 @@
                         <h3>Fila para imprimir</h3>
                         <div id="queue-list" class="queue-list"></div>
                         <div id="queue-summary" class="muted small"></div>
+                        <div id="queue-done" class="queue-done hidden" role="status"></div>
+                        <button id="queue-print" class="primary print-go" disabled>Imprimir</button>
+                        <div id="queue-target" class="print-target"></div>
                         <div class="queue-actions">
-                            <button id="queue-zpl">Salvar ZPL</button>
-                            <button id="queue-pdf">PDF</button>
-                            <button id="queue-print" class="primary">Imprimir</button>
+                            <button id="queue-pdf" disabled>PDF</button>
+                            <button id="queue-zpl" disabled>Salvar ZPL</button>
                         </div>
-                        <button id="queue-clear" class="ghost small">Limpar fila</button>
+                        <button id="queue-clear" class="ghost small" disabled>Limpar fila</button>
                     </aside>
                 </div>
             </section>
@@ -128,7 +130,8 @@
                     <button id="dz-save">Salvar na biblioteca…</button>
                     <button id="dz-zpl">Salvar ZPL</button>
                     <button id="dz-pdf">PDF</button>
-                    <button id="dz-print" class="primary">Imprimir</button>
+                    <span id="dz-target" class="print-target"></span>
+                    <button id="dz-print" class="primary print-go">Imprimir</button>
                 </div>
             </section>
 
@@ -285,7 +288,7 @@
                 <option value="branco">Etiqueta em branco</option>
                 <option value="texto">Etiqueta com o nome do próximo</option>
             </select>
-            <p class="hint">Quando o produto muda, entra uma etiqueta separadora. Os separadores que já vierem no arquivo são trocados.</p>
+            <p class="hint">Quando o produto muda, entra uma etiqueta separadora. Os separadores que já vierem no arquivo são trocados. Etiquetas de envio (10 x 15) nunca recebem separador: é uma por pacote.</p>
 
             <h3>PDF</h3>
             <select id="pdf-mode">
@@ -315,7 +318,8 @@
         <label class="inline">Cópias <input id="copies" type="number" min="1" max="999" value="1"/></label>
         <button id="act-zpl">Salvar ZPL</button>
         <button id="act-pdf">Exportar PDF</button>
-        <button id="act-print" class="primary">Imprimir</button>
+        <span id="act-target" class="print-target"></span>
+        <button id="act-print" class="primary print-go" disabled>Imprimir</button>
     </footer>
 
     <div id="toast" class="toast hidden"></div>

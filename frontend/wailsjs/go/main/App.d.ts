@@ -79,6 +79,8 @@ export function OpenSheet():Promise<main.SheetInfo>;
 
 export function PendingPDFs():Promise<Array<string>>;
 
+export function PlanPrint(arg1:Array<main.Selection>,arg2:number):Promise<main.PrintPlan>;
+
 export function PreviewEdit(arg1:string,arg2:Record<number, string>):Promise<string>;
 
 export function Print(arg1:Array<main.Selection>,arg2:number):Promise<main.Result>;

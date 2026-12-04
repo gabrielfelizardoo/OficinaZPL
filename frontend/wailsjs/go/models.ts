@@ -386,6 +386,30 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class PrintPlan {
+	    count: number;
+	    unit: string;
+	    separators: number;
+	    printer: string;
+	    roll: string;
+	    warnings: string[];
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new PrintPlan(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.count = source["count"];
+	        this.unit = source["unit"];
+	        this.separators = source["separators"];
+	        this.printer = source["printer"];
+	        this.roll = source["roll"];
+	        this.warnings = source["warnings"];
+	        this.error = source["error"];
+	    }
+	}
 	export class QueueItem {
 	    id: string;
 	    quantity: number;
@@ -410,6 +434,7 @@ export namespace main {
 	    units: number;
 	    rows: number;
 	    error: string;
+	    plan: PrintPlan;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueSummary(source);
@@ -420,7 +445,26 @@ export namespace main {
 	        this.units = source["units"];
 	        this.rows = source["rows"];
 	        this.error = source["error"];
+	        this.plan = this.convertValues(source["plan"], PrintPlan);
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Result {
 	    ok: boolean;

@@ -27,32 +27,84 @@ function showResult(r) {
   if (r && r.message) toast(r.message, r.ok ? 'ok' : 'error');
 }
 
-function openModal(html, cls = '') {
+// onDismiss roda quando o modal fecha sem resposta (Esc, clique fora, outro modal por cima),
+// para quem está esperando o diálogo não ficar esperando para sempre.
+let modalDismiss = null;
+function openModal(html, cls = '', onDismiss = null) {
+  const pending = modalDismiss;
+  modalDismiss = null;
+  if (pending) pending();
   const box = $('#modal-box');
   box.className = 'modal-box ' + cls;
   box.innerHTML = html;
   $('#modal').classList.remove('hidden');
+  modalDismiss = onDismiss;
   return box;
 }
 function closeModal() {
   $('#modal').classList.add('hidden');
   $('#modal-box').innerHTML = '';
+  const pending = modalDismiss;
+  modalDismiss = null;
+  if (pending) pending();
 }
 $('#modal').addEventListener('click', (e) => { if (e.target.id === 'modal') closeModal(); });
 document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closeModal(); });
 
-function confirmDialog(title, text, okLabel = 'Confirmar', danger = false) {
+function confirmDialog(title, text, okLabel = 'Confirmar', danger = false, bodyHTML = '') {
   return new Promise((resolve) => {
     const box = openModal(`
       <div class="modal-head"><h2>${esc(title)}</h2></div>
-      <div class="modal-body"><p>${esc(text)}</p></div>
+      <div class="modal-body">${bodyHTML || `<p>${esc(text)}</p>`}</div>
       <div class="modal-foot">
         <button data-a="no">Cancelar</button>
         <button data-a="yes" class="${danger ? 'danger-fill' : 'primary'}">${esc(okLabel)}</button>
-      </div>`, 'small');
-    box.querySelector('[data-a=no]').onclick = () => { closeModal(); resolve(false); };
-    box.querySelector('[data-a=yes]').onclick = () => { closeModal(); resolve(true); };
+      </div>`, 'small', () => resolve(false));
+    box.querySelector('[data-a=no]').onclick = () => { resolve(false); closeModal(); };
+    box.querySelector('[data-a=yes]').onclick = () => { resolve(true); closeModal(); };
+    box.querySelector('[data-a=yes]').focus();
   });
+}
+
+// ---------- conferência antes de imprimir ----------
+// Acima disso, ou com rolos misturados, ou repetindo a mesma impressão, o app pergunta antes.
+const BIG_JOB = 50;
+const plural = (n, one, many) => `${Number(n).toLocaleString('pt-BR')} ${n === 1 ? one : many}`;
+const unitWord = (plan, n = plan.count) => (plan.unit === 'linha' ? plural(n, 'linha', 'linhas') : plural(n, 'etiqueta', 'etiquetas'));
+const hhmm = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const printerName = () => $('#printer').value || '';
+
+// Texto do botão: "Imprimir 301 etiquetas".
+function printLabel(plan) {
+  return plan && plan.count > 0 ? `Imprimir ${unitWord(plan)}` : 'Imprimir';
+}
+// Linha ao lado do botão: para onde vai e em que rolo.
+function targetText(plan) {
+  if (!plan || !plan.count) return '';
+  const parts = [plan.printer || 'nenhuma impressora escolhida'];
+  if (plan.roll) parts.push('rolo ' + plan.roll);
+  return parts.join(' · ');
+}
+function paintPrintButton(btn, target, plan) {
+  btn.textContent = printLabel(plan);
+  btn.disabled = !plan || !plan.count;
+  target.textContent = targetText(plan);
+  target.title = target.textContent;
+}
+
+// Pergunta antes de imprimir quando vale a pena. again = hora em que este mesmo trabalho já saiu.
+function confirmPrint(plan, again = '', title = '') {
+  const warnings = plan.warnings || [];
+  if (plan.count <= BIG_JOB && !warnings.length && !again) return Promise.resolve(true);
+  const facts = [
+    ['Impressora', plan.printer || 'nenhuma escolhida'],
+    ['Rolo', plan.roll || 'o tamanho que cada etiqueta declara'],
+    ['Quantidade', unitWord(plan) + (plan.separators ? ` (inclui ${plural(plan.separators, 'separador', 'separadores')})` : '')],
+  ];
+  const body = `<dl class="print-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+    ${again ? `<p class="print-warn">Esta mesma impressão já foi enviada às ${esc(again)}.</p>` : ''}
+    ${warnings.map((w) => `<p class="print-warn">${esc(w)}</p>`).join('')}`;
+  return confirmDialog(title || `Imprimir ${unitWord(plan)}?`, '', again ? 'Imprimir de novo' : `Imprimir ${plan.count.toLocaleString('pt-BR')}`, false, body);
 }
 
 // ---------- estado ----------
@@ -90,7 +142,12 @@ async function loadPrinters() {
   sel.value = settings.printer || '';
 }
 $('#refresh-printers').onclick = loadPrinters;
-$('#printer').onchange = () => { settings.printer = $('#printer').value; save(); };
+$('#printer').onchange = () => { settings.printer = $('#printer').value; save(); refreshPlans(); };
+function refreshPlans() {
+  updateSummary();
+  updateQueue();
+  designer?.refreshTarget?.();
+}
 
 function fillSettings() {
   settings.pdf = settings.pdf || { mode: 'etiqueta', widthMM: 100, heightMM: 150 };
@@ -125,9 +182,10 @@ function save(redraw = false) {
     await App.SaveSettings(settings);
     if (redraw) {
       await reloadFiles();
-      if ($('#tab-biblioteca').classList.contains('active')) updateQueue();
+      updateQueue();
     } else {
       updateSummary();
+      updateQueue();
     }
   }, 200);
 }
@@ -317,17 +375,25 @@ function selection() {
 }
 
 let summaryTimer;
+let lastFilePrint = null; // { sig, at }: o último trabalho de Arquivos que saiu
+const filePrintSig = (sel, n) => JSON.stringify([sel, n, printerName()]);
 function updateSummary() {
   clearTimeout(summaryTimer);
   summaryTimer = setTimeout(async () => {
     const sel = selection();
     const count = sel.reduce((n, s) => n + s.indices.length, 0);
-    if (!count) { $('#sel-summary').textContent = 'Nenhuma etiqueta selecionada'; return; }
-    const s = await App.Summary(sel);
+    if (!count) {
+      $('#sel-summary').textContent = 'Nenhuma etiqueta selecionada';
+      paintPrintButton($('#act-print'), $('#act-target'), null);
+      return;
+    }
+    const [s, plan] = await Promise.all([App.Summary(sel), App.PlanPrint(sel, copies())]);
     $('#sel-summary').textContent = `${count} selecionada(s)` + (s.separators ? ` · +${s.separators} separador(es)` : '') +
       ` · ${s.rows + s.separators} a imprimir por cópia`;
+    paintPrintButton($('#act-print'), $('#act-target'), plan.error ? null : plan);
   }, 120);
 }
+$('#copies').addEventListener('input', updateSummary);
 
 $('#sel-all').onclick = () => { files.forEach((f) => selected.set(f.id, new Set(f.labels.map((l) => l.index)))); syncCards(); };
 $('#sel-none').onclick = () => { files.forEach((f) => selected.set(f.id, new Set())); syncCards(); };
@@ -357,7 +423,21 @@ async function busy(btn, fn) {
   btn.disabled = true;
   try { showResult(await fn()); } finally { btn.disabled = false; }
 }
-$('#act-print').onclick = (e) => busy(e.target, () => App.Print(selection(), copies()));
+$('#act-print').onclick = async (e) => {
+  const btn = e.currentTarget;
+  const sel = selection(), n = copies();
+  const plan = await App.PlanPrint(sel, n);
+  if (plan.error) { toast(plan.error, 'error'); return; }
+  const sig = filePrintSig(sel, n);
+  const again = lastFilePrint && lastFilePrint.sig === sig ? lastFilePrint.at : '';
+  if (!(await confirmPrint(plan, again))) return;
+  btn.disabled = true;
+  try {
+    const r = await App.Print(sel, n);
+    showResult(r);
+    if (r.ok) lastFilePrint = { sig, at: hhmm() };
+  } finally { updateSummary(); }
+};
 $('#act-pdf').onclick = (e) => busy(e.target, () => App.ExportPDF(selection()));
 $('#act-zpl').onclick = (e) => busy(e.target, () => App.ExportZPL(selection(), copies()));
 
@@ -579,6 +659,8 @@ function sampleVars(q) {
 }
 
 let queueTimer;
+let queueDone = null; // { sig, at }: a fila exatamente como estava quando saiu
+const queueSig = () => JSON.stringify([queueArg(), printerName()]);
 function updateQueue() {
   $('#queue-list').innerHTML = queue.length
     ? queue.map((q, i) => `<div class="queue-item" data-i="${i}">
@@ -586,11 +668,22 @@ function updateQueue() {
         <input type="number" min="1" value="${q.quantity}">
         <button class="ghost" data-a="rm" title="Tirar da fila">✕</button></div>`).join('')
     : '<div class="muted small">Escolha etiquetas ao lado, a quantidade e clique em “Adicionar”.</div>';
+  const empty = !queue.length;
+  ['#queue-pdf', '#queue-zpl', '#queue-clear'].forEach((id) => { $(id).disabled = empty; });
+  const done = queueDone && queueDone.sig === queueSig();
+  $('#queue-done').classList.toggle('hidden', !done);
+  $('#queue-done').textContent = done ? `Esta fila foi impressa às ${queueDone.at}. Limpe a fila para começar outra.` : '';
   clearTimeout(queueTimer);
   queueTimer = setTimeout(async () => {
-    if (!queue.length) { $('#queue-summary').textContent = ''; return; }
+    if (empty) {
+      $('#queue-summary').textContent = '';
+      paintPrintButton($('#queue-print'), $('#queue-target'), null);
+      return;
+    }
     const s = await App.QueueSummary(queueArg().map((q) => ({ ...q, vars: sampleVars(q) })));
     $('#queue-summary').textContent = s.error ? '⚠ ' + s.error : `${s.units} etiqueta(s) em ${s.rows} linha(s) no rolo atual`;
+    paintPrintButton($('#queue-print'), $('#queue-target'), s.error ? null : s.plan);
+    if ((s.plan?.warnings || []).length) $('#queue-summary').textContent += ' · ⚠ ' + s.plan.warnings[0];
   }, 120);
 }
 $('#queue-list').addEventListener('change', (e) => {
@@ -622,12 +715,12 @@ function askQueueValues(okLabel) {
             ${it.lastSeq ? `<p class="hint">Última impressa: ${it.lastSeq}</p>` : ''}` : ''}
         </fieldset>`).join('')}
       </div>
-      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small');
+      <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small', () => resolve(false));
     need.forEach(({ q }) => {
       const fs = box.querySelector(`fieldset[data-id="${q.id}"]`);
       fs.querySelectorAll('[data-var]').forEach((i) => { i.value = (q.vars || {})[i.dataset.var] || ''; });
     });
-    box.querySelector('[data-a=c]').onclick = () => { closeModal(); resolve(false); };
+    box.querySelector('[data-a=c]').onclick = () => { resolve(false); closeModal(); };
     box.querySelector('[data-a=ok]').onclick = () => {
       let missing = [];
       need.forEach(({ q, it }) => {
@@ -641,16 +734,26 @@ function askQueueValues(okLabel) {
         if (s) { q.seqStart = parseInt(s.value) || 0; q.seqDigits = parseInt(d.value) || 0; }
       });
       if (missing.length) { toast('Preencha ' + missing.join(', '), 'error'); return; }
-      closeModal();
       resolve(true);
+      closeModal();
     };
   });
 }
-$('#queue-clear').onclick = () => { queue = []; updateQueue(); };
+$('#queue-clear').onclick = () => { queue = []; queueDone = null; updateQueue(); };
 $('#queue-print').onclick = async (e) => {
-  const btn = e.target;
+  const btn = e.currentTarget;
   if (!(await askQueueValues('Imprimir'))) return;
-  await busy(btn, () => App.PrintQueue(queueArg()));
+  const { plan } = await App.QueueSummary(queueArg());
+  if (plan.error) { toast(plan.error, 'error'); return; }
+  const sig = queueSig();
+  const again = queueDone && queueDone.sig === sig ? queueDone.at : '';
+  if (!(await confirmPrint(plan, again))) return;
+  btn.disabled = true;
+  try {
+    const r = await App.PrintQueue(queueArg());
+    showResult(r);
+    if (r.ok) queueDone = { sig, at: hhmm() };
+  } finally { updateQueue(); }
   loadLibrary();
 };
 $('#queue-pdf').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Gerar PDF')) busy(btn, () => App.QueuePDF(queueArg())); };
@@ -659,8 +762,9 @@ $('#lib-export').onclick = async () => showResult(await App.ExportLibrary());
 $('#lib-import').onclick = async () => { showResult(await App.ImportLibrary()); loadLibrary(); };
 
 // ---------- histórico ----------
+let historyList = [];
 async function loadHistory() {
-  const list = await App.History();
+  const list = (historyList = await App.History());
   if (!list.length) { $('#history').innerHTML = '<div class="empty">Nada impresso ainda.</div>'; return; }
   let day = '';
   $('#history').innerHTML = list.map((h) => {
@@ -675,6 +779,15 @@ async function loadHistory() {
 $('#history').addEventListener('click', async (e) => {
   const id = e.target.dataset.id;
   if (!id) return;
+  const h = historyList.find((x) => x.id === id);
+  if (h) {
+    const now = printerName();
+    const plan = { count: h.labels * Math.max(1, h.copies), unit: 'etiqueta', printer: now, roll: '', warnings: [], separators: 0 };
+    const facts = [['Impressora', now || 'nenhuma escolhida'], ['Quantidade', unitWord(plan)], ['Primeira vez', `${h.day} às ${h.time}`]];
+    const body = `<dl class="print-facts">${facts.map(([k, v]) => `<dt>${esc(k)}</dt><dd>${esc(v)}</dd>`).join('')}</dl>
+      ${h.printer && h.printer !== now ? `<p class="print-warn">Da primeira vez foi para ${esc(h.printer)}. Agora vai para ${esc(now || 'nenhuma impressora')}.</p>` : ''}`;
+    if (!(await confirmDialog(`Reimprimir “${h.name}”?`, '', `Reimprimir ${plan.count.toLocaleString('pt-BR')}`, false, body))) return;
+  }
   e.target.disabled = true;
   showResult(await App.Reprint(id));
   e.target.disabled = false;
@@ -688,7 +801,7 @@ $('#hist-clear').onclick = async () => {
 };
 
 // ---------- criador ----------
-const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, switchTab, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
+const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, confirmPrint, paintPrintButton, printerName, switchTab, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);

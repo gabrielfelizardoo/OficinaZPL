@@ -214,3 +214,14 @@ func TestSetTextsMultiline(t *testing.T) {
 		t.Fatalf("ao reabrir, as quebras deviam voltar: %q %q", back[0].Text, back[1].Text)
 	}
 }
+
+func TestIsShipping(t *testing.T) {
+	for _, c := range []struct {
+		w, h float64
+		want bool
+	}{{100, 150, true}, {150, 100, true}, {101.6, 152.4, true}, {40, 25, false}, {85, 25, false}, {100, 100, false}} {
+		if got := IsShipping(c.w, c.h); got != c.want {
+			t.Errorf("IsShipping(%v, %v) = %v, esperado %v", c.w, c.h, got, c.want)
+		}
+	}
+}
