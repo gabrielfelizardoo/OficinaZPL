@@ -1,6 +1,6 @@
 // Configurações: impressoras de rede, linguagem, pasta monitorada, servidor e idioma.
 import * as App from '../wailsjs/go/main/App';
-import { EventsOn } from '../wailsjs/runtime/runtime';
+import { EventsOn, BrowserOpenURL } from '../wailsjs/runtime/runtime';
 
 export function initConfig(h) {
   const { $, esc, showResult, toast, t, reloadPrinters, confirmDialog, openModal, closeModal } = h;
@@ -30,6 +30,7 @@ export function initConfig(h) {
     $('#cfg-srv-pin').value = s.serverPin || '';
     $('#cfg-srv-on').checked = s.serverEnabled;
     renderServer(await App.GetServerStatus());
+    renderBridge(await App.GetBridgeStatus());
     $('#cfg-language').value = s.language || 'pt-BR';
     $('#cfg-theme').value = s.theme || '';
     renderBackup(await App.GetBackupStatus());
@@ -166,6 +167,31 @@ export function initConfig(h) {
   $('#cfg-srv-on').onchange = applyServer;
   $('#cfg-srv-port').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
   $('#cfg-srv-pin').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
+
+  // integração com sites
+  function renderBridge(st) {
+    $('#cfg-bridge-on').checked = st.enabled;
+    $('#cfg-bridge-info').textContent = st.error ? st.error
+      : st.running ? `Ligada em ${st.url}. Só este computador alcança esse endereço.` : 'Desligada.';
+    $('#cfg-bridge-info').classList.toggle('field-err', !!st.error);
+    $('#cfg-bridge-sites').innerHTML = st.origins.length
+      ? `<p class="small muted">${t('Sites que podem imprimir:')}</p>` + st.origins.map((o) => `<div class="net-row"><b>${esc(o.replace(/^https?:\/\//, ''))}</b>
+          <span class="muted small">${esc(o)}</span><button class="ghost danger" data-site="${esc(o)}" aria-label="Remover ${esc(o)}">Remover</button></div>`).join('')
+      : (st.enabled ? `<p class="small muted">${t('Nenhum site liberado ainda. Quando um site pedir, o app pergunta.')}</p>` : '');
+  }
+  h.renderBridge = async () => renderBridge(await App.GetBridgeStatus());
+  $('#cfg-bridge-on').onchange = async () => {
+    showResult(await App.SetBridge($('#cfg-bridge-on').checked));
+    renderBridge(await App.GetBridgeStatus());
+  };
+  $('#cfg-bridge-sites').addEventListener('click', async (e) => {
+    const o = e.target.closest('[data-site]')?.dataset.site;
+    if (!o) return;
+    if (!(await confirmDialog(t('Remover site'), `${o} ${t('não vai mais poder imprimir por aqui. Se pedir de novo, o app pergunta outra vez.')}`, t('Remover'), true))) return;
+    showResult(await App.RemoveBridgeOrigin(o));
+    renderBridge(await App.GetBridgeStatus());
+  });
+  $('#cfg-bridge-doc').onclick = () => BrowserOpenURL('https://gabrielfelizardoo.github.io/OficinaZPL/integracao.html');
 
   // tema: muda na hora, sem reabrir
   $('#cfg-theme').onchange = () => h.setTheme($('#cfg-theme').value);

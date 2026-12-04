@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Website integration: print straight from your web app · OficinaZPL</title>
+<meta name="description" content="How a website or web app sends labels to the computer's thermal printer through OficinaZPL: local API, JavaScript examples and reference.">
+<link rel="alternate" hreflang="pt-BR" href="../integracao.html">
+<link rel="icon" href="../favicon.png">
+<link rel="preload" href="../fontes/big-shoulders-display-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="../caixa.css">
+</head>
+<body class="doc">
+<header class="topo">
+  <a class="marca" href="./"><img src="../img/icone.png" alt="" width="40" height="40">OficinaZPL</a>
+  <nav aria-label="Sections">
+    <a href="#how">How it works</a><a href="#example">Example</a><a href="#reference">Reference</a><a class="github" href="https://github.com/gabrielfelizardoo/OficinaZPL" aria-label="Code on GitHub" title="Code on GitHub"><svg class="gh" viewBox="0 0 16 16" width="24" height="24" aria-hidden="true"><path fill="currentColor" d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg></a>
+    <a class="idioma" href="../integracao.html" hreflang="pt-BR">Português</a>
+  </nav>
+</header>
+<main>
+<section class="doc-topo" aria-labelledby="title">
+  <h1 id="title">Print from your website straight to the thermal printer.</h1>
+  <p class="linha">With OficinaZPL open on the shipping desk computer, your web app sends labels to the printer through the browser itself. Nobody downloads a file, opens the app or clicks print again.</p>
+</section>
+
+<section class="lado" id="how" aria-labelledby="h-how">
+  <div class="fita trecho" aria-hidden="true"><span>HOW IT WORKS</span><span>3 STEPS</span><span>HOW IT WORKS</span></div>
+  <h2 id="h-how">Turn it on once, allow it once</h2>
+  <p class="intro">OficinaZPL opens an address only the computer itself can reach: <code>http://127.0.0.1:9180</code>. Your website calls it with JavaScript, from the browser of whoever is at the shipping desk.</p>
+  <div class="passos">
+    <article class="etq"><h3>1. On the computer</h3><ol><li>Open OficinaZPL, version 0.2.7 or newer.</li><li>Go to <b>Settings → Website integration</b>.</li><li>Tick <b>Let websites print through here</b>.</li></ol></article>
+    <article class="etq"><h3>2. On your site</h3><ol><li>Include <a href="../oficinazpl.js"><code>oficinazpl.js</code></a> or call the API with <code>fetch</code>.</li><li>Send the label's ZPL, or the code or SKU of a label saved in the app's Library.</li></ol></article>
+    <article class="etq"><h3>3. The first time</h3><ol><li>The app asks: <b>“A website wants to print. Allow?”</b></li><li>Whoever is at the computer clicks <b>Allow</b>: the request waits for the answer and prints.</li><li>From then on it prints straight away.</li></ol></article>
+  </div>
+</section>
+
+<section class="lado" id="example" aria-labelledby="h-ex">
+  <div class="fita trecho" aria-hidden="true"><span>EXAMPLE</span><span>JAVASCRIPT</span><span>EXAMPLE</span></div>
+  <h2 id="h-ex">A “Print label” button</h2>
+  <p class="intro">The simplest way: copy <a href="../oficinazpl.js"><code>oficinazpl.js</code></a> to your site and use the functions below. They all return a promise. Messages from the app come in Portuguese; use <code>e.code</code> to show your own.</p>
+  <article class="etq codigo"><h3>HTML + oficinazpl.js</h3><pre><code>&lt;script src="/js/oficinazpl.js"&gt;&lt;/script&gt;
+&lt;button id="print"&gt;Print label&lt;/button&gt;
+&lt;script&gt;
+document.getElementById('print').onclick = async () =&gt; {
+  const app = await OficinaZPL.status();
+  if (!app) {
+    alert('Open OficinaZPL on this computer to print.');
+    return;
+  }
+  try {
+    // 1) a label your system generates as ZPL
+    await OficinaZPL.printZPL(order.zpl, { copies: 1, title: 'Order ' + order.number });
+
+    // 2) or a label saved in the app's Library, by SKU
+    await OficinaZPL.printLibrary('PG-9P', 30);
+  } catch (e) {
+    alert(e.code); // "nao_autorizado", "sem_impressora"…
+  }
+};
+&lt;/script&gt;</code></pre></article>
+  <article class="etq codigo"><h3>No library, with fetch</h3><pre><code>const r = await fetch('http://127.0.0.1:9180/v1/print', {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json' },
+  body: JSON.stringify({ zpl: '^XA^FO50,50^A0N,40,40^FDHello^FS^XZ', copies: 1 }),
+});
+const reply = await r.json(); // { ok: true, message: "1 etiqueta enviada para Elgin L42DT." }</code></pre></article>
+</section>
+
+<section class="lado" id="reference" aria-labelledby="h-ref">
+  <div class="fita trecho" aria-hidden="true"><span>REFERENCE</span><span>API V1</span><span>REFERENCE</span></div>
+  <h2 id="h-ref">API reference</h2>
+  <p class="intro">Address: <code>http://127.0.0.1:9180</code>. Requests and replies in JSON. Every reply has <code>ok</code>; when <code>ok</code> is <code>false</code> it also has <code>error</code> (a code) and <code>message</code> (a Portuguese sentence for people).</p>
+  <article class="etq"><h3>Routes</h3>
+    <table class="tabela">
+      <thead><tr><th>Route</th><th>What it does</th><th>Body and reply</th></tr></thead>
+      <tbody>
+        <tr><td><code>GET /v1/status</code></td><td>Tells whether the app is open. Needs no permission.</td><td>Reply: <code>{ app, version, api, printer, authorized }</code>. <code>authorized</code> says whether your site is already allowed.</td></tr>
+        <tr><td><code>GET /v1/printers</code></td><td>Lists the computer's printers.</td><td>Reply: <code>{ printers: [...], default }</code>.</td></tr>
+        <tr><td><code>POST /v1/print</code></td><td>Prints ZPL, with the app's adjustments (position, speed, darkness) and, for TSPL or EPL printers, the conversion.</td><td>Body: <code>{ zpl, printer?, copies?, title? }</code>. Without <code>printer</code>, uses the one chosen in the app. <code>copies</code> 1 to 999. <code>title</code> shows in the History.</td></tr>
+        <tr><td><code>POST /v1/print/library</code></td><td>Prints a label saved in the Library, found by barcode, SKU or name.</td><td>Body: <code>{ code, quantity?, printer?, vars? }</code>. <code>quantity</code> 1 to 9999. <code>vars</code> fills Designer label variables, e.g. <code>{"lote": "A12"}</code>.</td></tr>
+      </tbody>
+    </table>
+  </article>
+  <article class="etq"><h3>Errors</h3>
+    <table class="tabela">
+      <thead><tr><th>error</th><th>HTTP</th><th>When</th></tr></thead>
+      <tbody>
+        <tr><td><code>nao_autorizado</code></td><td>403</td><td>The site was not allowed yet, was denied, or nobody answered within 2 minutes. Ask for it to be allowed in the app.</td></tr>
+        <tr><td><code>sem_impressora</code></td><td>409</td><td>No printer chosen in the app.</td></tr>
+        <tr><td><code>impressora_inexistente</code></td><td>404</td><td>The name in <code>printer</code> doesn't exist. Use <code>GET /v1/printers</code>.</td></tr>
+        <tr><td><code>etiqueta_inexistente</code></td><td>404</td><td>No Library label has that code.</td></tr>
+        <tr><td><code>zpl_vazio</code>, <code>json_invalido</code>, <code>codigo_vazio</code></td><td>400</td><td>Missing content or malformed JSON.</td></tr>
+        <tr><td><code>copias_demais</code>, <code>quantidade_demais</code></td><td>400</td><td>More than 999 copies or 9999 labels in one request.</td></tr>
+        <tr><td><code>falha_impressao</code></td><td>502</td><td>The printer refused the job; <code>message</code> says why.</td></tr>
+        <tr><td><code>app_fechado</code></td><td>—</td><td>Only in <code>oficinazpl.js</code>: the app is closed or the integration is off.</td></tr>
+      </tbody>
+    </table>
+  </article>
+</section>
+
+<section class="lado" id="security" aria-labelledby="h-sec">
+  <div class="fita trecho" aria-hidden="true"><span>SECURITY</span><span>BROWSERS</span><span>SECURITY</span></div>
+  <h2 id="h-sec">Security and browsers</h2>
+  <div class="passos duas">
+    <article class="etq"><h3>What protects it</h3><ul class="lista">
+      <li>The address only exists inside the computer: nobody on the network or the internet reaches it.</li>
+      <li>Each website is allowed once by whoever is at the computer. The list is in Settings and can be cleared.</li>
+      <li>Requests pretending to be another address are refused, including the “DNS rebinding” trick.</li>
+      <li>Programs on the same computer, which are not websites, can call the API without permission, like an installed ERP or a script.</li>
+    </ul></article>
+    <article class="etq"><h3>Browsers</h3><ul class="lista">
+      <li><b>Chrome, Edge and Firefox:</b> work with <code>https://</code> sites.</li>
+      <li><b>Safari:</b> usually blocks an <code>https://</code> site calling <code>http://127.0.0.1</code>. Use Chrome or Edge on the shipping desk computer.</li>
+      <li>The integration only works on the computer where OficinaZPL is open and connected to the printer.</li>
+    </ul></article>
+  </div>
+  <article class="etq codigo"><h3>Try it from a terminal</h3><pre><code>curl http://127.0.0.1:9180/v1/status
+
+curl -X POST http://127.0.0.1:9180/v1/print \
+  -H 'Content-Type: application/json' \
+  -d '{"zpl": "^XA^FO50,50^A0N,40,40^FDTest^FS^XZ"}'</code></pre></article>
+</section>
+</main>
+<footer class="rodape">
+  <div class="fita" aria-hidden="true"><span>OFICINAZPL</span><span>LABELS WITHOUT HEADACHES</span><span>OFICINAZPL</span><span>FREE AND OPEN</span><span>OFICINAZPL</span></div>
+  <p>OficinaZPL · open source under the GNU GPL v3. <a href="../oficinazpl.js">oficinazpl.js</a> is under the same license. <a href="./">Back to the home page</a>.</p>
+</footer>
+</body>
+</html>

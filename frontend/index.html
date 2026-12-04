@@ -228,6 +228,14 @@
                         <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão não é criptografada: use só em rede de confiança e com PIN.</p>
                     </div>
                     <div class="card-box">
+                        <h3>Integração com sites</h3>
+                        <p class="hint">Sistemas web (como o seu painel de vendas) mandam etiquetas direto para a impressora deste computador, sem baixar arquivo. Cada site pede permissão uma vez.</p>
+                        <label class="check-row"><input type="checkbox" id="cfg-bridge-on"> Deixar sites imprimirem por aqui</label>
+                        <p id="cfg-bridge-info" class="small muted"></p>
+                        <div id="cfg-bridge-sites"></div>
+                        <div class="btn-row"><button id="cfg-bridge-doc" class="ghost">Como integrar um site…</button></div>
+                    </div>
+                    <div class="card-box">
                         <h3>Atualizações</h3>
                         <p id="cfg-upd-version" class="small muted"></p>
                         <label class="check-row"><input type="checkbox" id="cfg-upd-on" checked> Procurar versões novas ao abrir</label>

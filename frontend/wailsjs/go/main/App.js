@@ -18,6 +18,10 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
+export function BridgeDecide(arg1, arg2) {
+  return window['go']['main']['App']['BridgeDecide'](arg1, arg2);
+}
+
 export function Calibrate() {
   return window['go']['main']['App']['Calibrate']();
 }
@@ -88,6 +92,10 @@ export function Files() {
 
 export function GetBackupStatus() {
   return window['go']['main']['App']['GetBackupStatus']();
+}
+
+export function GetBridgeStatus() {
+  return window['go']['main']['App']['GetBridgeStatus']();
 }
 
 export function GetServerStatus() {
@@ -194,6 +202,10 @@ export function ReadPDF(arg1) {
   return window['go']['main']['App']['ReadPDF'](arg1);
 }
 
+export function RemoveBridgeOrigin(arg1) {
+  return window['go']['main']['App']['RemoveBridgeOrigin'](arg1);
+}
+
 export function RemoveFile(arg1) {
   return window['go']['main']['App']['RemoveFile'](arg1);
 }
@@ -236,6 +248,10 @@ export function SaveEdit(arg1, arg2, arg3, arg4, arg5) {
 
 export function SaveSettings(arg1) {
   return window['go']['main']['App']['SaveSettings'](arg1);
+}
+
+export function SetBridge(arg1) {
+  return window['go']['main']['App']['SetBridge'](arg1);
 }
 
 export function SetFullscreen(arg1) {

@@ -68,7 +68,9 @@ A OficinaZPL envia o ZPL **direto para a impressora**, sem driver no meio (modo 
 
 **Criador:** na aba **Criador**, escolha o tamanho da etiqueta (e se o rolo tem 2 colunas), adicione elementos e arraste para posicionar. As setas movem 0,5 mm (Shift: 5 mm). Use os botões **+ data**, **+ validade**, **+ nº seq.** e **+ lote** para inserir variáveis. Salve na biblioteca para reutilizar. Na hora de imprimir, o app pede os valores (lote, número inicial…) e mostra a faixa que vai sair (ex.: "de 001 até 050").
 
-**Configurações:** impressoras de rede, linguagem de cada impressora (ZPL, TSPL ou EPL), pasta monitorada, servidor na rede e idioma ficam na aba **Configurações**.
+**Configurações:** impressoras de rede, linguagem de cada impressora (ZPL, TSPL ou EPL), pasta monitorada, servidor na rede, integração com sites, idioma e tema (claro ou escuro) ficam na aba **Configurações**.
+
+**Integração com sites:** um sistema web pode mandar etiquetas direto para a impressora do computador, pelo navegador, através de uma API local em `http://127.0.0.1:9180`. Cada site pede permissão uma vez. Como integrar, com exemplos e referência: [integração com sites](https://gabrielfelizardoo.github.io/OficinaZPL/integracao.html). O cliente pronto em JavaScript é o [`docs/oficinazpl.js`](docs/oficinazpl.js).
 
 > A conversão para TSPL e EPL e o envio por IP ainda não foram testados em impressoras reais. Se a etiqueta sair "em negativo", marque **Inverter preto/branco** e conte numa issue qual é a impressora.
 
@@ -106,6 +108,7 @@ internal/graphic          imagem → ZPL (^GFA comprimido), TSPL e EPL
 internal/sheet            leitura de planilhas CSV e XLSX (sem dependências)
 internal/watch            pasta monitorada
 internal/server           servidor na rede local (página para celular, PIN)
+internal/bridge           integração com sites: API em 127.0.0.1 com autorização por site
 frontend/                 interface (HTML, CSS e JavaScript, sem framework)
 exemplos/                 etiquetas fictícias para testar
 ```

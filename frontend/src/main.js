@@ -316,6 +316,23 @@ window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.bod
 window.addEventListener('drop', () => document.body.classList.remove('dragging'));
 EventsOn('arquivos', (res) => afterAdd(res));
 EventsOn('pdfs', (paths) => openPaths(paths));
+// Um site pediu para imprimir: quem está no computador decide.
+EventsOn('ponte-pedido', (origin) => {
+  const host = String(origin).replace(/^https?:\/\//, '');
+  const box = openModal(`
+    <div class="modal-head"><h2>Um site quer imprimir</h2></div>
+    <div class="modal-body">
+      <p class="bridge-site">${esc(host)}</p>
+      <p>quer mandar etiquetas para a impressora deste computador pelo OficinaZPL.</p>
+      <p class="hint">Só permita sites que você usa e conhece. Dá para tirar a permissão depois em Configurações → Integração com sites.</p>
+    </div>
+    <div class="modal-foot"><button data-a="no">Recusar</button><button data-a="yes" class="primary">Permitir</button></div>`, 'small',
+  () => App.BridgeDecide(origin, false));
+  const answer = (allow) => { App.BridgeDecide(origin, allow); modalDismiss = null; closeModal(); config?.renderBridge?.(); if (allow) toast(`${host} pode imprimir por aqui.`, 'ok'); };
+  box.querySelector('[data-a=no]').onclick = () => answer(false);
+  box.querySelector('[data-a=yes]').onclick = () => answer(true);
+  requestAnimationFrame(() => box.querySelector('[data-a=no]').focus());
+});
 EventsOn('progresso', (done, total) => toast(`${t('Gerando PDF…')} ${done.toLocaleString()} / ${total.toLocaleString()}`));
 
 // ---------- lista de arquivos e grade ----------
@@ -949,6 +966,7 @@ const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confir
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);
+config.renderBridge = helpers.renderBridge;
 initUpdate(helpers);
 
 // ---------- início ----------

@@ -13,6 +13,8 @@ export function AddPaths(arg1:Array<string>):Promise<main.Result>;
 
 export function AppVersion():Promise<string>;
 
+export function BridgeDecide(arg1:string,arg2:boolean):Promise<void>;
+
 export function Calibrate():Promise<main.Result>;
 
 export function CandidateThumb(arg1:string,arg2:number):Promise<string>;
@@ -48,6 +50,8 @@ export function FeedLabel():Promise<main.Result>;
 export function Files():Promise<Array<main.FileView>>;
 
 export function GetBackupStatus():Promise<main.BackupStatus>;
+
+export function GetBridgeStatus():Promise<main.BridgeStatus>;
 
 export function GetServerStatus():Promise<main.ServerStatus>;
 
@@ -101,6 +105,8 @@ export function QueueZPL(arg1:Array<main.QueueItem>):Promise<main.Result>;
 
 export function ReadPDF(arg1:string):Promise<string>;
 
+export function RemoveBridgeOrigin(arg1:string):Promise<main.Result>;
+
 export function RemoveFile(arg1:string):Promise<void>;
 
 export function RemoveNetPrinter(arg1:string):Promise<main.Result>;
@@ -122,6 +128,8 @@ export function SaveDesign(arg1:designer.Design,arg2:string,arg3:string,arg4:str
 export function SaveEdit(arg1:string,arg2:Record<number, string>,arg3:string,arg4:string,arg5:boolean):Promise<main.Result>;
 
 export function SaveSettings(arg1:store.Settings):Promise<main.Result>;
+
+export function SetBridge(arg1:boolean):Promise<main.Result>;
 
 export function SetFullscreen(arg1:boolean):Promise<void>;
 

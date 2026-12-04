@@ -234,7 +234,9 @@ func (a *App) StationFind(code string) (LibItem, error) {
 }
 
 // StationPrint imprime a etiqueta encontrada (com sequencial continuando de onde parou).
-func (a *App) StationPrint(q QueueItem) Result {
+func (a *App) StationPrint(q QueueItem) Result { return a.stationPrintTo(q, "") }
+
+func (a *App) stationPrintTo(q QueueItem, printer string) Result {
 	it, found := a.lib.Get(q.ID)
 	if !found {
 		return fail("etiqueta não encontrada")
@@ -245,7 +247,7 @@ func (a *App) StationPrint(q QueueItem) Result {
 			q.SeqDigits = 3
 		}
 	}
-	res := a.PrintQueue([]QueueItem{q})
+	res := a.printQueueTo([]QueueItem{q}, printer)
 	if res.OK {
 		res.Message = fmt.Sprintf("%s × %d — %s", it.Name, q.Quantity, res.Message)
 	}

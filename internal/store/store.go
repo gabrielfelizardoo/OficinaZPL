@@ -49,6 +49,10 @@ type Settings struct {
 	// Tema: "" (igual ao sistema), "claro" ou "escuro".
 	Theme string `json:"theme"`
 
+	// Integração com sites: a ponte em 127.0.0.1 e os sites autorizados a imprimir.
+	BridgeEnabled bool     `json:"bridgeEnabled"`
+	BridgeOrigins []string `json:"bridgeOrigins"`
+
 	// Modo estação: quantidade padrão por leitura.
 	StationQty int `json:"stationQty"`
 	// Seeded marca até qual pacote de etiquetas prontas já foi colocado na biblioteca.

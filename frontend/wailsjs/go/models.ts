@@ -180,6 +180,26 @@ export namespace main {
 	        this.h = source["h"];
 	    }
 	}
+	export class BridgeStatus {
+	    enabled: boolean;
+	    running: boolean;
+	    url: string;
+	    origins: string[];
+	    error: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new BridgeStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.running = source["running"];
+	        this.url = source["url"];
+	        this.origins = source["origins"];
+	        this.error = source["error"];
+	    }
+	}
 	export class Candidate {
 	    key: string;
 	    name: string;
@@ -804,6 +824,8 @@ export namespace store {
 	    serverPin: string;
 	    language: string;
 	    theme: string;
+	    bridgeEnabled: boolean;
+	    bridgeOrigins: string[];
 	    stationQty: number;
 	    seeded?: number;
 	    updatesOff?: boolean;
@@ -835,6 +857,8 @@ export namespace store {
 	        this.serverPin = source["serverPin"];
 	        this.language = source["language"];
 	        this.theme = source["theme"];
+	        this.bridgeEnabled = source["bridgeEnabled"];
+	        this.bridgeOrigins = source["bridgeOrigins"];
 	        this.stationQty = source["stationQty"];
 	        this.seeded = source["seeded"];
 	        this.updatesOff = source["updatesOff"];

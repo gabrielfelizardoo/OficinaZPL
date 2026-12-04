@@ -2,6 +2,19 @@
 // Um observador traduz os textos assim que aparecem na tela, inclusive mensagens vindas do app.
 // Para acrescentar ou corrigir uma tradução, edite a tabela abaixo: [português, inglês, espanhol].
 const T = [
+  ['Integração com sites', 'Website integration', 'Integración con sitios'],
+  ['Sistemas web (como o seu painel de vendas) mandam etiquetas direto para a impressora deste computador, sem baixar arquivo. Cada site pede permissão uma vez.', "Web systems (like your sales dashboard) send labels straight to this computer's printer, without downloading files. Each site asks for permission once.", 'Sistemas web (como tu panel de ventas) envían etiquetas directo a la impresora de este equipo, sin descargar archivos. Cada sitio pide permiso una vez.'],
+  ['Deixar sites imprimirem por aqui', 'Let websites print through here', 'Dejar que los sitios impriman por aquí'],
+  ['Como integrar um site…', 'How to integrate a site…', 'Cómo integrar un sitio…'],
+  ['Sites que podem imprimir:', 'Sites allowed to print:', 'Sitios que pueden imprimir:'],
+  ['Nenhum site liberado ainda. Quando um site pedir, o app pergunta.', 'No site allowed yet. When a site asks, the app will ask you.', 'Ningún sitio permitido aún. Cuando un sitio lo pida, la app te preguntará.'],
+  ['Um site quer imprimir', 'A website wants to print', 'Un sitio quiere imprimir'],
+  ['quer mandar etiquetas para a impressora deste computador pelo OficinaZPL.', "wants to send labels to this computer's printer through OficinaZPL.", 'quiere enviar etiquetas a la impresora de este equipo a través de OficinaZPL.'],
+  ['Só permita sites que você usa e conhece. Dá para tirar a permissão depois em Configurações → Integração com sites.', 'Only allow sites you use and know. You can revoke it later in Settings → Website integration.', 'Permite solo sitios que usas y conoces. Puedes quitar el permiso después en Configuración → Integración con sitios.'],
+  ['Permitir', 'Allow', 'Permitir'],
+  ['Recusar', 'Deny', 'Rechazar'],
+  ['Remover site', 'Remove site', 'Quitar sitio'],
+  ['Desligada.', 'Off.', 'Apagada.'],
   ['Idioma e aparência', 'Language and appearance', 'Idioma y apariencia'],
   ['Tema', 'Theme', 'Tema'],
   ['Igual ao sistema', 'Same as the system', 'Igual que el sistema'],

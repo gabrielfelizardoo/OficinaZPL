@@ -466,3 +466,6 @@ p, .hint, .empty, .muted { text-wrap: pretty; }
 .dz-layers button:hover { background: var(--accent-soft); border-color: transparent; }
 .dz-num { flex-shrink: 0; min-width: 18px; height: 16px; border-radius: 8px; background: var(--accent); color: #fff; font-size: 10px; display: inline-flex; align-items: center; justify-content: center; font-variant-numeric: tabular-nums; }
 .icon-btn .ico { margin-right: 0; }
+
+/* Pedido de permissão de um site */
+.bridge-site { font-size: 18px; font-weight: 700; margin: 0 0 4px; overflow-wrap: anywhere; }

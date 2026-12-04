@@ -70,6 +70,8 @@ type App struct {
 	// printing conta impressões em andamento (a atualização espera elas terminarem).
 	printing atomic.Int32
 	release  *update.Release
+	// bridge é a integração com sites (API em 127.0.0.1).
+	bridge bridgeState
 }
 
 func NewApp() *App {
@@ -111,12 +113,19 @@ func (a *App) startup(ctx context.Context) {
 	if srvOn {
 		_ = a.startServer()
 	}
+	a.mu.Lock()
+	bridgeOn := a.settings.BridgeEnabled
+	a.mu.Unlock()
+	if bridgeOn {
+		_ = a.startBridge()
+	}
 }
 
 // shutdown fecha a pasta monitorada e o servidor ao sair.
 func (a *App) shutdown(ctx context.Context) {
 	a.stopWatch()
 	a.stopServer()
+	a.stopBridge()
 }
 
 // OpenFromOS recebe arquivos abertos pelo sistema (ícone do app, "Abrir com", 2ª instância).
@@ -454,7 +463,15 @@ func (a *App) send(name string, data []byte, labels, copies int) error {
 // sendJob imprime e guarda no histórico como saiu (velocidade e densidade lidas do próprio
 // trabalho; sep é o separador que estava valendo).
 func (a *App) sendJob(name string, data []byte, labels, copies int, sep zpl.SeparatorMode) error {
-	q := a.currentPrinter()
+	return a.sendJobTo("", name, data, labels, copies, sep)
+}
+
+// sendJobTo é sendJob numa impressora escolhida (vazio = a do app).
+func (a *App) sendJobTo(printer, name string, data []byte, labels, copies int, sep zpl.SeparatorMode) error {
+	q := printer
+	if q == "" {
+		q = a.currentPrinter()
+	}
 	if q == "" {
 		return errors.New("escolha uma impressora")
 	}
@@ -1084,18 +1101,27 @@ func rowsToItems(rows []string) []zpl.JobItem {
 	return items
 }
 
-func (a *App) PrintQueue(queue []QueueItem) Result {
+func (a *App) PrintQueue(queue []QueueItem) Result { return a.printQueueTo(queue, "") }
+
+// printQueueTo imprime a fila numa impressora escolhida (vazio = a do app).
+func (a *App) printQueueTo(queue []QueueItem, printer string) Result {
 	rows, adj, units, err := a.composeQueue(queue)
 	if err != nil {
 		return fail("%v", err)
 	}
 	data := zpl.Join("", rowsToItems(rows), adj, 1)
 	// No histórico conta etiquetas de verdade (como no botão), não linhas do rolo.
-	if err := a.send(a.queueName(queue), []byte(data), units, 1); err != nil {
+	a.mu.Lock()
+	sep := a.settings.Separator
+	a.mu.Unlock()
+	if err := a.sendJobTo(printer, a.queueName(queue), []byte(data), units, 1, sep); err != nil {
 		return fail("%v", err)
 	}
 	a.rememberSeq(queue)
-	return ok("%s enviada%s para %s.", countText(units, "etiqueta"), pluralS(units), a.currentPrinter())
+	if printer == "" {
+		printer = a.currentPrinter()
+	}
+	return ok("%s enviada%s para %s.", countText(units, "etiqueta"), pluralS(units), printer)
 }
 
 func (a *App) QueuePDF(queue []QueueItem) Result {
