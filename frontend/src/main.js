@@ -542,7 +542,7 @@ function renderLibrary() {
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
         <input type="number" min="1" value="1" class="qty" title="Quantidade">
-        <button data-a="add" class="primary">Adicionar</button>
+        <button data-a="add" class="soft">Adicionar</button>
         <span class="grow"></span>
         <button data-a="edit" class="ghost" title="Editar nome, tags e textos">✎</button>
         <button data-a="del" class="ghost danger" title="Excluir da biblioteca">🗑</button>

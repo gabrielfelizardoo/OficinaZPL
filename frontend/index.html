@@ -8,7 +8,17 @@
 <body data-tab="arquivos">
 <div id="app">
     <header class="topbar">
-        <div class="brand"><span class="brand-mark">▦</span> OficinaZPL</div>
+        <div class="brand">
+            <svg class="brand-mark" viewBox="0 0 24 24" aria-hidden="true">
+                <defs><linearGradient id="brand-grad" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ff8a34"/><stop offset="1" stop-color="#e22e56"/></linearGradient></defs>
+                <rect width="24" height="24" rx="6" fill="url(#brand-grad)"/>
+                <rect x="7" y="4" width="10" height="10" rx="1" fill="#fff"/>
+                <path d="M9 6.5v4.5M10.6 6.5v4.5M12.6 6.5v4.5M14.2 6.5v4.5" stroke="#1d2330" stroke-width=".9"/>
+                <rect x="4" y="12" width="16" height="7" rx="2" fill="#23262e"/>
+                <rect x="7" y="13.4" width="10" height="1.3" rx=".6" fill="#ff7a3c"/>
+            </svg>
+            OficinaZPL
+        </div>
         <nav class="tabs" role="tablist">
             <button class="tab active" data-tab="arquivos" role="tab">Arquivos</button>
             <button class="tab" data-tab="biblioteca" role="tab">Biblioteca</button>
