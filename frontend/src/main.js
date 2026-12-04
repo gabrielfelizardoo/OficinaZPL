@@ -17,6 +17,7 @@ let toastTimer;
 function toast(msg, kind = '') {
   if (!msg) return;
   msg = String(msg).replace(/^Error:\s*/, '');
+  msg = msg.charAt(0).toUpperCase() + msg.slice(1);
   const t = $('#toast');
   t.textContent = msg;
   t.className = 'toast ' + kind;
@@ -389,8 +390,8 @@ function updateSummary() {
       return;
     }
     const [s, plan] = await Promise.all([App.Summary(sel), App.PlanPrint(sel, copies())]);
-    $('#sel-summary').textContent = `${count} selecionada(s)` + (s.separators ? ` · +${s.separators} separador(es)` : '') +
-      ` · ${s.rows + s.separators} a imprimir por cópia`;
+    $('#sel-summary').textContent = `${count} ${count === 1 ? 'selecionada' : 'selecionadas'}` +
+      (s.separators ? ` · ${plural(s.separators, 'separador', 'separadores')} entre produtos` : '');
     paintPrintButton($('#act-print'), $('#act-target'), plan.error ? null : plan);
   }, 120);
 }
@@ -571,6 +572,8 @@ $('#lib-grid').addEventListener('click', async (e) => {
     const qty = Math.max(1, parseInt(card.querySelector('.qty').value) || 1);
     const ex = queue.find((q) => q.id === it.id);
     if (ex) ex.quantity += qty; else queue.push({ id: it.id, name: it.name, quantity: qty });
+    toast(ex ? `Mais ${qty} de “${it.name}” na fila: agora são ${ex.quantity}.` : `“${it.name}” na fila: ${qty}.`, 'ok');
+    card.querySelector('.qty').value = 1;
     updateQueue();
   }
   if (btn.dataset.a === 'del') {
@@ -710,9 +713,13 @@ function updateQueue() {
       return;
     }
     const s = await App.QueueSummary(queueArg().map((q) => ({ ...q, vars: sampleVars(q) })));
-    $('#queue-summary').textContent = s.error ? '⚠ ' + s.error : `${s.units} etiqueta(s) em ${s.rows} linha(s) no rolo atual`;
+    let line = '';
+    if (s.error) line = '⚠ ' + s.error;
+    else if (s.rows < s.units) line = `${plural(s.units, 'etiqueta', 'etiquetas')} em ${plural(s.rows, 'linha', 'linhas')} do rolo`;
+    else if (s.rows > s.units) line = `Inclui ${plural(s.rows - s.units, 'separador', 'separadores')} entre produtos`;
+    $('#queue-summary').textContent = line;
     paintPrintButton($('#queue-print'), $('#queue-target'), s.error ? null : s.plan);
-    if ((s.plan?.warnings || []).length) $('#queue-summary').textContent += ' · ⚠ ' + s.plan.warnings[0];
+    if ((s.plan?.warnings || []).length) $('#queue-summary').textContent = ['⚠ ' + s.plan.warnings[0], line].filter(Boolean).join(' · ');
   }, 120);
 }
 $('#queue-list').addEventListener('change', (e) => {
@@ -801,7 +808,7 @@ async function loadHistory() {
     return `${head}<div class="hist-row">
       <span class="time">${esc(h.time)}</span>
       <span class="name" title="${esc(h.name)}">${esc(h.name)}</span>
-      <span class="muted small">${h.labels} etiqueta(s)${h.copies > 1 ? ` × ${h.copies}` : ''} · ${esc(h.printer)}</span>
+      <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · ${esc(h.printer)}</span>
       <button data-id="${h.id}">Reimprimir</button></div>`;
   }).join('');
 }

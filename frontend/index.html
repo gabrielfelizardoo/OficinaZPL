@@ -84,7 +84,7 @@
                         <div id="queue-target" class="print-target"></div>
                         <div class="queue-actions">
                             <button id="queue-pdf" disabled>PDF</button>
-                            <button id="queue-zpl" disabled>Salvar ZPL</button>
+                            <button id="queue-zpl" class="ghost" disabled title="Salva a fila num arquivo .zpl, para usar em outro programa">Salvar ZPL</button>
                         </div>
                         <button id="queue-clear" class="ghost small" disabled>Limpar fila</button>
                     </aside>
@@ -140,7 +140,7 @@
                     <span class="grow"></span>
                     <label class="inline">Quantidade <input id="dz-qty" type="number" min="1" value="1"></label>
                     <button id="dz-save">Salvar na biblioteca…</button>
-                    <button id="dz-zpl">Salvar ZPL</button>
+                    <button id="dz-zpl" class="ghost" title="Salva a etiqueta num arquivo .zpl, para usar em outro programa">Salvar ZPL</button>
                     <button id="dz-pdf">PDF</button>
                     <span id="dz-target" class="print-target"></span>
                     <button id="dz-print" class="primary print-go">Imprimir</button>
@@ -178,11 +178,12 @@
                         <h3>Impressoras de rede</h3>
                         <p class="hint">Impressoras ligadas por cabo de rede ou Wi-Fi recebem as etiquetas direto pelo IP (porta 9100), sem instalar driver.</p>
                         <div id="cfg-net-list"></div>
-                        <div class="row3">
-                            <input id="cfg-net-name" placeholder="Nome (ex.: Expedição)">
-                            <input id="cfg-net-host" placeholder="IP (ex.: 192.168.0.50)">
-                            <input id="cfg-net-port" type="number" value="9100">
+                        <div class="row3 net-fields">
+                            <label>Nome<input id="cfg-net-name" placeholder="ex.: Expedição"></label>
+                            <label>IP<input id="cfg-net-host" placeholder="ex.: 192.168.0.50" aria-describedby="cfg-net-err"></label>
+                            <label>Porta<input id="cfg-net-port" type="number" value="9100"></label>
                         </div>
+                        <p id="cfg-net-err" class="field-err" role="alert"></p>
                         <div class="btn-row"><button id="cfg-net-test">Testar conexão</button><button id="cfg-net-add" class="primary">Adicionar</button></div>
                     </div>
                     <div class="card-box">
@@ -328,7 +329,7 @@
         <span id="sel-summary"></span>
         <span class="grow"></span>
         <label class="inline">Cópias <input id="copies" type="number" min="1" max="999" value="1"/></label>
-        <button id="act-zpl">Salvar ZPL</button>
+        <button id="act-zpl" class="ghost" title="Salva as etiquetas num arquivo .zpl, para usar em outro programa">Salvar ZPL</button>
         <button id="act-pdf">Exportar PDF</button>
         <span id="act-target" class="print-target"></span>
         <button id="act-print" class="primary print-go" disabled>Imprimir</button>

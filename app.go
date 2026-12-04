@@ -469,6 +469,7 @@ func (a *App) Print(sel []Selection, copies int) Result {
 		copies = 1
 	}
 	total := 0
+	unit := "etiqueta"
 	var errs []string
 	for _, p := range parts {
 		data := zpl.Join(p.preamble, p.items, adj, copies)
@@ -477,11 +478,44 @@ func (a *App) Print(sel []Selection, copies int) Result {
 			continue
 		}
 		total += len(p.items) * copies
+		if p.cols > 1 {
+			unit = "linha"
+		}
 	}
 	if len(errs) > 0 {
 		return fail("%s", strings.Join(errs, "\n"))
 	}
-	return ok("%d etiqueta(s) enviada(s) para %s.", total, a.currentPrinter())
+	return ok("%s enviada%s para %s.", countText(total, unit), pluralS(total), a.currentPrinter())
+}
+
+// countText escreve "1 etiqueta" / "301 etiquetas" (ou linhas).
+func countText(n int, unit string) string {
+	return fmt.Sprintf("%d %s%s", n, unit, pluralS(n))
+}
+
+func pluralS(n int) string {
+	if n == 1 {
+		return ""
+	}
+	return "s"
+}
+
+// queueName dá nome à impressão da fila pelo que saiu: "Caneca Azul ×1 · FRÁGIL ×300".
+func (a *App) queueName(queue []QueueItem) string {
+	var parts []string
+	for _, q := range queue {
+		if it, found := a.lib.Get(q.ID); found && q.Quantity > 0 {
+			parts = append(parts, fmt.Sprintf("%s ×%d", it.Name, q.Quantity))
+		}
+	}
+	name := strings.Join(parts, " · ")
+	if r := []rune(name); len(r) > 90 {
+		name = string(r[:89]) + "…"
+	}
+	if name == "" {
+		name = "Biblioteca"
+	}
+	return name
 }
 
 // pdfJob é uma etiqueta a desenhar no PDF.
@@ -1052,11 +1086,12 @@ func (a *App) PrintQueue(queue []QueueItem) Result {
 		return fail("%v", err)
 	}
 	data := zpl.Join("", rowsToItems(rows), adj, 1)
-	if err := a.send("Biblioteca", []byte(data), len(rows), 1); err != nil {
+	// No histórico conta etiquetas de verdade (como no botão), não linhas do rolo.
+	if err := a.send(a.queueName(queue), []byte(data), units, 1); err != nil {
 		return fail("%v", err)
 	}
 	a.rememberSeq(queue)
-	return ok("%d etiqueta(s) em %d linha(s) enviadas para %s.", units, len(rows), a.currentPrinter())
+	return ok("%s enviada%s para %s.", countText(units, "etiqueta"), pluralS(units), a.currentPrinter())
 }
 
 func (a *App) QueuePDF(queue []QueueItem) Result {

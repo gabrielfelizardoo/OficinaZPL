@@ -69,8 +69,21 @@ export function initConfig(h) {
   };
 
   const net = () => ({ name: $('#cfg-net-name').value, host: $('#cfg-net-host').value, port: parseInt($('#cfg-net-port').value) || 9100 });
-  $('#cfg-net-test').onclick = async (e) => { e.target.disabled = true; showResult(await App.TestNetPrinter(net().host, net().port)); e.target.disabled = false; };
+  // Erro no próprio campo: sem IP não há o que testar.
+  const needHost = () => {
+    const ok = !!net().host.trim();
+    $('#cfg-net-host').classList.toggle('invalid', !ok);
+    $('#cfg-net-err').textContent = ok ? '' : 'Digite o IP da impressora (ex.: 192.168.0.50).';
+    if (!ok) $('#cfg-net-host').focus();
+    return ok;
+  };
+  $('#cfg-net-host').addEventListener('input', () => { $('#cfg-net-host').classList.remove('invalid'); $('#cfg-net-err').textContent = ''; });
+  $('#cfg-net-test').onclick = async (e) => {
+    if (!needHost()) return;
+    e.target.disabled = true; showResult(await App.TestNetPrinter(net().host, net().port)); e.target.disabled = false;
+  };
   $('#cfg-net-add').onclick = async () => {
+    if (!needHost()) return;
     const n = net();
     const r = await App.AddNetPrinter(n.name, n.host, n.port);
     showResult(r);

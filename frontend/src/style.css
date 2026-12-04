@@ -320,3 +320,10 @@ body.station-full .topbar, body.station-full .side { display: none; }
   .side { width: 250px; }
   .dz-layout { grid-template-columns: 150px minmax(0, 1fr) 240px; gap: 12px; }
 }
+
+/* Erro no próprio campo */
+input.invalid, select.invalid, textarea.invalid { border-color: var(--danger); }
+.field-err { margin: 4px 0 0; font-size: 12px; color: var(--danger); min-height: 0; }
+.field-err:empty { display: none; }
+.net-fields label { display: block; font-size: 12px; color: var(--muted); }
+.net-fields input { width: 100%; margin-top: 3px; }
