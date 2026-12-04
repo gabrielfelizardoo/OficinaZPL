@@ -46,6 +46,8 @@ type Settings struct {
 
 	// Idioma da interface: pt-BR, en, es.
 	Language string `json:"language"`
+	// Tema: "" (igual ao sistema), "claro" ou "escuro".
+	Theme string `json:"theme"`
 
 	// Modo estação: quantidade padrão por leitura.
 	StationQty int `json:"stationQty"`

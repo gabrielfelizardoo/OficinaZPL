@@ -197,6 +197,11 @@ async function loadPrinters() {
 }
 $('#refresh-printers').onclick = loadPrinters;
 $('#printer').onchange = () => { settings.printer = $('#printer').value; save(); refreshPlans(); };
+// Tema: "" segue o sistema; "claro" ou "escuro" fixa.
+function applyTheme(v) {
+  if (v) document.documentElement.dataset.theme = v;
+  else delete document.documentElement.dataset.theme;
+}
 function refreshPlans() {
   updateSummary();
   updateQueue();
@@ -939,7 +944,8 @@ $('#hist-clear').onclick = async () => {
 };
 
 // ---------- criador ----------
-const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, confirmPrint, paintPrintButton, printerName, switchTab, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
+const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, confirmPrint, paintPrintButton, printerName, switchTab,
+  setTheme: (v) => { settings.theme = v; applyTheme(v); save(); }, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);
@@ -948,6 +954,7 @@ initUpdate(helpers);
 // ---------- início ----------
 (async () => {
   const st0 = await App.GetSettings();
+  applyTheme(st0.theme);
   initI18n(st0.language || 'pt-BR');
   await loadPrinters();
   fillSettings();

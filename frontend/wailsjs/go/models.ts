@@ -803,6 +803,7 @@ export namespace store {
 	    serverPort: number;
 	    serverPin: string;
 	    language: string;
+	    theme: string;
 	    stationQty: number;
 	    seeded?: number;
 	    updatesOff?: boolean;
@@ -833,6 +834,7 @@ export namespace store {
 	        this.serverPort = source["serverPort"];
 	        this.serverPin = source["serverPin"];
 	        this.language = source["language"];
+	        this.theme = source["theme"];
 	        this.stationQty = source["stationQty"];
 	        this.seeded = source["seeded"];
 	        this.updatesOff = source["updatesOff"];

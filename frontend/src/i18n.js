@@ -2,6 +2,12 @@
 // Um observador traduz os textos assim que aparecem na tela, inclusive mensagens vindas do app.
 // Para acrescentar ou corrigir uma tradução, edite a tabela abaixo: [português, inglês, espanhol].
 const T = [
+  ['Idioma e aparência', 'Language and appearance', 'Idioma y apariencia'],
+  ['Tema', 'Theme', 'Tema'],
+  ['Igual ao sistema', 'Same as the system', 'Igual que el sistema'],
+  ['Claro', 'Light', 'Claro'],
+  ['Escuro', 'Dark', 'Oscuro'],
+  ['No escuro, as etiquetas continuam brancas, como o papel.', 'In dark mode, labels stay white, like the paper.', 'En modo oscuro, las etiquetas siguen blancas, como el papel.'],
   ['Elementos', 'Elements', 'Elementos'],
   ['A etiqueta está vazia. Use “Adicionar”, ao lado.', 'The label is empty. Use “Add”, on the side.', 'La etiqueta está vacía. Usa “Agregar”, al lado.'],
   ['Velocidade', 'Speed', 'Velocidad'],

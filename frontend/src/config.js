@@ -31,6 +31,7 @@ export function initConfig(h) {
     $('#cfg-srv-on').checked = s.serverEnabled;
     renderServer(await App.GetServerStatus());
     $('#cfg-language').value = s.language || 'pt-BR';
+    $('#cfg-theme').value = s.theme || '';
     renderBackup(await App.GetBackupStatus());
   }
 
@@ -165,6 +166,9 @@ export function initConfig(h) {
   $('#cfg-srv-on').onchange = applyServer;
   $('#cfg-srv-port').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
   $('#cfg-srv-pin').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
+
+  // tema: muda na hora, sem reabrir
+  $('#cfg-theme').onchange = () => h.setTheme($('#cfg-theme').value);
 
   // idioma
   $('#cfg-language').onchange = async () => {
