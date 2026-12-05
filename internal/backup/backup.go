@@ -1,0 +1,610 @@
+// Package backup guarda cópias de segurança da biblioteca e das preferências.
+//
+// Cada cópia é um pacote .zip com três arquivos:
+//
+//	biblioteca.json   as etiquetas e as pastas (o mesmo formato de "Exportar")
+//	preferencias.json rolos, calibração, impressoras e o resto das configurações
+//	indice.json       quando, por quê, versão do app e quantas etiquetas
+//
+// Tipos de cópia (o tipo vai no nome do arquivo):
+//
+//	oficinazpl-2026-12-04.zip                           a do dia (fica a última versão do dia)
+//	oficinazpl-2026-12-04-181230-alteracao.zip          depois de uma alteração
+//	oficinazpl-2026-12-04-181230-antes-de-importar.zip  antes de uma ação arriscada
+//
+// As cópias antigas do app (biblioteca-AAAA-MM-DD.json) continuam valendo para restaurar.
+package backup
+
+import (
+	"archive/zip"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// Quantas cópias ficam de cada tipo e o teto de espaço de todas juntas.
+const (
+	KeepDaily   = 30
+	KeepChanges = 10
+	KeepSafety  = 10
+	MaxBytes    = 500 << 20
+	// Depois de uma alteração, espera este tempo antes de copiar (várias alterações seguidas viram uma cópia).
+	Delay = 2 * time.Minute
+	// Pasta criada dentro do segundo destino escolhido pela pessoa.
+	ExtraSubdir = "OficinaZPL - copias de seguranca"
+	Format      = 1
+)
+
+// Motivos de uma cópia.
+const (
+	Daily         = "diaria"
+	Change        = "alteracao"
+	Manual        = "manual"
+	BeforeImport  = "antes-de-importar"
+	BeforeRestore = "antes-de-restaurar"
+	BeforeFolder  = "antes-de-apagar-pasta"
+	Legacy        = "antiga"
+)
+
+// Index é o indice.json de um pacote.
+type Index struct {
+	App        string    `json:"app"`
+	Format     int       `json:"formato"`
+	Created    time.Time `json:"criada"`
+	Reason     string    `json:"motivo"`
+	AppVersion string    `json:"versaoApp"`
+	Labels     int       `json:"etiquetas"`
+	Folders    int       `json:"pastas"`
+}
+
+// Entry descreve uma cópia para a tela de restaurar.
+type Entry struct {
+	Name        string    `json:"name"`
+	Path        string    `json:"path"`
+	When        time.Time `json:"when"`
+	Reason      string    `json:"reason"`
+	Labels      int       `json:"labels"`
+	Size        int64     `json:"size"`
+	HasSettings bool      `json:"hasSettings"`
+	Extra       bool      `json:"extra"` // está no segundo destino
+}
+
+// Manager faz as cópias. Lê os arquivos do disco (nunca a memória do app), então pode
+// rodar ao mesmo tempo que a biblioteca grava.
+type Manager struct {
+	mu      sync.Mutex
+	dataDir string
+	dir     string
+	version string
+	extra   string // segundo destino ("" = nenhum)
+	timer   *time.Timer
+	pending bool
+	now     func() time.Time
+	limit   int64 // teto de espaço (MaxBytes; menor nos testes)
+
+	// Situação mostrada na tela.
+	lastExtraErr string
+	lastExtraOK  time.Time
+	trimmed      int // cópias apagadas pelo teto de espaço na última limpeza
+}
+
+func New(dataDir, appVersion string) *Manager {
+	return &Manager{dataDir: dataDir, dir: filepath.Join(dataDir, "copias-de-seguranca"), version: appVersion, now: time.Now, limit: MaxBytes}
+}
+
+// Dir é a pasta das cópias locais.
+func (m *Manager) Dir() string { return m.dir }
+
+// SetExtra define o segundo destino (pasta escolhida pela pessoa; "" desliga).
+func (m *Manager) SetExtra(dir string) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.extra = strings.TrimSpace(dir)
+	m.lastExtraErr, m.lastExtraOK = "", time.Time{}
+}
+
+// ExtraDir é a pasta onde as cópias vão dentro do segundo destino.
+func (m *Manager) ExtraDir() string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.extraDirLocked()
+}
+
+func (m *Manager) extraDirLocked() string {
+	if m.extra == "" {
+		return ""
+	}
+	return filepath.Join(m.extra, ExtraSubdir)
+}
+
+// Changed avisa que algo mudou. A cópia sai depois de Delay, juntando as mudanças desse tempo.
+func (m *Manager) Changed() {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.pending = true
+	if m.timer == nil {
+		m.timer = time.AfterFunc(Delay, func() { _, _ = m.Flush() })
+	}
+}
+
+// Flush faz agora a cópia de uma alteração pendente (ao fechar o app, por exemplo).
+func (m *Manager) Flush() (Entry, error) {
+	m.mu.Lock()
+	if m.timer != nil {
+		m.timer.Stop()
+		m.timer = nil
+	}
+	if !m.pending {
+		m.mu.Unlock()
+		return Entry{}, nil
+	}
+	m.pending = false
+	m.mu.Unlock()
+	return m.Snapshot(Change)
+}
+
+// EnsureDaily faz a cópia do dia se ela ainda não existe (ao abrir o app).
+func (m *Manager) EnsureDaily() {
+	if _, err := os.Stat(m.dailyPath(m.dir)); err == nil {
+		return
+	}
+	_, _ = m.Snapshot(Daily)
+}
+
+func (m *Manager) dailyPath(dir string) string {
+	return filepath.Join(dir, "oficinazpl-"+m.now().Format("2006-01-02")+".zip")
+}
+
+// ErrEmpty: não há biblioteca nem preferências em disco, então não há o que copiar.
+var ErrEmpty = errors.New("ainda não há nada para copiar")
+
+// Snapshot grava um pacote agora. Toda cópia também atualiza a cópia do dia (local e no segundo destino).
+func (m *Manager) Snapshot(reason string) (Entry, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	data, idx, err := m.packLocked(reason)
+	if err != nil {
+		return Entry{}, err
+	}
+	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+		return Entry{}, err
+	}
+	daily := m.dailyPath(m.dir)
+	path := daily
+	if reason != Daily {
+		path = filepath.Join(m.dir, fmt.Sprintf("oficinazpl-%s-%s.zip", idx.Created.Format("2006-01-02-150405"), reason))
+		if _, err := os.Stat(path); err == nil { // duas cópias no mesmo segundo
+			path = strings.TrimSuffix(path, ".zip") + "-2.zip"
+		}
+		if err := writeAtomic(path, data); err != nil {
+			return Entry{}, err
+		}
+	}
+	// A cópia do dia guarda o estado mais novo do dia. As "antes de" guardam o estado anterior a
+	// uma ação, que é o que está em disco agora, então também servem para atualizar a do dia.
+	if err := writeAtomic(daily, data); err != nil && reason == Daily {
+		return Entry{}, err
+	}
+	m.copyExtraLocked(data)
+	m.pruneLocked()
+	e := Entry{Name: filepath.Base(path), Path: path, When: idx.Created, Reason: reason, Labels: idx.Labels, HasSettings: true}
+	if st, err := os.Stat(path); err == nil {
+		e.Size = st.Size()
+	}
+	return e, nil
+}
+
+// copyExtraLocked grava a cópia do dia no segundo destino. Se a pasta sumiu (pen drive fora,
+// nuvem desconectada), guarda o erro para a tela e tenta de novo na próxima cópia.
+func (m *Manager) copyExtraLocked(data []byte) {
+	dir := m.extraDirLocked()
+	if dir == "" {
+		return
+	}
+	if _, err := os.Stat(m.extra); err != nil {
+		m.lastExtraErr = "a pasta não está disponível (pen drive desconectado ou nuvem fora do ar?)"
+		return
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		m.lastExtraErr = "não consegui criar a pasta das cópias lá: " + err.Error()
+		return
+	}
+	if err := writeAtomic(m.dailyPath(dir), data); err != nil {
+		m.lastExtraErr = "não consegui gravar lá: " + err.Error()
+		return
+	}
+	m.lastExtraErr, m.lastExtraOK = "", m.now()
+	files, _ := filepath.Glob(filepath.Join(dir, "oficinazpl-????-??-??.zip"))
+	sort.Strings(files)
+	for len(files) > KeepDaily {
+		_ = os.Remove(files[0])
+		files = files[1:]
+	}
+}
+
+// packLocked monta o .zip com o que está em disco agora.
+func (m *Manager) packLocked(reason string) ([]byte, Index, error) {
+	lib, libErr := os.ReadFile(filepath.Join(m.dataDir, "biblioteca.json"))
+	prefs, prefErr := os.ReadFile(filepath.Join(m.dataDir, "preferencias.json"))
+	idx := Index{App: "OficinaZPL", Format: Format, Created: m.now(), Reason: reason, AppVersion: m.version}
+	if libErr == nil {
+		n, f, err := CountLibrary(lib)
+		if err != nil {
+			// Biblioteca estragada: não grava por cima das cópias boas.
+			return nil, idx, fmt.Errorf("a biblioteca em disco não está legível: %w", err)
+		}
+		idx.Labels, idx.Folders = n, f
+	}
+	if libErr != nil && prefErr != nil {
+		return nil, idx, ErrEmpty
+	}
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	add := func(name string, data []byte) error {
+		w, err := zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Deflate, Modified: idx.Created})
+		if err != nil {
+			return err
+		}
+		_, err = w.Write(data)
+		return err
+	}
+	ij, _ := json.MarshalIndent(idx, "", "  ")
+	if err := add("indice.json", ij); err != nil {
+		return nil, idx, err
+	}
+	if libErr == nil {
+		if err := add("biblioteca.json", lib); err != nil {
+			return nil, idx, err
+		}
+	}
+	if prefErr == nil {
+		if err := add("preferencias.json", prefs); err != nil {
+			return nil, idx, err
+		}
+	}
+	if err := zw.Close(); err != nil {
+		return nil, idx, err
+	}
+	return buf.Bytes(), idx, nil
+}
+
+// CountLibrary confere se o conteúdo é uma biblioteca da OficinaZPL e conta etiquetas e pastas.
+func CountLibrary(data []byte) (labels, folders int, err error) {
+	var f struct {
+		App     string            `json:"app"`
+		Items   []json.RawMessage `json:"items"`
+		Folders []string          `json:"folders"`
+	}
+	if err := json.Unmarshal(data, &f); err != nil {
+		return 0, 0, err
+	}
+	if f.App != "OficinaZPL" {
+		return 0, 0, errors.New("não é uma biblioteca da OficinaZPL")
+	}
+	return len(f.Items), len(f.Folders), nil
+}
+
+// kind diz o tipo de cópia pelo nome do arquivo ("" = não é uma cópia).
+func kind(name string) string {
+	switch {
+	case strings.HasPrefix(name, "biblioteca-") && strings.HasSuffix(name, ".json"):
+		return Legacy
+	case !strings.HasPrefix(name, "oficinazpl-") || !strings.HasSuffix(name, ".zip"):
+		return ""
+	}
+	rest := strings.TrimSuffix(strings.TrimPrefix(name, "oficinazpl-"), ".zip")
+	if len(rest) == len("2006-01-02") {
+		return Daily
+	}
+	if len(rest) > len("2006-01-02-150405-") { // 2006-01-02-150405-motivo[-2]
+		return strings.TrimSuffix(rest[len("2006-01-02-150405-"):], "-2")
+	}
+	return ""
+}
+
+// whenFromName lê a data/hora do nome do arquivo.
+func whenFromName(name string) time.Time {
+	s := strings.TrimPrefix(strings.TrimPrefix(name, "oficinazpl-"), "biblioteca-")
+	if len(s) >= len("2006-01-02-150405") {
+		if t, err := time.ParseInLocation("2006-01-02-150405", s[:len("2006-01-02-150405")], time.Local); err == nil {
+			return t
+		}
+	}
+	if len(s) >= len("2006-01-02") {
+		if t, err := time.ParseInLocation("2006-01-02", s[:10], time.Local); err == nil {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func (m *Manager) files(dir string) []string {
+	if dir == "" {
+		return nil
+	}
+	var out []string
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if !e.IsDir() && kind(e.Name()) != "" {
+			out = append(out, filepath.Join(dir, e.Name()))
+		}
+	}
+	return out
+}
+
+// pruneLocked apaga as cópias além do limite de cada tipo e, se passar do teto de espaço,
+// as mais antigas (nunca a mais nova de todas).
+func (m *Manager) pruneLocked() {
+	groups := map[string][]string{}
+	for _, f := range m.files(m.dir) {
+		switch kind(filepath.Base(f)) {
+		case Daily, Legacy:
+			groups[Daily] = append(groups[Daily], f)
+		case Change, Manual:
+			groups[Change] = append(groups[Change], f)
+		default:
+			groups["antes"] = append(groups["antes"], f)
+		}
+	}
+	keep := map[string]int{Daily: KeepDaily, Change: KeepChanges, "antes": KeepSafety}
+	for g, files := range groups {
+		sortByTime(files)
+		for len(files) > keep[g] {
+			_ = os.Remove(files[0])
+			files = files[1:]
+		}
+	}
+	all := m.files(m.dir)
+	sortByTime(all)
+	var total int64
+	sizes := make([]int64, len(all))
+	for i, f := range all {
+		if st, err := os.Stat(f); err == nil {
+			sizes[i] = st.Size()
+			total += sizes[i]
+		}
+	}
+	m.trimmed = 0
+	for i := 0; total > m.limit && i < len(all)-1; i++ {
+		if os.Remove(all[i]) == nil {
+			total -= sizes[i]
+			m.trimmed++
+		}
+	}
+}
+
+// sortByTime põe da mais antiga para a mais nova. No mesmo dia, a cópia do dia (sem hora)
+// fica por último, porque guarda a versão final do dia.
+func sortByTime(files []string) {
+	sort.SliceStable(files, func(i, j int) bool {
+		a, b := filepath.Base(files[i]), filepath.Base(files[j])
+		ta, tb := whenFromName(a), whenFromName(b)
+		da, db := ta.Format("2006-01-02"), tb.Format("2006-01-02")
+		if da != db {
+			return da < db
+		}
+		ka, kb := kind(a) == Daily, kind(b) == Daily
+		if ka != kb {
+			return kb
+		}
+		return ta.Before(tb)
+	})
+}
+
+// List devolve as cópias (locais e do segundo destino), da mais nova para a mais antiga.
+func (m *Manager) List() []Entry {
+	m.mu.Lock()
+	extraDir := m.extraDirLocked()
+	m.mu.Unlock()
+	var out []Entry
+	for _, src := range []struct {
+		dir   string
+		extra bool
+	}{{m.dir, false}, {extraDir, true}} {
+		for _, f := range m.files(src.dir) {
+			if e, err := Inspect(f); err == nil {
+				e.Extra = src.extra
+				out = append(out, e)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].When.After(out[j].When) })
+	return dedupe(out)
+}
+
+// dedupe esconde cópias iguais: cada alteração grava a cópia "depois de uma mudança" e atualiza a
+// do dia com o mesmo conteúdo (e a do segundo destino também). Fica uma só, a mais útil de mostrar.
+func dedupe(list []Entry) []Entry {
+	rank := func(e Entry) int {
+		switch {
+		case e.Extra:
+			return 2
+		case e.Reason == Daily:
+			return 1
+		}
+		return 0
+	}
+	type key struct {
+		sec    int64
+		labels int
+	}
+	best := map[key]int{}
+	var out []Entry
+	for _, e := range list {
+		k := key{e.When.Unix(), e.Labels}
+		if i, ok := best[k]; ok {
+			if rank(e) < rank(out[i]) {
+				out[i] = e
+			}
+			continue
+		}
+		best[k] = len(out)
+		out = append(out, e)
+	}
+	return out
+}
+
+// Inspect lê o resumo de uma cópia (pacote .zip ou biblioteca .json antiga/exportada).
+func Inspect(path string) (Entry, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return Entry{}, err
+	}
+	name := filepath.Base(path)
+	e := Entry{Name: name, Path: path, Size: st.Size(), Reason: kind(name), When: whenFromName(name)}
+	if e.When.IsZero() || e.Reason == Legacy {
+		e.When = st.ModTime()
+	}
+	p, err := Open(path)
+	if err != nil {
+		return Entry{}, err
+	}
+	if !p.Index.Created.IsZero() {
+		e.When = p.Index.Created
+	}
+	if p.Index.Reason != "" {
+		e.Reason = p.Index.Reason
+	}
+	e.Labels = p.Index.Labels
+	e.HasSettings = p.Settings != nil
+	return e, nil
+}
+
+// Package é o conteúdo de uma cópia aberta.
+type Package struct {
+	Index    Index
+	Library  []byte // nil se a cópia não tem biblioteca
+	Settings []byte // nil se a cópia não tem preferências (cópias antigas e exportações)
+}
+
+// Open lê uma cópia: pacote .zip ou biblioteca .json (cópias antigas e arquivos exportados).
+func Open(path string) (Package, error) {
+	var p Package
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return p, err
+		}
+		n, f, err := CountLibrary(data)
+		if err != nil {
+			return p, errors.New("este arquivo não é uma biblioteca da OficinaZPL")
+		}
+		p.Library = data
+		p.Index = Index{App: "OficinaZPL", Reason: Legacy, Labels: n, Folders: f}
+		return p, nil
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return p, errors.New("este arquivo não é uma cópia da OficinaZPL (ou está estragado)")
+	}
+	defer zr.Close()
+	for _, f := range zr.File {
+		switch f.Name {
+		case "indice.json", "biblioteca.json", "preferencias.json":
+		default:
+			continue
+		}
+		data, err := readZipFile(f)
+		if err != nil {
+			return p, fmt.Errorf("a cópia está estragada (%s)", f.Name)
+		}
+		switch f.Name {
+		case "indice.json":
+			_ = json.Unmarshal(data, &p.Index)
+		case "biblioteca.json":
+			if _, _, err := CountLibrary(data); err != nil {
+				return p, errors.New("a biblioteca dentro da cópia está estragada")
+			}
+			p.Library = data
+		case "preferencias.json":
+			if !json.Valid(data) {
+				return p, errors.New("as preferências dentro da cópia estão estragadas")
+			}
+			p.Settings = data
+		}
+	}
+	if p.Index.App != "OficinaZPL" {
+		return p, errors.New("este arquivo não é uma cópia da OficinaZPL")
+	}
+	if p.Index.Format > Format {
+		return p, errors.New("esta cópia foi feita por uma versão mais nova do app; atualize o app para restaurar")
+	}
+	if p.Library == nil && p.Settings == nil {
+		return p, errors.New("a cópia está vazia")
+	}
+	return p, nil
+}
+
+const maxEntry = 1 << 30
+
+func readZipFile(f *zip.File) ([]byte, error) {
+	if f.UncompressedSize64 > maxEntry {
+		return nil, errors.New("arquivo grande demais")
+	}
+	rc, err := f.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer rc.Close()
+	return io.ReadAll(io.LimitReader(rc, maxEntry))
+}
+
+// LatestLibrary devolve a biblioteca da cópia mais nova que esteja legível (para recuperar
+// um arquivo estragado ao abrir o app) e o nome da cópia.
+func LatestLibrary(dataDir string) ([]byte, string) {
+	m := New(dataDir, "")
+	for _, e := range m.List() {
+		if p, err := Open(e.Path); err == nil && p.Library != nil {
+			return p.Library, e.Name
+		}
+	}
+	return nil, ""
+}
+
+// Status resume a situação para a tela.
+type Status struct {
+	Dir        string    `json:"dir"`
+	Count      int       `json:"count"`
+	TotalBytes int64     `json:"totalBytes"`
+	LimitBytes int64     `json:"limitBytes"`
+	Last       time.Time `json:"last"`
+	Pending    bool      `json:"pending"`
+	ExtraDir   string    `json:"extraDir"`
+	ExtraOK    time.Time `json:"extraOK"`
+	ExtraError string    `json:"extraError"`
+	Trimmed    int       `json:"trimmed"`
+}
+
+func (m *Manager) Status() Status {
+	files := m.files(m.dir)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	s := Status{Dir: m.dir, Count: len(files), Pending: m.pending, ExtraDir: m.extraDirLocked(),
+		ExtraOK: m.lastExtraOK, ExtraError: m.lastExtraErr, Trimmed: m.trimmed, LimitBytes: m.limit}
+	for _, f := range files {
+		if st, err := os.Stat(f); err == nil {
+			s.TotalBytes += st.Size()
+			if st.ModTime().After(s.Last) {
+				s.Last = st.ModTime()
+			}
+		}
+	}
+	return s
+}
+
+func writeAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	return os.Rename(tmp, path)
+}

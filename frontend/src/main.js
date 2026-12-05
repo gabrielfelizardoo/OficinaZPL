@@ -5,6 +5,7 @@ import { initDesigner } from './designer.js';
 import { initStation } from './station.js';
 import { initConfig } from './config.js';
 import { initSizes, calibText, sizeLabel } from './sizes.js';
+import { initFolders } from './libfolders.js';
 import { initUpdate } from './update.js';
 import { importPDF } from './pdfimport.js';
 import { t, initI18n } from './i18n.js';
@@ -318,6 +319,9 @@ OnFileDrop((x, y, paths) => {
   document.body.classList.remove('dragging');
   openPaths(paths);
 }, false);
+// Arrastar algo de dentro da própria tela (imagem de etiqueta, texto) não é soltar arquivo:
+// o sistema trataria como arquivo e o app fecharia. Só arquivos vindos de fora entram por aqui.
+document.addEventListener('dragstart', (e) => e.preventDefault());
 window.addEventListener('dragover', (e) => { e.preventDefault(); document.body.classList.add('dragging'); });
 window.addEventListener('dragleave', (e) => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
 window.addEventListener('drop', () => document.body.classList.remove('dragging'));
@@ -610,8 +614,12 @@ async function openSaveDialog(fileId) {
 }
 
 // ---------- biblioteca ----------
+const folders = initFolders({ $, esc, t, toast, showResult, confirmDialog, openModal, closeModal,
+  onChange: () => loadLibrary(), onSelect: () => renderLibrary() });
+
 async function loadLibrary() {
   libItems = await App.LibraryItems();
+  await folders.load(libItems);
   const tags = await App.LibraryTags();
   if (libTag && !tags.includes(libTag)) libTag = '';
   $('#lib-tags').innerHTML = tags.length
@@ -619,20 +627,19 @@ async function loadLibrary() {
        ...tags.map((t) => `<button class="chip${t === libTag ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`)].join('')
     : '';
   queue = queue.filter((q) => libItems.find((i) => i.id === q.id));
-  renderLibrary();
+  renderLibrary(true);
   updateQueue();
 }
 
-function renderLibrary() {
-  const q = $('#lib-search').value.trim().toLowerCase();
-  if (!libItems.length) {
-    $('#lib-grid').innerHTML = '<div class="empty">A biblioteca está vazia.<br>Abra um arquivo na aba <b>Arquivos</b> e use “Salvar na biblioteca…”.</div>';
-    return;
-  }
-  const list = libItems.filter((it) =>
-    (!libTag || it.tags.includes(libTag)) &&
-    (!q || it.name.toLowerCase().includes(q) || it.tags.some((t) => t.includes(q))));
-  $('#lib-grid').innerHTML = list.map((it) => `
+// A grade mostra as etiquetas aos poucos (LIB_PAGE por vez) e só desenha as miniaturas que
+// aparecem na tela: com milhares de etiquetas a biblioteca continua leve.
+const LIB_PAGE = 120;
+let libList = [];
+let libShown = 0;
+let libThumbs = null;
+let libMore = null;
+
+const libCard = (it) => `
     <div class="card lib-card" data-id="${it.id}">
       <div class="thumb" data-lib="${it.id}"><span class="loading">carregando…</span></div>
       <div class="name-row">
@@ -642,19 +649,66 @@ function renderLibrary() {
           <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">${icon('excluir')}</button>
         </div>
       </div>
-      <div class="tags">${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
+      <div class="tags">${it.folder && it.folder !== folders.current() ? `<span class="badge folder" title="${esc(it.folder.replaceAll('/', ' › '))}">${icon('pasta')}${esc(it.folder.slice(it.folder.lastIndexOf('/') + 1))}</span>` : ''}${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
         <input type="number" min="1" value="1" class="qty" title="Quantidade" aria-label="Quantidade de ${esc(it.name)}">
         <button data-a="add" class="soft">Adicionar</button>
       </div>
-    </div>`).join('') || '<div class="empty">Nada encontrado.</div>';
-  $('#lib-grid').querySelectorAll('[data-lib]').forEach((el) => {
-    App.LibraryThumb(el.dataset.lib, 320).then((src) => { el.innerHTML = `<img src="${src}" alt="">`; }).catch(() => { el.textContent = '—'; });
-  });
+    </div>`;
+
+// keep = manter quantas já estavam à mostra (depois de editar ou excluir, a grade não encolhe).
+function renderLibrary(keep = false) {
+  const q = $('#lib-search').value.trim().toLowerCase();
+  const before = libShown;
+  libThumbs?.disconnect();
+  libMore?.disconnect();
+  libShown = 0;
+  if (!libItems.length) {
+    $('#lib-grid').innerHTML = '<div class="empty">A biblioteca está vazia.<br>Abra um arquivo na aba <b>Arquivos</b> e use “Salvar na biblioteca…”.</div>';
+    return;
+  }
+  libList = libItems.filter((it) =>
+    folders.matches(it) &&
+    (!libTag || it.tags.includes(libTag)) &&
+    (!q || it.name.toLowerCase().includes(q) || it.tags.some((t) => t.includes(q))));
+  if (!libList.length) {
+    $('#lib-grid').innerHTML = folders.current() !== '*' && !q && !libTag
+      ? '<div class="empty">Esta pasta está vazia.<br>Arraste etiquetas até ela, ou escolha a pasta na janela de editar (lápis).</div>'
+      : '<div class="empty">Nada encontrado.</div>';
+    return;
+  }
+  $('#lib-grid').innerHTML = '';
+  libThumbs = new IntersectionObserver((entries) => {
+    for (const e of entries) {
+      if (!e.isIntersecting) continue;
+      const el = e.target;
+      libThumbs.unobserve(el);
+      App.LibraryThumb(el.dataset.lib, 320).then((src) => { el.innerHTML = `<img src="${src}" alt="">`; }).catch(() => { el.textContent = '—'; });
+    }
+  }, { root: $('.content'), rootMargin: '400px' });
+  libMore = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) showMoreLibrary(); }, { root: $('.content'), rootMargin: '600px' });
+  showMoreLibrary(keep ? Math.max(LIB_PAGE, before) : LIB_PAGE);
 }
 
-$('#lib-search').addEventListener('input', renderLibrary);
+// Acrescenta mais cartões no fim da grade, sem redesenhar os que já estão lá.
+function showMoreLibrary(n = LIB_PAGE) {
+  const grid = $('#lib-grid');
+  grid.querySelector('.lib-more')?.remove();
+  const next = libList.slice(libShown, libShown + n);
+  if (!next.length) return;
+  grid.insertAdjacentHTML('beforeend', next.map(libCard).join(''));
+  libShown += next.length;
+  grid.querySelectorAll('.thumb[data-lib]:not([data-seen])').forEach((el) => { el.dataset.seen = '1'; libThumbs.observe(el); });
+  const rest = libList.length - libShown;
+  if (rest > 0) {
+    grid.insertAdjacentHTML('beforeend', `<div class="lib-more"><span class="muted small">${libShown} de ${libList.length}</span>
+      <button class="soft" data-more>Mostrar mais ${Math.min(LIB_PAGE, rest)}</button></div>`);
+    libMore.observe(grid.querySelector('.lib-more'));
+  }
+}
+
+$('#lib-search').addEventListener('input', () => renderLibrary());
 $('#lib-tags').addEventListener('click', (e) => {
   const c = e.target.closest('.chip');
   if (!c) return;
@@ -664,6 +718,7 @@ $('#lib-tags').addEventListener('click', (e) => {
 });
 
 $('#lib-grid').addEventListener('click', async (e) => {
+  if (e.target.closest('[data-more]')) { showMoreLibrary(); return; }
   const btn = e.target.closest('button[data-a]');
   if (!btn) return;
   const card = btn.closest('.lib-card');
@@ -683,10 +738,42 @@ $('#lib-grid').addEventListener('click', async (e) => {
     await loadLibrary();
   }
   if (btn.dataset.a === 'edit') {
-    if (it.hasDesign) designer.load(it);
+    if (it.hasDesign) openInfoEditor(it);
     else openEditor(it);
   }
 });
+
+// Etiqueta do Criador: nome e tags aqui; o desenho se muda no Criador.
+function openInfoEditor(it) {
+  const box = openModal(`
+    <div class="modal-head"><h2>Editar etiqueta</h2>
+      <p>Troque o nome e as tags. Para mudar textos, códigos ou posições, abra no Criador.</p></div>
+    <div class="modal-body form">
+      <label>Nome<input id="inf-name"></label>
+      <label>Tags (separe por vírgula)<input id="inf-tags" placeholder="ex.: produto, moto"></label>
+      <label>Pasta<select id="inf-folder">${folders.options(it.folder || '')}</select></label>
+    </div>
+    <div class="modal-foot">
+      <button data-a="c">Cancelar</button>
+      <button data-a="open">Abrir no Criador</button>
+      <button data-a="s" class="primary">Salvar</button>
+    </div>`, 'small');
+  box.querySelector('#inf-name').value = it.name;
+  box.querySelector('#inf-tags').value = it.tags.join(', ');
+  box.querySelector('[data-a=c]').onclick = closeModal;
+  box.querySelector('[data-a=open]').onclick = () => { closeModal(); designer.load(it); };
+  box.querySelector('[data-a=s]').onclick = async () => {
+    const name = box.querySelector('#inf-name').value.trim(), tags = box.querySelector('#inf-tags').value;
+    const r = await App.UpdateItem(it.id, name, tags);
+    showResult(r);
+    if (!r.ok) return;
+    const dest = box.querySelector('#inf-folder').value;
+    if (dest !== (it.folder || '')) await App.MoveItems([it.id], dest);
+    closeModal();
+    designer.renamed?.(it.id, name, tags);
+    loadLibrary();
+  };
+}
 
 // Editor: textos editáveis, códigos de barras e QR travados, prévia ao vivo.
 async function openEditor(it) {
@@ -723,6 +810,7 @@ async function openEditor(it) {
       <div class="form">
         <label>Nome<input id="ed-name"></label>
         <label>Tags (separe por vírgula)<input id="ed-tags"></label>
+        <label>Pasta<select id="ed-folder">${folders.options(it.folder || '')}</select></label>
         <h3>Campos da etiqueta</h3>
         <p class="hint">Enter quebra a linha.</p>
         ${syncBox}
@@ -775,6 +863,9 @@ async function openEditor(it) {
     if (asNew && name === it.name) name += ' (variação)';
     const r = await App.SaveEdit(it.id, values(), name, box.querySelector('#ed-tags').value, asNew);
     showResult(r);
+    const dest = box.querySelector('#ed-folder').value;
+    if (r.ok && dest && asNew && r.id) await App.MoveItems([r.id], dest);
+    else if (r.ok && !asNew && dest !== (it.folder || '')) await App.MoveItems([it.id], dest);
     if (r.ok) { closeModal(); loadLibrary(); }
   };
   box.querySelector('[data-a=c]').onclick = closeModal;
@@ -837,8 +928,10 @@ $('#queue-list').addEventListener('change', (e) => {
   updateQueue();
 });
 $('#queue-list').addEventListener('click', (e) => {
-  if (e.target.dataset.a !== 'rm') return;
-  queue.splice(parseInt(e.target.closest('.queue-item').dataset.i), 1);
+  // O clique pode cair no desenho do ícone dentro do botão: procura o botão por cima.
+  const rm = e.target.closest('[data-a=rm]');
+  if (!rm) return;
+  queue.splice(parseInt(rm.closest('.queue-item').dataset.i), 1);
   updateQueue();
 });
 const queueArg = () => queue.map(({ id, quantity, vars, seqStart, seqDigits }) => ({ id, quantity, vars: vars || {}, seqStart: seqStart || 0, seqDigits: seqDigits || 0 }));

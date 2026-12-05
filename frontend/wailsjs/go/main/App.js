@@ -18,6 +18,10 @@ export function AppVersion() {
   return window['go']['main']['App']['AppVersion']();
 }
 
+export function BackupNow() {
+  return window['go']['main']['App']['BackupNow']();
+}
+
 export function BridgeDecide(arg1, arg2) {
   return window['go']['main']['App']['BridgeDecide'](arg1, arg2);
 }
@@ -38,6 +42,10 @@ export function CheckUpdate(arg1) {
   return window['go']['main']['App']['CheckUpdate'](arg1);
 }
 
+export function ChooseBackupExtraDir() {
+  return window['go']['main']['App']['ChooseBackupExtraDir']();
+}
+
 export function ChooseFiles() {
   return window['go']['main']['App']['ChooseFiles']();
 }
@@ -50,12 +58,24 @@ export function ChooseWatchDir() {
   return window['go']['main']['App']['ChooseWatchDir']();
 }
 
+export function ClearBackupExtraDir() {
+  return window['go']['main']['App']['ClearBackupExtraDir']();
+}
+
 export function ClearFiles() {
   return window['go']['main']['App']['ClearFiles']();
 }
 
 export function ClearHistory() {
   return window['go']['main']['App']['ClearHistory']();
+}
+
+export function CreateFolder(arg1, arg2) {
+  return window['go']['main']['App']['CreateFolder'](arg1, arg2);
+}
+
+export function DeleteFolder(arg1) {
+  return window['go']['main']['App']['DeleteFolder'](arg1);
 }
 
 export function DeleteItem(arg1) {
@@ -134,6 +154,10 @@ export function LibraryDesign(arg1) {
   return window['go']['main']['App']['LibraryDesign'](arg1);
 }
 
+export function LibraryFolders() {
+  return window['go']['main']['App']['LibraryFolders']();
+}
+
 export function LibraryItems() {
   return window['go']['main']['App']['LibraryItems']();
 }
@@ -146,8 +170,16 @@ export function LibraryThumb(arg1, arg2) {
   return window['go']['main']['App']['LibraryThumb'](arg1, arg2);
 }
 
+export function ListBackups() {
+  return window['go']['main']['App']['ListBackups']();
+}
+
 export function MeasureRoll(arg1, arg2) {
   return window['go']['main']['App']['MeasureRoll'](arg1, arg2);
+}
+
+export function MoveItems(arg1, arg2) {
+  return window['go']['main']['App']['MoveItems'](arg1, arg2);
 }
 
 export function OpenBackupFolder() {
@@ -164,6 +196,10 @@ export function OpenSheet() {
 
 export function PendingPDFs() {
   return window['go']['main']['App']['PendingPDFs']();
+}
+
+export function PickBackupFile() {
+  return window['go']['main']['App']['PickBackupFile']();
 }
 
 export function PlanPrint(arg1, arg2) {
@@ -230,6 +266,10 @@ export function RemoveNetPrinter(arg1) {
   return window['go']['main']['App']['RemoveNetPrinter'](arg1);
 }
 
+export function RenameFolder(arg1, arg2) {
+  return window['go']['main']['App']['RenameFolder'](arg1, arg2);
+}
+
 export function RenderDesign(arg1, arg2) {
   return window['go']['main']['App']['RenderDesign'](arg1, arg2);
 }
@@ -242,8 +282,8 @@ export function ReprintWith(arg1, arg2) {
   return window['go']['main']['App']['ReprintWith'](arg1, arg2);
 }
 
-export function RestoreBackup() {
-  return window['go']['main']['App']['RestoreBackup']();
+export function RestoreBackup(arg1, arg2, arg3) {
+  return window['go']['main']['App']['RestoreBackup'](arg1, arg2, arg3);
 }
 
 export function RunSheet(arg1) {

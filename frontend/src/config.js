@@ -1,6 +1,7 @@
 // Configurações: impressoras de rede, linguagem, pasta monitorada, servidor e idioma.
 import * as App from '../wailsjs/go/main/App';
 import { EventsOn, BrowserOpenURL } from '../wailsjs/runtime/runtime';
+import { initBackups } from './backups.js';
 
 export function initConfig(h) {
   const { $, esc, showResult, toast, t, reloadPrinters, confirmDialog, openModal, closeModal } = h;
@@ -33,16 +34,10 @@ export function initConfig(h) {
     renderBridge(await App.GetBridgeStatus());
     $('#cfg-language').value = s.language || 'pt-BR';
     $('#cfg-theme').value = s.theme || '';
-    renderBackup(await App.GetBackupStatus());
+    await backups.refresh();
   }
 
-  function renderBackup(b) {
-    $('#cfg-bkp-info').textContent = b.count
-      ? `${b.count} ${t('cópia(s) guardada(s). Última:')} ${b.last.split('-').reverse().join('/')}`
-      : t('Nenhuma cópia ainda. A primeira é feita quando houver etiquetas na biblioteca.');
-  }
-  $('#cfg-bkp-open').onclick = async () => showResult(await App.OpenBackupFolder());
-  $('#cfg-bkp-restore').onclick = async () => { showResult(await App.RestoreBackup()); h.loadLibrary?.(); load(); };
+  const backups = initBackups(h);
   App.GetBackupStatus().then((b) => { if (b.recovered) toast(b.recovered.charAt(0).toUpperCase() + b.recovered.slice(1), 'error'); });
 
   function fillLang(s) {
@@ -92,7 +87,7 @@ export function initConfig(h) {
     if (r.ok) { $('#cfg-net-name').value = ''; $('#cfg-net-host').value = ''; await reloadPrinters(); load(); }
   };
   $('#cfg-net-list').addEventListener('click', async (e) => {
-    const name = e.target.dataset.rm;
+    const name = e.target.closest('[data-rm]')?.dataset.rm;
     if (!name) return;
     if (!(await confirmDialog(t('Remover impressora'), `${t('Remover a impressora de rede')} “${name}”?`, t('Remover'), true))) return;
     showResult(await App.RemoveNetPrinter(name));

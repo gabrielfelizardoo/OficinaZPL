@@ -4,6 +4,7 @@ import {main} from '../models';
 import {designer} from '../models';
 import {store} from '../models';
 import {zpl} from '../models';
+import {backup} from '../models';
 
 export function AddImageLabels(arg1:main.ImageLabelsRequest):Promise<main.Result>;
 
@@ -12,6 +13,8 @@ export function AddNetPrinter(arg1:string,arg2:string,arg3:number):Promise<main.
 export function AddPaths(arg1:Array<string>):Promise<main.Result>;
 
 export function AppVersion():Promise<string>;
+
+export function BackupNow():Promise<main.Result>;
 
 export function BridgeDecide(arg1:string,arg2:boolean):Promise<void>;
 
@@ -23,15 +26,23 @@ export function Candidates(arg1:string,arg2:Array<number>):Promise<Array<main.Ca
 
 export function CheckUpdate(arg1:boolean):Promise<main.UpdateInfo>;
 
+export function ChooseBackupExtraDir():Promise<main.Result>;
+
 export function ChooseFiles():Promise<main.Result>;
 
 export function ChoosePaths():Promise<Array<string>>;
 
 export function ChooseWatchDir():Promise<string>;
 
+export function ClearBackupExtraDir():Promise<main.Result>;
+
 export function ClearFiles():Promise<void>;
 
 export function ClearHistory():Promise<void>;
+
+export function CreateFolder(arg1:string,arg2:string):Promise<main.Result>;
+
+export function DeleteFolder(arg1:string):Promise<main.Result>;
 
 export function DeleteItem(arg1:string):Promise<main.Result>;
 
@@ -71,13 +82,19 @@ export function ItemFields(arg1:string):Promise<Array<zpl.EditField>>;
 
 export function LibraryDesign(arg1:string):Promise<designer.Design>;
 
+export function LibraryFolders():Promise<Array<string>>;
+
 export function LibraryItems():Promise<Array<main.LibItem>>;
 
 export function LibraryTags():Promise<Array<string>>;
 
 export function LibraryThumb(arg1:string,arg2:number):Promise<string>;
 
+export function ListBackups():Promise<Array<backup.Entry>>;
+
 export function MeasureRoll(arg1:string,arg2:string):Promise<main.Result>;
+
+export function MoveItems(arg1:Array<string>,arg2:string):Promise<main.Result>;
 
 export function OpenBackupFolder():Promise<main.Result>;
 
@@ -86,6 +103,8 @@ export function OpenFromOS(arg1:Array<string>):Promise<void>;
 export function OpenSheet():Promise<main.SheetInfo>;
 
 export function PendingPDFs():Promise<Array<string>>;
+
+export function PickBackupFile():Promise<backup.Entry>;
 
 export function PlanPrint(arg1:Array<main.Selection>,arg2:number):Promise<main.PrintPlan>;
 
@@ -119,13 +138,15 @@ export function RemoveFile(arg1:string):Promise<void>;
 
 export function RemoveNetPrinter(arg1:string):Promise<main.Result>;
 
+export function RenameFolder(arg1:string,arg2:string):Promise<main.Result>;
+
 export function RenderDesign(arg1:designer.Design,arg2:designer.Values):Promise<main.DesignPreview>;
 
 export function Reprint(arg1:string):Promise<main.Result>;
 
 export function ReprintWith(arg1:string,arg2:main.ReprintOptions):Promise<main.Result>;
 
-export function RestoreBackup():Promise<main.Result>;
+export function RestoreBackup(arg1:string,arg2:string,arg3:boolean):Promise<main.Result>;
 
 export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;
 

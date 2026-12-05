@@ -1,3 +1,53 @@
+export namespace backup {
+	
+	export class Entry {
+	    name: string;
+	    path: string;
+	    // Go type: time
+	    when: any;
+	    reason: string;
+	    labels: number;
+	    size: number;
+	    hasSettings: boolean;
+	    extra: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Entry(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.name = source["name"];
+	        this.path = source["path"];
+	        this.when = this.convertValues(source["when"], null);
+	        this.reason = source["reason"];
+	        this.labels = source["labels"];
+	        this.size = source["size"];
+	        this.hasSettings = source["hasSettings"];
+	        this.extra = source["extra"];
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
+	}
+
+}
+
 export namespace designer {
 	
 	export class Element {
@@ -145,7 +195,16 @@ export namespace main {
 	export class BackupStatus {
 	    dir: string;
 	    count: number;
-	    last: string;
+	    totalBytes: number;
+	    limitBytes: number;
+	    // Go type: time
+	    last: any;
+	    pending: boolean;
+	    extraDir: string;
+	    // Go type: time
+	    extraOK: any;
+	    extraError: string;
+	    trimmed: number;
 	    recovered: string;
 	
 	    static createFrom(source: any = {}) {
@@ -156,9 +215,34 @@ export namespace main {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.dir = source["dir"];
 	        this.count = source["count"];
-	        this.last = source["last"];
+	        this.totalBytes = source["totalBytes"];
+	        this.limitBytes = source["limitBytes"];
+	        this.last = this.convertValues(source["last"], null);
+	        this.pending = source["pending"];
+	        this.extraDir = source["extraDir"];
+	        this.extraOK = this.convertValues(source["extraOK"], null);
+	        this.extraError = source["extraError"];
+	        this.trimmed = source["trimmed"];
 	        this.recovered = source["recovered"];
 	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Box {
 	    id: string;
@@ -376,6 +460,7 @@ export namespace main {
 	    hasDesign: boolean;
 	    vars: designer.Info;
 	    lastSeq: number;
+	    folder: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new LibItem(source);
@@ -392,6 +477,7 @@ export namespace main {
 	        this.hasDesign = source["hasDesign"];
 	        this.vars = this.convertValues(source["vars"], designer.Info);
 	        this.lastSeq = source["lastSeq"];
+	        this.folder = source["folder"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -873,6 +959,7 @@ export namespace store {
 	    stationQty: number;
 	    seeded?: number;
 	    updatesOff?: boolean;
+	    backupExtraDir?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -908,6 +995,7 @@ export namespace store {
 	        this.stationQty = source["stationQty"];
 	        this.seeded = source["seeded"];
 	        this.updatesOff = source["updatesOff"];
+	        this.backupExtraDir = source["backupExtraDir"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

@@ -150,6 +150,7 @@ export function initDesigner(h) {
     if (info.usesDate) parts.push('data/hora');
     $('#dz-vars-summary').textContent = parts.length ? 'Esta etiqueta usa ' + parts.join(' · ') : '';
     $('#dz-editing').textContent = editing.id ? `Editando “${editing.name}” da biblioteca` : '';
+    $('#dz-editing-wrap').classList.toggle('hidden', !editing.id);
   }
 
   // ---------- arrastar e selecionar ----------
@@ -561,8 +562,7 @@ export function initDesigner(h) {
     });
   });
 
-  $('#dz-new').onclick = async () => {
-    if (isDirty() && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
+  function startBlank() {
     design = blank();
     selectedId = null;
     editing = { id: '', name: '', tags: '', lastSeq: 0 };
@@ -571,6 +571,16 @@ export function initDesigner(h) {
     renderProps();
     resetUndo();
     scheduleRender(0);
+  }
+  $('#dz-new').onclick = async () => {
+    if (isDirty() && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
+    startBlank();
+  };
+  // Fechar a etiqueta aberta da biblioteca: volta para a Biblioteca (pergunta se há mudança não salva).
+  $('#dz-close').onclick = async () => {
+    if (isDirty() && !(await h.confirmDialog('Fechar etiqueta', `“${editing.name}” tem mudanças que não foram salvas na biblioteca. Fechar e perder essas mudanças?`, 'Fechar sem salvar', true))) return;
+    startBlank();
+    h.switchTab('biblioteca');
   };
 
   // ---------- imprimir / PDF / ZPL com variáveis ----------
@@ -704,6 +714,12 @@ export function initDesigner(h) {
   return {
     show() { scheduleRender(0); },
     load,
+    // Nome/tags mudaram pela Biblioteca: a etiqueta aberta aqui acompanha.
+    renamed(id, name, tags) {
+      if (editing.id !== id) return;
+      editing = { ...editing, name, tags };
+      updateVarsSummary();
+    },
     refreshTarget,
   };
 }

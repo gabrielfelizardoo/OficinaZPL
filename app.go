@@ -17,6 +17,7 @@ import (
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/backup"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/library"
@@ -71,6 +72,8 @@ type App struct {
 	release  *update.Release
 	// bridge é a integração com sites (API em 127.0.0.1).
 	bridge bridgeState
+	// bkp faz as cópias de segurança (biblioteca + preferências).
+	bkp *backup.Manager
 }
 
 func NewApp() *App {
@@ -88,10 +91,17 @@ func NewApp() *App {
 		sem:      make(chan struct{}, n),
 	}
 	a.seedLibrary()
+	a.bkp = backup.New(st.Dir(), Version)
+	a.bkp.SetExtra(a.settings.BackupExtraDir)
+	a.lib.SetOnSave(a.bkp.Changed)
+	st.SetOnSave(a.bkp.Changed)
 	return a
 }
 
 func (a *App) startup(ctx context.Context) {
+	// A cópia do dia sai só quando a janela abre de verdade (gerar as ligações com o
+	// "wails generate" também cria o App, e não pode mexer nos dados de ninguém).
+	go a.bkp.EnsureDaily()
 	a.mu.Lock()
 	a.ctx = ctx
 	pending := a.pending
@@ -125,6 +135,7 @@ func (a *App) shutdown(ctx context.Context) {
 	a.stopWatch()
 	a.stopServer()
 	a.stopBridge()
+	_, _ = a.bkp.Flush() // a última alteração não espera os 2 minutos
 }
 
 // OpenFromOS recebe arquivos abertos pelo sistema (ícone do app, "Abrir com", 2ª instância).
@@ -867,6 +878,7 @@ type LibItem struct {
 	HasDesign bool          `json:"hasDesign"`
 	Vars      designer.Info `json:"vars"`
 	LastSeq   int           `json:"lastSeq"`
+	Folder    string        `json:"folder"`
 }
 
 func (a *App) LibraryItems() []LibItem {
@@ -877,7 +889,7 @@ func (a *App) LibraryItems() []LibItem {
 			tags = []string{}
 		}
 		li := LibItem{ID: it.ID, Name: it.Name, Tags: tags, WidthMM: it.WidthMM, HeightMM: it.HeightMM,
-			Created: it.CreatedAt.Format("02/01/2006"), Vars: designer.Info{Custom: []string{}}, LastSeq: it.LastSeq}
+			Created: it.CreatedAt.Format("02/01/2006"), Vars: designer.Info{Custom: []string{}}, LastSeq: it.LastSeq, Folder: it.Folder}
 		if it.Design != nil {
 			li.HasDesign = true
 			li.Vars = designer.Variables(*it.Design)
@@ -963,7 +975,9 @@ func (a *App) SaveEdit(id string, values map[int]string, name, tags string, asNe
 		if err != nil {
 			return fail("%v", err)
 		}
-		return ok("Nova etiqueta salva: %s", nw.Name)
+		r := ok("Nova etiqueta salva: %s", nw.Name)
+		r.ID = nw.ID
+		return r
 	}
 	if raw != it.Raw {
 		if _, err := a.lib.UpdateContent(id, raw); err != nil {
@@ -1010,6 +1024,9 @@ func (a *App) ImportLibrary() Result {
 	})
 	if err != nil || path == "" {
 		return ok("")
+	}
+	if r := a.safetyCopy(backup.BeforeImport); !r.OK {
+		return r
 	}
 	res, err := a.lib.Import(path)
 	if err != nil {
@@ -1192,6 +1209,7 @@ func (a *App) SaveSettings(s store.Settings) Result {
 	}
 	// Rolos e calibração só mudam pelas funções próprias (a tela pode ter uma cópia antiga).
 	s.Sizes, s.Calibration = a.settings.Sizes, a.settings.Calibration
+	s.BackupExtraDir = a.settings.BackupExtraDir
 	s.Migrate()
 	a.settings = s
 	a.mu.Unlock()

@@ -14,12 +14,13 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Escolher o que imprimir**: clique nas etiquetas, use Shift para selecionar um intervalo, ou digite `1-5, 8, 10-12`.
 - **Separador entre produtos**: quando o produto muda, entra uma etiqueta em branco ou com o nome do próximo produto.
 - **Rolos de 2 colunas**: detecta linhas com duas etiquetas lado a lado e mostra "74 etiquetas em 37 linhas".
-- **Biblioteca de etiquetas**: salve etiquetas fixas (produtos, avisos como "FRÁGIL") com nome e tags, sem duplicidade. Na hora de imprimir, escolha as quantidades e a OficinaZPL monta as linhas no formato do rolo.
+- **Biblioteca de etiquetas**: salve etiquetas fixas (produtos, avisos como "FRÁGIL") com nome e tags, sem duplicidade, organizadas em pastas e subpastas (arraste a etiqueta até a pasta). Na hora de imprimir, escolha as quantidades e a OficinaZPL monta as linhas no formato do rolo.
 - **Criador de etiquetas**: monte etiquetas do zero arrastando textos, códigos de barras, QR codes, linhas e caixas, com prévia exata. Aceita **EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF (2 de 5), DataMatrix, PDF417 e QR code**, e confere o dígito verificador de EAN/UPC.
 - **Variáveis**: `{{data}}`, `{{data+30}}` (validade), `{{dia}}`, `{{mes}}`, `{{ano}}`, `{{hora}}`, `{{seq}}` (número sequencial que continua de onde parou) e qualquer `{{nome}}` (como `{{lote}}`), pedido na hora de imprimir. Funcionam em textos, códigos de barras e QR codes.
 - **Editar etiquetas salvas**: troque os textos com prévia ao vivo. Códigos de barras e QR codes ficam travados.
 - **PDF → térmica**: abre PDFs de etiqueta (Shopee, Amazon, Magalu, Correios, Melhor Envio…), encontra sozinho as etiquetas da folha (1, 2, 4, 6… por página) e converte cada uma em 10 x 15 (ou outro tamanho) para a impressora térmica, com prévia dos recortes.
 - **Planilha → etiquetas em lote**: abra um Excel (.xlsx) ou CSV, ligue as colunas às variáveis do Criador (SKU, nome, EAN, lote…) e use uma coluna de quantidade. Códigos EAN nunca viram notação científica.
+- **Cópia de segurança**: a biblioteca e as preferências (rolos, calibração, impressoras) são copiadas sozinhas depois de cada mudança e antes de importar, restaurar ou apagar pasta, num pacote .zip. Dá para mandar a cópia do dia também para uma pasta do Google Drive, OneDrive ou um pen drive, e restaurar trazendo só o que falta ou voltando tudo para um momento.
 - **Modo estação**: o operador bipa o código de barras ou SKU com o leitor USB e a etiqueta da biblioteca sai na hora, na quantidade escolhida. Tela cheia, bipe de confirmação e histórico das leituras.
 - **Pasta monitorada**: arquivos salvos numa pasta pelo ERP ou por outro sistema são impressos sozinhos e movidos para "impressos" (ou "com-erro").
 - **Imagem e logo no Criador**: PNG ou JPG convertidos em pontos para a térmica, com pontilhado opcional para fotos.
@@ -156,10 +157,11 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - Detects 2-column label rolls and splits rows into single labels.
 - **Label designer**: build labels from scratch (text, EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF, DataMatrix, PDF417, QR, lines, boxes) with drag-and-drop and exact preview; GTIN check digits are validated.
 - **Variables**: `{{data}}` (date), `{{data+30}}`, `{{hora}}`, `{{seq}}` (auto-continuing serial number) and any `{{name}}` asked at print time, also inside barcodes and QR codes.
-- **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection. Then print any quantity, and rows are rebuilt for your roll.
+- **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection, organized in folders and subfolders. Then print any quantity, and rows are rebuilt for your roll.
 - **Sizes and calibration**: save the rolls you use (label size, columns and gaps) and align each printer once with a ruler test label. The offset is saved per printer and per roll, so switching printers never misaligns the others.
 - Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.
 - PDF to thermal: opens marketplace PDF labels, auto-detects labels on each sheet and converts them to 4x6 (or any size).
+- **Backups**: the library and preferences are copied automatically after each change and before risky actions, as a .zip package, optionally to a second folder (cloud drive or USB stick). Restore either only what is missing or everything back to a moment.
 - Spreadsheet batch printing (XLSX/CSV), barcode-scanner station mode, watched folder, network printers by IP, TSPL/EPL printers, images/logos in the designer, LAN print server for phones and tablets (optional PIN). UI in Portuguese, English and Spanish.
 - Prints in RAW mode: CUPS on macOS/Linux, the Windows spooler on Windows. No driver conversion, so text and barcodes come out crisp.
 - Private by design: no account, no server, no telemetry.

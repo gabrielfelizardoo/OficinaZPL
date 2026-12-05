@@ -78,6 +78,11 @@
                 </div>
                 <div id="lib-tags" class="chips"></div>
                 <div class="lib-layout">
+                    <aside class="lib-folders" aria-label="Pastas">
+                        <div class="lf-head"><h3>Pastas</h3><button id="lf-new" class="ghost small" title="Nova pasta (dentro da pasta aberta)">+ Nova pasta</button></div>
+                        <div id="lf-tree" class="lf-tree" role="tree"></div>
+                        <p class="hint">Arraste uma etiqueta até uma pasta para guardá-la ali.</p>
+                    </aside>
                     <div id="lib-grid" class="grid lib"></div>
                     <aside class="queue">
                         <h3>Fila para imprimir</h3>
@@ -112,7 +117,10 @@
                     </label>
                     <label class="inline" id="dz-pitch-wrap">Distância entre colunas <input id="dz-pitch" type="number" step="0.25" min="5"> mm</label>
                     <span class="grow"></span>
-                    <span id="dz-editing" class="muted small"></span>
+                    <span id="dz-editing-wrap" class="dz-editing hidden">
+                        <span id="dz-editing" class="muted small"></span>
+                        <button id="dz-close" class="ghost small" title="Fecha esta etiqueta e volta para a Biblioteca">Fechar</button>
+                    </span>
                 </div>
                 <div class="dz-layout">
                     <div class="dz-tools">
@@ -307,12 +315,20 @@
                     </div>
                     <div class="card-box">
                         <h3>Cópia de segurança</h3>
-                        <p class="hint">A biblioteca é copiada sozinha uma vez por dia e as cópias dos últimos 30 dias ficam guardadas. Se o arquivo se estragar (queda de energia, disco cheio), o app recupera da cópia mais recente ao abrir.</p>
+                        <p class="hint">O app guarda sozinho a biblioteca e as preferências (rolos, calibração, impressoras) alguns minutos depois de cada mudança, e também antes de importar, restaurar ou apagar uma pasta. Ficam as cópias dos últimos 30 dias e das últimas 10 mudanças.</p>
                         <p id="cfg-bkp-info" class="small muted"></p>
-                        <p class="hint">Para não perder nada se o computador quebrar, use também "Exportar…" na Biblioteca e guarde o arquivo num pen drive ou na nuvem.</p>
+                        <p id="cfg-bkp-trim" class="small field-err"></p>
+                        <h4 class="bk-sub">Segunda pasta</h4>
+                        <p class="hint">Para não perder nada se o computador quebrar: escolha uma pasta do Google Drive, OneDrive, Dropbox ou um pen drive. A cópia do dia vai para lá também.</p>
+                        <div id="cfg-bkp-extra" class="bk-extra"></div>
                         <div class="btn-row">
+                            <button id="cfg-bkp-extra-pick" class="soft">Escolher pasta…</button>
+                            <button id="cfg-bkp-extra-clear" class="ghost hidden">Parar de copiar para lá</button>
+                        </div>
+                        <div class="btn-row">
+                            <button id="cfg-bkp-now">Fazer cópia agora</button>
+                            <button id="cfg-bkp-restore">Restaurar…</button>
                             <button id="cfg-bkp-open" class="ghost">Abrir pasta das cópias</button>
-                            <button id="cfg-bkp-restore">Restaurar uma cópia…</button>
                         </div>
                     </div>
                     <div class="card-box">

@@ -67,6 +67,8 @@ type Settings struct {
 	Seeded int `json:"seeded,omitempty"`
 	// UpdatesOff desliga a procura de versões novas ao abrir o app.
 	UpdatesOff bool `json:"updatesOff,omitempty"`
+	// BackupExtraDir é o segundo destino das cópias de segurança (Drive, OneDrive, pen drive...).
+	BackupExtraDir string `json:"backupExtraDir,omitempty"`
 }
 
 // NetPrinter é uma impressora acessada direto pela rede.
@@ -234,17 +236,31 @@ type Store struct {
 	mu      sync.Mutex
 	dir     string
 	history []HistoryItem
+	onSave  func()
 }
+
+// SetOnSave registra quem deve saber que as preferências foram gravadas (as cópias de segurança).
+func (s *Store) SetOnSave(fn func()) { s.onSave = fn }
 
 const maxHistory = 200
 
+// testDataDir troca a pasta de dados em compilações de teste
+// (-ldflags "-X github.com/gabrielfelizardoo/oficinazpl/internal/store.testDataDir=/pasta").
+var testDataDir string
+
 // Open usa a pasta de configuração do sistema (ex.: ~/Library/Application Support/OficinaZPL).
+// OFICINAZPL_DADOS troca essa pasta (para testar sem mexer nas preferências e na biblioteca de verdade).
 func Open() *Store {
 	base, err := os.UserConfigDir()
 	if err != nil {
 		base = os.TempDir()
 	}
 	dir := filepath.Join(base, "OficinaZPL")
+	if d := os.Getenv("OFICINAZPL_DADOS"); d != "" {
+		dir = d
+	} else if testDataDir != "" {
+		dir = testDataDir
+	}
 	_ = os.MkdirAll(filepath.Join(dir, "historico"), 0o755)
 	s := &Store{dir: dir}
 	if data, err := os.ReadFile(filepath.Join(dir, "historico.json")); err == nil {
@@ -276,7 +292,13 @@ func (s *Store) LoadSettings() Settings {
 
 func (s *Store) SaveSettings(st Settings) error {
 	data, _ := json.MarshalIndent(st, "", "  ")
-	return writeAtomic(filepath.Join(s.dir, "preferencias.json"), data)
+	if err := writeAtomic(filepath.Join(s.dir, "preferencias.json"), data); err != nil {
+		return err
+	}
+	if s.onSave != nil {
+		s.onSave()
+	}
+	return nil
 }
 
 func (s *Store) History() []HistoryItem {
