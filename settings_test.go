@@ -20,6 +20,7 @@ func TestSaveFromStaleScreenKeepsOwnedSettings(t *testing.T) {
 		ServerEnabled: true, ServerPort: 8787, ServerPIN: "4321",
 		BridgeEnabled: true, BridgeOrigins: []string{"https://loja.exemplo"},
 		BrowserPrintEnabled: true, StationQty: 12, UpdatesOff: true, BackupExtraDir: "/nuvem",
+		NewsSeen: "0.2.11",
 	}
 	// cópia antiga da tela, com o separador e a velocidade mudados agora
 	stale := store.Settings{Printer: "Zebra_ZD220", Separator: zpl.SeparatorBlank, Speed: 2, Language: "en", ServerPort: 8787}

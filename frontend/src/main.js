@@ -7,6 +7,7 @@ import { initConfig } from './config.js';
 import { initSizes, calibText, sizeLabel } from './sizes.js';
 import { initFolders } from './libfolders.js';
 import { initUpdate } from './update.js';
+import { initNews } from './novidades.js';
 import { importPDF } from './pdfimport.js';
 import { t, initI18n } from './i18n.js';
 import { icon } from './icons.js';
@@ -1077,6 +1078,7 @@ config = initConfig(helpers);
 sizes = initSizes(helpers);
 config.renderBridge = helpers.renderBridge;
 initUpdate(helpers);
+const news = initNews(helpers);
 
 // ---------- início ----------
 (async () => {
@@ -1090,5 +1092,7 @@ initUpdate(helpers);
   $('#app-version').textContent = ver === 'dev' ? 'versão de teste' : 'versão ' + ver;
   await reloadFiles(true);
   const pend = await App.PendingPDFs();
+  // quem abriu o app por um PDF vai direto para ele; as novidades ficam para a próxima vez
   if (pend.length) openPaths(pend);
+  else news.showIfNew();
 })();

@@ -555,6 +555,16 @@ body.lf-dragging, body.lf-dragging * { cursor: grabbing !important; user-select:
 .bk-path { display: block; color: var(--text); font-weight: 600; overflow-wrap: anywhere; }
 .bk-extra.ok .bk-path, .bk-extra.err .bk-path { color: inherit; }
 .modal-box.bk-modal { width: min(620px, 92vw); }
+
+/* Novidades depois de atualizar */
+.modal-box.news-modal { width: min(560px, 92vw); }
+.news-ver + .news-ver { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.news-ver h3 { margin: 0 0 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.news-item + .news-item { margin-top: 12px; }
+.news-item b { display: block; font-size: 15px; }
+.news-item p { margin: 3px 0 0; line-height: 1.45; }
+.news-item button { margin-top: 6px; }
+.news-hint { margin-right: auto; }
 .bk-body { display: flex; flex-direction: column; gap: 10px; }
 .bk-list { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 10px; max-height: 300px; overflow-y: auto; }
 .bk-row { display: grid; grid-template-columns: auto 104px 1fr auto 56px; gap: 10px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--line); cursor: pointer; font-size: 13px; margin: 0 !important; color: var(--text) !important; }

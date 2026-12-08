@@ -76,6 +76,8 @@ type App struct {
 	bprint browserPrintState
 	// bkp faz as cópias de segurança (biblioteca + preferências).
 	bkp *backup.Manager
+	// usedBefore: as preferências já existiam ao abrir (não é a primeira vez neste computador).
+	usedBefore bool
 }
 
 func NewApp() *App {
@@ -85,12 +87,13 @@ func NewApp() *App {
 		n = 4
 	}
 	a := &App{
-		store:    st,
-		lib:      library.Open(st.Dir()),
-		settings: st.LoadSettings(),
-		cache:    render.NewCache(400),
-		cands:    map[string]candidate{},
-		sem:      make(chan struct{}, n),
+		store:      st,
+		usedBefore: st.HasSettings(), // antes de seedLibrary, que grava as preferências
+		lib:        library.Open(st.Dir()),
+		settings:   st.LoadSettings(),
+		cache:      render.NewCache(400),
+		cands:      map[string]candidate{},
+		sem:        make(chan struct{}, n),
 	}
 	a.seedLibrary()
 	a.bkp = backup.New(st.Dir(), Version)
@@ -1224,6 +1227,7 @@ func keepOwnedSettings(s *store.Settings, cur store.Settings) {
 	s.BridgeEnabled, s.BridgeOrigins = cur.BridgeEnabled, cur.BridgeOrigins
 	s.BrowserPrintEnabled = cur.BrowserPrintEnabled
 	s.StationQty, s.UpdatesOff = cur.StationQty, cur.UpdatesOff
+	s.NewsSeen = cur.NewsSeen
 }
 
 func (a *App) SaveSettings(s store.Settings) Result {

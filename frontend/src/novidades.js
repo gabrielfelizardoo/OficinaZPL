@@ -1,0 +1,99 @@
+// Novidades: depois de uma atualização, a primeira abertura mostra o que mudou.
+// O app decide se abre (WhatsNew, em news.go); os textos ficam aqui, dentro do app,
+// para funcionar sem internet. Cada texto novo precisa da tradução em i18n.js.
+//
+// A cada versão, acrescente uma entrada NO TOPO da lista. Escreva como o app fala:
+// frases curtas, dizendo o que a pessoa ganha e onde encontrar.
+import * as App from '../wailsjs/go/main/App';
+
+const NEWS = [
+  {
+    version: '0.2.11',
+    items: [
+      {
+        title: 'Novidades a cada atualização',
+        text: 'Depois de cada atualização, o OficinaZPL mostra o que mudou nesta janela. Para ver de novo, vá em Configurações → Atualizações → Ver novidades.',
+      },
+    ],
+  },
+  {
+    version: '0.2.10',
+    items: [
+      {
+        title: 'Modo Browser Print',
+        text: 'Sites feitos para o Zebra Browser Print, como o painel de vendedores do Mercado Livre, passam a imprimir pelo OficinaZPL, em qualquer impressora, com o rolo e o ajuste de posição do app.',
+        action: { label: 'Ligar nas Configurações', tab: 'config', focus: '#cfg-bp-on' },
+      },
+      {
+        title: 'Preferências que não somem',
+        text: 'Mudar a impressora, o separador ou a velocidade não desfaz mais o que você mudou em outras telas, como um site autorizado ou a pasta monitorada.',
+      },
+    ],
+  },
+];
+
+function parts(v) {
+  const p = String(v || '').replace(/^v/, '').split(/[+-]/)[0].split('.');
+  return [0, 1, 2].map((i) => parseInt(p[i], 10) || 0);
+}
+// newer diz se a versão a é mais nova que b (igual a update.Newer no Go).
+function newer(a, b) {
+  const pa = parts(a), pb = parts(b);
+  for (let i = 0; i < 3; i++) if (pa[i] !== pb[i]) return pa[i] > pb[i];
+  return false;
+}
+
+// entries escolhe as versões da lista: mais novas que since ("" = todas) e não mais novas
+// que a instalada (numa versão de teste, "dev", aparecem todas).
+export function entries(since, current) {
+  return NEWS.filter((n) => (!since || newer(n.version, since)) && (current === 'dev' || !newer(n.version, current)));
+}
+
+export function initNews(h) {
+  const { $, esc, t, openModal, closeModal, switchTab } = h;
+
+  function open(list, current, afterUpdate) {
+    if (!list.length) return;
+    const sub = afterUpdate ? `<p>${esc(t('O app foi atualizado para a versão'))} ${esc(current)}.</p>` : '';
+    const body = list.map((n) => `<section class="news-ver"><h3><span>${esc(t('Versão'))}</span> ${esc(n.version)}</h3>`
+      + n.items.map((it, i) => `<div class="news-item"><b>${esc(t(it.title))}</b><p>${esc(t(it.text))}</p>`
+        + (it.action ? `<button class="ghost" data-v="${esc(n.version)}" data-i="${i}">${esc(t(it.action.label))}</button>` : '')
+        + '</div>').join('')
+      + '</section>').join('');
+    const box = openModal(`
+      <div class="modal-head"><h2>${esc(t('Novidades do OficinaZPL'))}</h2>${sub}</div>
+      <div class="modal-body news-body">${body}</div>
+      <div class="modal-foot"><span class="small muted news-hint">${esc(t('Para ver de novo: Configurações → Atualizações.'))}</span><button data-a="ok" class="primary">${esc(t('Entendi'))}</button></div>`, 'news-modal');
+    box.addEventListener('click', (e) => {
+      if (e.target.closest('[data-a="ok"]')) { closeModal(); return; }
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      const action = NEWS.find((n) => n.version === b.dataset.v)?.items[+b.dataset.i]?.action;
+      if (!action) return;
+      closeModal();
+      switchTab(action.tab);
+      const el = action.focus && $(action.focus);
+      if (el) {
+        el.closest('.card-box')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+        el.focus({ preventScroll: true });
+      }
+    });
+  }
+
+  // Ver novidades (Configurações → Atualizações): todas as da lista.
+  $('#cfg-news').onclick = async () => {
+    const current = await App.AppVersion();
+    open(entries('', current), current, false);
+  };
+
+  return {
+    // showIfNew abre as novidades uma vez depois de atualizar. Não interrompe outra janela
+    // aberta: nesse caso fica para a próxima abertura do app.
+    async showIfNew() {
+      if (!$('#modal').classList.contains('hidden')) return;
+      const info = await App.WhatsNew();
+      if (!info.show || !$('#modal').classList.contains('hidden')) return;
+      open(entries(info.since, info.current), info.current, true);
+    },
+  };
+}
