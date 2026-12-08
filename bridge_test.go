@@ -110,3 +110,41 @@ func TestBridgePrintZPLLimitsJobSize(t *testing.T) {
 		t.Fatalf("pedido pequeno não deveria esbarrar no limite: %v", err)
 	}
 }
+
+// ZPL de site passa pelo filtro: comandos que mudam a impressora para sempre não chegam
+// nela, e o ^PQ do próprio ZPL conta no limite de etiquetas.
+func TestBridgePrintZPLGuardsCommands(t *testing.T) {
+	a, p := newServerApp(t)
+	b := bridgeBackend{a}
+	data := []byte("^XA^NC1^NPP^FO10,10^FDcaixa^FS^JUS^XZ\n! U1 setvar \"ip.addr\" \"10.0.0.9\"\n")
+	msg, err := b.PrintZPL("https://loja.exemplo", "pedido", data, "", 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(msg, "ignorados") {
+		t.Fatalf("a mensagem deveria contar o que saiu: %q", msg)
+	}
+	jobs := waitJobs(p, 1)
+	if len(jobs) != 1 {
+		t.Fatalf("esperava 1 trabalho, veio %d", len(jobs))
+	}
+	got := string(jobs[0])
+	for _, bad := range []string{"^JUS", "^NC", "^NP", "setvar", "ip.addr"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("%q chegou na impressora: %q", bad, got)
+		}
+	}
+	if !strings.Contains(got, "^FDcaixa^FS") {
+		t.Fatalf("a etiqueta deveria sair: %q", got)
+	}
+
+	if _, err := b.PrintZPL("https://loja.exemplo", "", []byte("^XA^FDx^FS^PQ20000^XZ"), "", 1); err == nil || !strings.Contains(err.Error(), "etiquetas") {
+		t.Fatalf("^PQ acima do limite deveria ser recusado: %v", err)
+	}
+	if _, err := b.PrintZPL("https://loja.exemplo", "", []byte("^XA^FDx^FS^PQ100^XZ"), "", 200); err == nil || !strings.Contains(err.Error(), "etiquetas") {
+		t.Fatalf("^PQ × cópias acima do limite deveria ser recusado: %v", err)
+	}
+	if n := len(waitJobs(p, 2)); n != 1 {
+		t.Fatalf("pedido recusado não pode imprimir: %d trabalhos", n)
+	}
+}

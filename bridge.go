@@ -12,6 +12,7 @@ import (
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/bridge"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
@@ -87,7 +88,9 @@ func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName s
 	if int64(len(data))*int64(copies) > bridge.MaxJobBytes {
 		return "", fmt.Errorf("o ZPL vezes as cópias passa de %d MB: mande menos cópias por pedido", bridge.MaxJobBytes>>20)
 	}
-	doc := zpl.Parse(string(data))
+	// ZPL vindo de um site: sem comandos que mudam a impressora para sempre.
+	g := zpl.Guard(data)
+	doc := zpl.Parse(string(g.Data))
 	if len(doc.Labels) == 0 {
 		return "", errors.New("o ZPL não tem etiquetas (^XA ... ^XZ)")
 	}
@@ -98,6 +101,12 @@ func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName s
 	}
 	a.mu.Unlock()
 	items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Adjust: adj})
+	// etiquetas que saem de verdade: o ^PQ de cada formato vezes as cópias
+	n := rawLabelCount(items)
+	if n > bridge.MaxLabels || n*copies > bridge.MaxLabels {
+		return "", fmt.Errorf("o pedido faria sair mais de %d etiquetas (contando o ^PQ do ZPL e as cópias): mande em partes menores", bridge.MaxLabels)
+	}
+	n *= copies
 	job := zpl.Join(doc.Preamble, items, adj, copies)
 	if err := a.sendJobTo(printerName, siteName(origin, title), []byte(job), len(items), copies, zpl.SeparatorNone); err != nil {
 		return "", err
@@ -105,14 +114,29 @@ func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName s
 	if printerName == "" {
 		printerName = a.currentPrinter()
 	}
-	n := len(items) * copies
-	return fmt.Sprintf("%s enviada%s para %s.", countText(n, "etiqueta"), pluralS(n), printerName), nil
+	msg := fmt.Sprintf("%s enviada%s para %s.", countText(n, "etiqueta"), pluralS(n), printerName)
+	if len(g.Removed) > 0 {
+		msg += " Comandos de configuração da impressora ignorados: " + strings.Join(g.Removed, ", ") + "."
+	}
+	return msg, nil
 }
 
 func (b bridgeBackend) PrintLibrary(origin, code string, quantity int, printerName string, vars map[string]string) (string, error) {
 	li, err := b.a.StationFind(code)
 	if err != nil {
 		return "", fmt.Errorf("%w: %v", bridge.ErrNotFound, err)
+	}
+	// o trabalho na memória é a etiqueta repetida a cada unidade: confere antes de montar
+	if it, ok := b.a.lib.Get(li.ID); ok && quantity > 0 {
+		per := len(it.Raw)
+		if it.Design != nil {
+			if raws, _ := designer.Batch(*it.Design, designer.Values{Vars: vars, SeqStart: 1, SeqDigits: 3}, 1); len(raws) == 1 {
+				per = len(raws[0])
+			}
+		}
+		if int64(per)*int64(quantity) > bridge.MaxJobBytes {
+			return "", fmt.Errorf("essa etiqueta vezes a quantidade passa de %d MB: mande menos etiquetas por pedido", bridge.MaxJobBytes>>20)
+		}
 	}
 	r := b.a.stationPrintTo(QueueItem{ID: li.ID, Quantity: quantity, Vars: vars}, printerName)
 	if !r.OK {

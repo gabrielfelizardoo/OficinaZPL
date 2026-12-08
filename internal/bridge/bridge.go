@@ -44,6 +44,9 @@ const (
 	// MaxJobBytes limita o trabalho montado na memória: tamanho do ZPL × cópias (ou
 	// variáveis × quantidade). Sem isso, 20 MB × 999 cópias pediriam 20 GB.
 	MaxJobBytes = 20 << 20
+	// MaxLabels é o máximo de etiquetas que um pedido faz a impressora soltar, somando o
+	// ^PQ do próprio ZPL e as cópias. Um site autorizado não esvazia o rolo de uma vez.
+	MaxLabels = 10_000
 )
 
 // Tempos-limite dos servidores locais (ponte e Browser Print). O de escrita cobre a espera
