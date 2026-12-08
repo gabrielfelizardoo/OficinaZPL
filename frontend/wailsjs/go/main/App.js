@@ -186,6 +186,10 @@ export function MoveItems(arg1, arg2) {
   return window['go']['main']['App']['MoveItems'](arg1, arg2);
 }
 
+export function NewServerPIN() {
+  return window['go']['main']['App']['NewServerPIN']();
+}
+
 export function OpenBackupFolder() {
   return window['go']['main']['App']['OpenBackupFolder']();
 }
@@ -338,8 +342,8 @@ export function SetPrinterLanguage(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SetPrinterLanguage'](arg1, arg2, arg3, arg4);
 }
 
-export function SetServer(arg1, arg2, arg3) {
-  return window['go']['main']['App']['SetServer'](arg1, arg2, arg3);
+export function SetServer(arg1, arg2) {
+  return window['go']['main']['App']['SetServer'](arg1, arg2);
 }
 
 export function SetStationQty(arg1) {

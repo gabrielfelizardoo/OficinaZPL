@@ -98,6 +98,8 @@ export function MeasureRoll(arg1:string,arg2:string):Promise<main.Result>;
 
 export function MoveItems(arg1:Array<string>,arg2:string):Promise<main.Result>;
 
+export function NewServerPIN():Promise<main.Result>;
+
 export function OpenBackupFolder():Promise<main.Result>;
 
 export function OpenBrowserPrintSetup():Promise<void>;
@@ -174,7 +176,7 @@ export function SetFullscreen(arg1:boolean):Promise<void>;
 
 export function SetPrinterLanguage(arg1:string,arg2:string,arg3:boolean,arg4:number):Promise<main.Result>;
 
-export function SetServer(arg1:boolean,arg2:number,arg3:string):Promise<main.Result>;
+export function SetServer(arg1:boolean,arg2:number):Promise<main.Result>;
 
 export function SetStationQty(arg1:number):Promise<void>;
 

@@ -756,6 +756,7 @@ export namespace main {
 	    running: boolean;
 	    port: number;
 	    hasPin: boolean;
+	    pin: string;
 	    urls: string[];
 	    qr: string;
 	
@@ -769,6 +770,7 @@ export namespace main {
 	        this.running = source["running"];
 	        this.port = source["port"];
 	        this.hasPin = source["hasPin"];
+	        this.pin = source["pin"];
 	        this.urls = source["urls"];
 	        this.qr = source["qr"];
 	    }
