@@ -76,6 +76,8 @@ type App struct {
 	bprint browserPrintState
 	// bkp faz as cópias de segurança (biblioteca + preferências).
 	bkp *backup.Manager
+	// pickedBackup é a última cópia escolhida na janela do sistema (fora da lista).
+	pickedBackup string
 	// usedBefore: as preferências já existiam ao abrir (não é a primeira vez neste computador).
 	usedBefore bool
 }

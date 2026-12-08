@@ -5,9 +5,11 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
@@ -255,17 +257,27 @@ var testDataDir string
 // Open usa a pasta de configuração do sistema (ex.: ~/Library/Application Support/OficinaZPL).
 // OFICINAZPL_DADOS troca essa pasta (para testar sem mexer nas preferências e na biblioteca de verdade).
 func Open() *Store {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		base = os.TempDir()
+	var dir string
+	if base, err := os.UserConfigDir(); err == nil {
+		dir = filepath.Join(base, "OficinaZPL")
 	}
-	dir := filepath.Join(base, "OficinaZPL")
 	if d := os.Getenv("OFICINAZPL_DADOS"); d != "" {
 		dir = d
 	} else if testDataDir != "" {
 		dir = testDataDir
 	}
-	_ = os.MkdirAll(filepath.Join(dir, "historico"), 0o755)
+	if dir == "" {
+		// Sem pasta de configuração (nem $HOME): uma pasta temporária só deste usuário,
+		// nunca uma pasta fixa em /tmp que outro usuário poderia criar antes.
+		if d, err := os.MkdirTemp("", "OficinaZPL-"); err == nil {
+			dir = d
+		} else {
+			dir = filepath.Join(os.TempDir(), "OficinaZPL")
+		}
+	}
+	// Os dados (preferências, biblioteca, histórico com dados de clientes) ficam só para o usuário.
+	_ = fsx.PrivateDir(dir)
+	_ = fsx.PrivateDir(filepath.Join(dir, "historico"))
 	s := &Store{dir: dir}
 	if data, err := os.ReadFile(filepath.Join(dir, "historico.json")); err == nil {
 		_ = json.Unmarshal(data, &s.history)
@@ -317,13 +329,19 @@ func (s *Store) History() []HistoryItem {
 	return append([]HistoryItem{}, s.history...)
 }
 
-func (s *Store) jobPath(id string) string { return filepath.Join(s.dir, "historico", id+".zpl") }
+// jobPath é o arquivo de uma impressão do histórico. O ID nunca sai da pasta do histórico.
+func (s *Store) jobPath(id string) string {
+	if id == "" || strings.ContainsAny(id, `/\:`) || strings.Contains(id, "..") {
+		id = "_"
+	}
+	return filepath.Join(s.dir, "historico", id+".zpl")
+}
 
 // AddHistory grava o conteúdo enviado para permitir reimprimir.
 func (s *Store) AddHistory(item HistoryItem, data []byte) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	_ = os.WriteFile(s.jobPath(item.ID), data, 0o644)
+	_ = fsx.WriteAtomic(s.jobPath(item.ID), data, 0o600)
 	s.history = append([]HistoryItem{item}, s.history...)
 	for len(s.history) > maxHistory {
 		old := s.history[len(s.history)-1]
@@ -365,11 +383,7 @@ func (s *Store) save() {
 func (s *Store) Dir() string { return s.dir }
 
 // writeAtomic grava num arquivo temporário e troca de nome, para que uma queda de energia
-// no meio da gravação não deixe o arquivo pela metade.
+// no meio da gravação não deixe o arquivo pela metade. Só o usuário lê.
 func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsx.WriteAtomic(path, data, 0o600)
 }

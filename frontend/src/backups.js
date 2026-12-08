@@ -87,7 +87,9 @@ export function initBackups(h) {
   async function openRestore(extraEntry) {
     const list = await App.ListBackups();
     if (extraEntry) list.unshift({ ...extraEntry, outside: true });
-    let sel = list[0] || null;
+    // Começa marcada a cópia mais nova deste computador; as da segunda pasta (nuvem, pen drive)
+    // só se a pessoa escolher, ou se ela mesma abriu um arquivo.
+    let sel = (extraEntry ? list[0] : list.find((e) => !e.extra)) || list[0] || null;
     let mode = 'merge';
 
     const row = (e, i) => {
@@ -119,7 +121,8 @@ export function initBackups(h) {
           <label class="bk-mode"><input type="radio" name="bk-mode" value="replace">
             <span><b>${esc(t('Voltar tudo para aquele momento'))}</b>
             <span class="hint">${esc(t('A biblioteca fica exatamente como estava. Etiquetas criadas depois somem e as editadas voltam ao que eram.'))}</span></span></label>
-          <label class="check-row bk-prefs"><input type="checkbox" id="bk-prefs" checked> <span>${esc(t('Também voltar as preferências (rolos, calibração, impressoras)'))}</span></label>
+          <label class="check-row bk-prefs"><input type="checkbox" id="bk-prefs" checked> <span>${esc(t('Também voltar as preferências de impressão (rolos, calibração, velocidade, densidade)'))}
+            <span class="hint">${esc(t('Servidor, sites autorizados, pasta monitorada, impressoras de rede e atualizações continuam como estão.'))}</span></span></label>
         </fieldset>
       </div>
       <div class="modal-foot"><button data-a="c">${esc(t('Cancelar'))}</button><button data-a="ok" class="primary"${sel ? '' : ' disabled'}>${esc(t('Trazer o que falta'))}</button></div>`, 'bk-modal');

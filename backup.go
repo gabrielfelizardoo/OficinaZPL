@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
 	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/backup"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -105,7 +105,7 @@ func (a *App) safetyCopy(reason string) Result {
 // OpenBackupFolder abre a pasta das cópias no gerenciador de arquivos do sistema.
 func (a *App) OpenBackupFolder() Result {
 	dir := a.bkp.Dir()
-	_ = os.MkdirAll(dir, 0o755)
+	_ = fsx.PrivateDir(dir)
 	var cmd *exec.Cmd
 	switch goruntime.GOOS {
 	case "darwin":
@@ -181,7 +181,30 @@ func (a *App) PickBackupFile() (backup.Entry, error) {
 	if err != nil || path == "" {
 		return backup.Entry{}, nil
 	}
-	return backup.Inspect(path)
+	e, err := backup.Inspect(path)
+	if err == nil {
+		a.mu.Lock()
+		a.pickedBackup = path
+		a.mu.Unlock()
+	}
+	return e, err
+}
+
+// knownBackup diz se o caminho é uma cópia da lista ou a escolhida pela pessoa na janela do
+// sistema. Restaurar não aceita um caminho qualquer vindo da tela.
+func (a *App) knownBackup(path string) bool {
+	a.mu.Lock()
+	picked := a.pickedBackup
+	a.mu.Unlock()
+	if path != "" && path == picked {
+		return true
+	}
+	for _, e := range a.bkp.List() {
+		if e.Path == path {
+			return true
+		}
+	}
+	return false
 }
 
 // RestoreBackup traz de volta uma cópia.
@@ -191,6 +214,9 @@ func (a *App) PickBackupFile() (backup.Entry, error) {
 //
 // Antes de qualquer um dos dois, o estado atual é guardado numa cópia "antes de restaurar".
 func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
+	if !a.knownBackup(path) {
+		return fail("escolha a cópia na lista ou em \"Usar uma cópia de outro lugar\"")
+	}
 	p, err := backup.Open(path)
 	if err != nil {
 		return fail("%v", err)
@@ -224,7 +250,7 @@ func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
 			if err := a.restoreSettings(p.Settings); err != nil {
 				return fail("a biblioteca foi restaurada, mas as preferências não: %v", err)
 			}
-			parts = append(parts, "as preferências (rolos, calibração, impressoras) voltaram")
+			parts = append(parts, "as preferências de impressão (rolos, calibração, velocidade, densidade) voltaram; servidor, sites autorizados, pasta monitorada, impressoras de rede e atualizações continuam como estavam")
 		}
 		if len(parts) == 0 {
 			return fail("esta cópia não tem o que restaurar")
@@ -234,18 +260,14 @@ func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
 	return fail("modo de restauração desconhecido")
 }
 
-// restoreSettings troca as preferências pelas da cópia e religa o que depende delas.
+// restoreSettings traz da cópia só as preferências de impressão (ver restorableSettings).
 func (a *App) restoreSettings(data []byte) error {
-	var s store.Settings
-	if err := json.Unmarshal(data, &s); err != nil {
+	var from store.Settings
+	if err := json.Unmarshal(data, &from); err != nil {
 		return err
 	}
 	a.mu.Lock()
-	// Coisas que não devem voltar no tempo: as etiquetas prontas já colocadas e onde ficam as cópias.
-	if s.Seeded < a.settings.Seeded {
-		s.Seeded = a.settings.Seeded
-	}
-	s.BackupExtraDir = a.settings.BackupExtraDir
+	s := restorableSettings(from, a.settings)
 	a.mu.Unlock()
 	if err := a.store.SaveSettings(s); err != nil {
 		return err
@@ -254,17 +276,25 @@ func (a *App) restoreSettings(data []byte) error {
 	a.mu.Lock()
 	a.settings = fresh
 	a.mu.Unlock()
-	a.stopWatch()
-	a.stopServer()
-	a.stopBridge()
-	if fresh.WatchEnabled {
-		_ = a.startWatch()
-	}
-	if fresh.ServerEnabled {
-		_ = a.startServer()
-	}
-	if fresh.BridgeEnabled {
-		_ = a.startBridge()
-	}
 	return nil
+}
+
+// restorableSettings parte das preferências atuais e copia da cópia de segurança só o que é
+// de impressão: rolos, calibração, impressora escolhida, linguagem de cada impressora,
+// velocidade, densidade, separador, PDF, idioma e tema. O que abre o computador para fora
+// (servidor e PIN, sites autorizados, Browser Print, pasta monitorada, impressoras de rede,
+// atualizações) e onde ficam as cópias nunca vem de um arquivo: muda só nas telas do app.
+// Um campo novo em store.Settings fica fora daqui até alguém decidir que pode voltar.
+func restorableSettings(from, cur store.Settings) store.Settings {
+	s := cur
+	s.Printer, s.Preset = from.Printer, from.Preset
+	s.Sizes, s.Calibration = from.Sizes, from.Calibration
+	s.CustomW, s.CustomH, s.CustomCol = from.CustomW, from.CustomH, from.CustomCol
+	s.UpMM, s.RightMM = from.UpMM, from.RightMM
+	s.Separator, s.PDF = from.Separator, from.PDF
+	s.Speed, s.Darkness = from.Speed, from.Darkness
+	s.Languages = from.Languages
+	s.Language, s.Theme = from.Language, from.Theme
+	s.StationQty = from.StationQty
+	return s
 }

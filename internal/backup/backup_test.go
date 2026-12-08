@@ -1,6 +1,7 @@
 package backup
 
 import (
+	"archive/zip"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -10,7 +11,7 @@ import (
 )
 
 const lib1 = `{"app":"OficinaZPL","version":1,"items":[{"id":"a","name":"A","zpl":"^XA^XZ"}],"folders":["Produtos"]}`
-const prefs1 = `{"printer":"Teste","sizes":[]}`
+const prefs1 = `{"printer":"Teste","serverPin":"1234","sizes":[]}`
 
 func setup(t *testing.T) (*Manager, string, *time.Time) {
 	t.Helper()
@@ -39,8 +40,11 @@ func TestPackageRoundTrip(t *testing.T) {
 	}
 	p, err := Open(e.Path)
 	must(t, err)
-	if string(p.Library) != lib1 || string(p.Settings) != prefs1 {
-		t.Fatal("o conteúdo não voltou igual")
+	if string(p.Library) != lib1 || !strings.Contains(string(p.Settings), `"printer": "Teste"`) {
+		t.Fatalf("o conteúdo não voltou igual: %s", p.Settings)
+	}
+	if strings.Contains(string(p.Settings), "serverPin") {
+		t.Fatal("o PIN do servidor não pode ir para a cópia")
 	}
 	if p.Index.AppVersion != "9.9.9" || p.Index.Labels != 1 || p.Index.Folders != 1 || p.Index.Reason != BeforeImport {
 		t.Fatalf("índice: %+v", p.Index)
@@ -123,8 +127,8 @@ func TestExtraDestination(t *testing.T) {
 	m.SetExtra(extra)
 	_, err := m.Snapshot(Change)
 	must(t, err)
-	if _, err := os.Stat(filepath.Join(extra, ExtraSubdir, "oficinazpl-2026-12-04.zip")); err != nil {
-		t.Fatal("a cópia do dia deveria ir para o segundo destino")
+	if _, err := os.Stat(filepath.Join(extra, ExtraSubdir, m.machine, "oficinazpl-2026-12-04.zip")); err != nil {
+		t.Fatal("a cópia do dia deveria ir para o segundo destino, na pasta deste computador")
 	}
 	if st := m.Status(); st.ExtraError != "" || st.ExtraOK.IsZero() {
 		t.Fatalf("situação: %+v", st)
@@ -183,5 +187,65 @@ func TestOpenRejectsForeign(t *testing.T) {
 	must(t, os.WriteFile(z, []byte("não é zip"), 0o644))
 	if _, err := Open(z); err == nil {
 		t.Fatal("zip inválido não pode ser aceito")
+	}
+}
+
+// Outro computador usando a mesma pasta da nuvem: cada um grava na sua subpasta e as cópias
+// do outro aparecem para restaurar.
+func TestExtraOtherMachine(t *testing.T) {
+	m, _, _ := setup(t)
+	extra := t.TempDir()
+	m.SetExtra(extra)
+	other, _, _ := setup(t) // outro computador, com os próprios dados
+	other.machine = "outro-pc"
+	other.SetExtra(extra)
+	_, err := other.Snapshot(Manual)
+	must(t, err)
+	found := false
+	for _, e := range m.List() {
+		if e.Extra && strings.Contains(e.Path, "outro-pc") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("a cópia do outro computador deveria aparecer")
+	}
+}
+
+// Pacotes feitos à mão: nomes repetidos, arquivos enormes ou data no futuro.
+func TestHostilePackages(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name string, files ...[2]string) string {
+		p := filepath.Join(dir, name)
+		f, err := os.Create(p)
+		must(t, err)
+		zw := zip.NewWriter(f)
+		for _, x := range files {
+			w, err := zw.Create(x[0])
+			must(t, err)
+			_, err = w.Write([]byte(x[1]))
+			must(t, err)
+		}
+		must(t, zw.Close())
+		must(t, f.Close())
+		return p
+	}
+	idx := `{"app":"OficinaZPL","formato":1,"criada":"2026-12-01T10:00:00Z","etiquetas":1}`
+	dup := write("oficinazpl-2026-12-01.zip", [2]string{"indice.json", idx}, [2]string{"biblioteca.json", lib1}, [2]string{"biblioteca.json", lib1})
+	if _, err := Open(dup); err == nil {
+		t.Fatal("nome repetido deveria ser recusado")
+	}
+	if _, err := Inspect(dup); err == nil {
+		t.Fatal("nome repetido deveria ser recusado na lista também")
+	}
+	big := write("oficinazpl-2026-12-02.zip", [2]string{"indice.json", idx}, [2]string{"preferencias.json", "{" + strings.Repeat(" ", maxSmall+10) + "}"})
+	if _, err := Open(big); err == nil {
+		t.Fatal("preferências enormes deveriam ser recusadas")
+	}
+	future := write("oficinazpl-2026-12-03.zip", [2]string{"indice.json", `{"app":"OficinaZPL","formato":1,"criada":"2099-01-01T00:00:00Z","etiquetas":1}`}, [2]string{"biblioteca.json", lib1})
+	e, err := Inspect(future)
+	must(t, err)
+	if e.When.Year() == 2099 {
+		t.Fatal("data no futuro não pode valer")
 	}
 }

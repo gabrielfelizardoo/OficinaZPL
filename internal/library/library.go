@@ -16,6 +16,7 @@ import (
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/backup"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -217,11 +218,7 @@ func (l *Library) saveLocked() error {
 	if err != nil {
 		return err
 	}
-	tmp := l.path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, l.path); err != nil {
+	if err := fsx.WriteAtomic(l.path, data, 0o600); err != nil {
 		return err
 	}
 	if l.onSave != nil {

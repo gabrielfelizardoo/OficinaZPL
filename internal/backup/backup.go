@@ -28,6 +28,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
 )
 
 // Quantas cópias ficam de cada tipo e o teto de espaço de todas juntas.
@@ -85,6 +88,7 @@ type Manager struct {
 	dir     string
 	version string
 	extra   string // segundo destino ("" = nenhum)
+	machine string // subpasta deste computador no segundo destino
 	timer   *time.Timer
 	pending bool
 	now     func() time.Time
@@ -97,7 +101,30 @@ type Manager struct {
 }
 
 func New(dataDir, appVersion string) *Manager {
-	return &Manager{dataDir: dataDir, dir: filepath.Join(dataDir, "copias-de-seguranca"), version: appVersion, now: time.Now, limit: MaxBytes}
+	return &Manager{dataDir: dataDir, dir: filepath.Join(dataDir, "copias-de-seguranca"), version: appVersion, machine: machineName(), now: time.Now, limit: MaxBytes}
+}
+
+// machineName é o nome da subpasta deste computador no segundo destino: dois computadores
+// que usam a mesma pasta da nuvem não gravam um por cima da cópia do outro.
+func machineName() string {
+	h, _ := os.Hostname()
+	var b strings.Builder
+	for _, r := range h {
+		switch {
+		case r < 128 && (unicode.IsLetter(r) || unicode.IsDigit(r)), r == '-', r == '_':
+			b.WriteRune(r)
+		case r == '.':
+			goto fim // só o nome curto (sem domínio)
+		}
+		if b.Len() >= 40 {
+			break
+		}
+	}
+fim:
+	if b.Len() == 0 {
+		return "este-computador"
+	}
+	return b.String()
 }
 
 // Dir é a pasta das cópias locais.
@@ -122,7 +149,24 @@ func (m *Manager) extraDirLocked() string {
 	if m.extra == "" {
 		return ""
 	}
-	return filepath.Join(m.extra, ExtraSubdir)
+	return filepath.Join(m.extra, ExtraSubdir, m.machine)
+}
+
+// extraDirsLocked são as pastas do segundo destino onde procurar cópias para restaurar:
+// a de cada computador e a pasta de cima (cópias de versões anteriores do app).
+func (m *Manager) extraDirsLocked() []string {
+	if m.extra == "" {
+		return nil
+	}
+	root := filepath.Join(m.extra, ExtraSubdir)
+	dirs := []string{root}
+	entries, _ := os.ReadDir(root)
+	for _, e := range entries {
+		if e.IsDir() {
+			dirs = append(dirs, filepath.Join(root, e.Name()))
+		}
+	}
+	return dirs
 }
 
 // Changed avisa que algo mudou. A cópia sai depois de Delay, juntando as mudanças desse tempo.
@@ -174,7 +218,7 @@ func (m *Manager) Snapshot(reason string) (Entry, error) {
 	if err != nil {
 		return Entry{}, err
 	}
-	if err := os.MkdirAll(m.dir, 0o755); err != nil {
+	if err := fsx.PrivateDir(m.dir); err != nil {
 		return Entry{}, err
 	}
 	daily := m.dailyPath(m.dir)
@@ -213,7 +257,7 @@ func (m *Manager) copyExtraLocked(data []byte) {
 		m.lastExtraErr = "a pasta não está disponível (pen drive desconectado ou nuvem fora do ar?)"
 		return
 	}
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		m.lastExtraErr = "não consegui criar a pasta das cópias lá: " + err.Error()
 		return
 	}
@@ -266,14 +310,32 @@ func (m *Manager) packLocked(reason string) ([]byte, Index, error) {
 		}
 	}
 	if prefErr == nil {
-		if err := add("preferencias.json", prefs); err != nil {
-			return nil, idx, err
+		if clean, err := withoutSecrets(prefs); err == nil {
+			if err := add("preferencias.json", clean); err != nil {
+				return nil, idx, err
+			}
 		}
 	}
 	if err := zw.Close(); err != nil {
 		return nil, idx, err
 	}
 	return buf.Bytes(), idx, nil
+}
+
+// SecretSettings são os campos de preferencias.json que nunca vão para uma cópia
+// (a cópia pode ir para a nuvem ou para um pen drive). Restaurar também não os traz.
+var SecretSettings = []string{"serverPin"}
+
+// withoutSecrets tira de preferencias.json os campos de SecretSettings.
+func withoutSecrets(prefs []byte) ([]byte, error) {
+	var m map[string]json.RawMessage
+	if err := json.Unmarshal(prefs, &m); err != nil {
+		return nil, err
+	}
+	for _, k := range SecretSettings {
+		delete(m, k)
+	}
+	return json.MarshalIndent(m, "", "  ")
 }
 
 // CountLibrary confere se o conteúdo é uma biblioteca da OficinaZPL e conta etiquetas e pastas.
@@ -402,19 +464,20 @@ func sortByTime(files []string) {
 // List devolve as cópias (locais e do segundo destino), da mais nova para a mais antiga.
 func (m *Manager) List() []Entry {
 	m.mu.Lock()
-	extraDir := m.extraDirLocked()
+	extraDirs := m.extraDirsLocked()
 	m.mu.Unlock()
 	var out []Entry
-	for _, src := range []struct {
-		dir   string
-		extra bool
-	}{{m.dir, false}, {extraDir, true}} {
-		for _, f := range m.files(src.dir) {
+	add := func(dir string, extra bool) {
+		for _, f := range m.files(dir) {
 			if e, err := Inspect(f); err == nil {
-				e.Extra = src.extra
+				e.Extra = extra
 				out = append(out, e)
 			}
 		}
+	}
+	add(m.dir, false)
+	for _, d := range extraDirs {
+		add(d, true)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].When.After(out[j].When) })
 	return dedupe(out)
@@ -463,19 +526,78 @@ func Inspect(path string) (Entry, error) {
 	if e.When.IsZero() || e.Reason == Legacy {
 		e.When = st.ModTime()
 	}
-	p, err := Open(path)
+	idx, hasSettings, err := peek(path)
 	if err != nil {
 		return Entry{}, err
 	}
-	if !p.Index.Created.IsZero() {
-		e.When = p.Index.Created
+	// A data de dentro do arquivo só vale se não estiver no futuro: uma cópia com data
+	// inventada não pode aparecer no topo da lista como a mais nova.
+	if !idx.Created.IsZero() && idx.Created.Before(time.Now().Add(24*time.Hour)) {
+		e.When = idx.Created
 	}
-	if p.Index.Reason != "" {
-		e.Reason = p.Index.Reason
+	if e.When.After(time.Now().Add(24 * time.Hour)) {
+		e.When = st.ModTime()
 	}
-	e.Labels = p.Index.Labels
-	e.HasSettings = p.Settings != nil
+	if idx.Reason != "" {
+		e.Reason = idx.Reason
+	}
+	e.Labels = idx.Labels
+	e.HasSettings = hasSettings
 	return e, nil
+}
+
+// peek lê só o resumo de uma cópia, sem abrir a biblioteca inteira (a lista de cópias
+// abre rápido e sem gastar memória, mesmo com cópias grandes ou estragadas).
+func peek(path string) (Index, bool, error) {
+	if strings.EqualFold(filepath.Ext(path), ".json") {
+		p, err := Open(path)
+		return p.Index, false, err
+	}
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return Index{}, false, errors.New("este arquivo não é uma cópia da OficinaZPL (ou está estragado)")
+	}
+	defer zr.Close()
+	if err := checkNames(zr.File); err != nil {
+		return Index{}, false, err
+	}
+	var idx Index
+	var hasLib, hasSettings bool
+	for _, f := range zr.File {
+		switch f.Name {
+		case "indice.json":
+			data, err := readZipFile(f, maxIndex)
+			if err != nil || json.Unmarshal(data, &idx) != nil {
+				return idx, false, errors.New("a cópia está estragada (indice.json)")
+			}
+		case "biblioteca.json":
+			hasLib = true
+		case "preferencias.json":
+			hasSettings = true
+		}
+	}
+	switch {
+	case idx.App != "OficinaZPL":
+		return idx, false, errors.New("este arquivo não é uma cópia da OficinaZPL")
+	case !hasLib && !hasSettings:
+		return idx, false, errors.New("a cópia está vazia")
+	}
+	return idx, hasSettings, nil
+}
+
+// checkNames recusa pacotes com arquivos demais ou com o mesmo nome repetido.
+func checkNames(files []*zip.File) error {
+	if len(files) > maxZipFiles {
+		return errors.New("a cópia está estragada (arquivos demais dentro dela)")
+	}
+	seen := map[string]bool{}
+	for _, f := range files {
+		if seen[f.Name] {
+			return fmt.Errorf("a cópia está estragada (%s repetido)", f.Name)
+		}
+		seen[f.Name] = true
+	}
+	return nil
 }
 
 // Package é o conteúdo de uma cópia aberta.
@@ -489,6 +611,9 @@ type Package struct {
 func Open(path string) (Package, error) {
 	var p Package
 	if strings.EqualFold(filepath.Ext(path), ".json") {
+		if st, err := os.Stat(path); err == nil && st.Size() > maxLibrary {
+			return p, errors.New("este arquivo é grande demais para ser uma biblioteca da OficinaZPL")
+		}
 		data, err := os.ReadFile(path)
 		if err != nil {
 			return p, err
@@ -506,13 +631,21 @@ func Open(path string) (Package, error) {
 		return p, errors.New("este arquivo não é uma cópia da OficinaZPL (ou está estragado)")
 	}
 	defer zr.Close()
+	if err := checkNames(zr.File); err != nil {
+		return p, err
+	}
 	for _, f := range zr.File {
+		limit := int64(maxSmall)
 		switch f.Name {
-		case "indice.json", "biblioteca.json", "preferencias.json":
+		case "indice.json":
+			limit = maxIndex
+		case "biblioteca.json":
+			limit = maxLibrary
+		case "preferencias.json":
 		default:
 			continue
 		}
-		data, err := readZipFile(f)
+		data, err := readZipFile(f, limit)
 		if err != nil {
 			return p, fmt.Errorf("a cópia está estragada (%s)", f.Name)
 		}
@@ -543,10 +676,18 @@ func Open(path string) (Package, error) {
 	return p, nil
 }
 
-const maxEntry = 1 << 30
+// Tamanho máximo de cada arquivo dentro de uma cópia, já descompactado. A biblioteca pode
+// ser grande (logos e imagens), mas nada além disso é lido para a memória.
+const (
+	maxLibrary  = 256 << 20
+	maxSmall    = 4 << 20 // preferencias.json
+	maxIndex    = 64 << 10
+	maxZipFiles = 32
+)
 
-func readZipFile(f *zip.File) ([]byte, error) {
-	if f.UncompressedSize64 > maxEntry {
+// readZipFile lê um arquivo do pacote sem passar de limit bytes, conte o cabeçalho o que contar.
+func readZipFile(f *zip.File, limit int64) ([]byte, error) {
+	if f.UncompressedSize64 > uint64(limit) {
 		return nil, errors.New("arquivo grande demais")
 	}
 	rc, err := f.Open()
@@ -554,7 +695,14 @@ func readZipFile(f *zip.File) ([]byte, error) {
 		return nil, err
 	}
 	defer rc.Close()
-	return io.ReadAll(io.LimitReader(rc, maxEntry))
+	data, err := io.ReadAll(io.LimitReader(rc, limit+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) > limit {
+		return nil, errors.New("arquivo grande demais")
+	}
+	return data, nil
 }
 
 // LatestLibrary devolve a biblioteca da cópia mais nova que esteja legível (para recuperar
@@ -601,10 +749,5 @@ func (m *Manager) Status() Status {
 }
 
 func writeAtomic(path string, data []byte) error {
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		_ = os.Remove(tmp)
-		return err
-	}
-	return os.Rename(tmp, path)
+	return fsx.WriteAtomic(path, data, 0o600)
 }
