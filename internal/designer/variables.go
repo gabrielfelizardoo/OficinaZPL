@@ -71,7 +71,7 @@ func (v Values) Apply(s string) (string, []string) {
 		case "seq":
 			n := v.SeqStart + v.Index
 			if v.SeqDigits > 0 {
-				return fmt.Sprintf("%0*d", v.SeqDigits, n)
+				return fmt.Sprintf("%0*d", min(v.SeqDigits, MaxSeqDigits), n)
 			}
 			return strconv.Itoa(n)
 		}
@@ -122,10 +122,19 @@ func Variables(d Design) Info {
 	return info
 }
 
+// MaxBatch é o máximo de etiquetas geradas de uma vez por Batch.
+const MaxBatch = 10000
+
+// MaxSeqDigits limita os dígitos do {{seq}} (zeros à esquerda): o suficiente para qualquer número.
+const MaxSeqDigits = 18
+
 // Batch gera uma etiqueta para cada unidade (cada uma com o seu {{seq}}).
 func Batch(d Design, v Values, qty int) ([]string, []Problem) {
 	if qty < 1 {
 		qty = 1
+	}
+	if qty > MaxBatch {
+		return nil, []Problem{{Message: fmt.Sprintf("quantidade de %d etiquetas passa do máximo de %d por vez", qty, MaxBatch)}}
 	}
 	var problems []Problem
 	out := make([]string, qty)

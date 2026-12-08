@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 const (
@@ -20,10 +21,37 @@ const (
 	MaxRows = 50000
 	// MaxFileSize é o tamanho máximo do arquivo, em bytes (20 MB).
 	MaxFileSize = 20 << 20
-	// maxCols limita colunas para não alocar memória absurda com planilhas
-	// malformadas (é o mesmo limite do Excel).
-	maxCols = 16384
+	// maxCols limita as colunas lidas: planilhas de etiquetas têm poucas, e cada linha é
+	// completada até a última coluna. Num .xlsx, as células além disso são ignoradas (é
+	// comum sobrar algo perdido lá na coluna XFD); num CSV, a planilha é recusada.
+	maxCols = 1000
+	// maxCellLen é o maior texto de uma célula, em caracteres (o mesmo limite do Excel).
+	maxCellLen = 32767
+	// MaxQuantity é o máximo de etiquetas de uma linha (coluna de quantidade).
+	MaxQuantity = 10000
+	// MaxLabels é o máximo de etiquetas de uma planilha inteira, somando as quantidades.
+	MaxLabels = 100000
 )
+
+// maxCells limita as células guardadas (linhas × colunas, com as linhas curtas já
+// completadas): 5 milhões ocupam perto de 100 MB. É variável só para os testes.
+var maxCells = 5_000_000
+
+func errTooManyCells() error {
+	return fmt.Errorf("a planilha tem células demais (mais de %d milhões); apague as colunas que não serão usadas ou divida o arquivo", maxCells/1_000_000)
+}
+
+func errCellTooLong(where string) error {
+	if where == "" {
+		return fmt.Errorf("uma célula da planilha tem mais de %d caracteres", maxCellLen)
+	}
+	return fmt.Errorf("a célula %s tem mais de %d caracteres", where, maxCellLen)
+}
+
+// cellTooLong diz se o texto passa de maxCellLen caracteres.
+func cellTooLong(s string) bool {
+	return len(s) > maxCellLen && utf8.RuneCountInString(s) > maxCellLen
+}
 
 // Table é o conteúdo de uma planilha já com cabeçalho separado.
 type Table struct {
@@ -117,6 +145,9 @@ func buildTable(raw [][]string) (*Table, error) {
 	if len(rows)-1 > MaxRows {
 		return nil, errTooManyRows()
 	}
+	if width*(len(rows)-1) > maxCells {
+		return nil, errTooManyCells()
+	}
 
 	t := &Table{Headers: make([]string, width), Rows: make([][]string, 0, len(rows)-1)}
 	used := make(map[string]bool, width)
@@ -142,6 +173,54 @@ func buildTable(raw [][]string) (*Table, error) {
 		t.Rows = append(t.Rows, r[:width:width])
 	}
 	return t, nil
+}
+
+// Quantity lê a quantidade de uma célula ("3", " 12 ", "3,0", "2 un"): só os algarismos
+// do começo contam. Vazio, texto ou número negativo valem 0 (a linha não é impressa).
+// Acima de MaxQuantity devolve erro.
+func Quantity(cell string) (int, error) {
+	s := strings.TrimSpace(cell)
+	s = strings.TrimPrefix(s, "+")
+	if strings.HasPrefix(s, "-") {
+		return 0, nil
+	}
+	n := 0
+	for _, r := range s {
+		if r < '0' || r > '9' {
+			break
+		}
+		n = n*10 + int(r-'0')
+		if n > MaxQuantity {
+			return 0, fmt.Errorf("a quantidade %q passa do máximo de %d etiquetas por linha", strings.TrimSpace(cell), MaxQuantity)
+		}
+	}
+	return n, nil
+}
+
+// Quantities devolve quantas etiquetas cada linha pede, pela coluna de quantidade
+// ("" ou coluna que não existe: 1 por linha), conferindo o máximo por linha e no total.
+func (t *Table) Quantities(column string) ([]int, error) {
+	col := -1
+	if column != "" {
+		col = t.Column(column)
+	}
+	out := make([]int, len(t.Rows))
+	total := 0
+	for r, row := range t.Rows {
+		out[r] = 1
+		if col >= 0 {
+			n, err := Quantity(row[col])
+			if err != nil {
+				return nil, fmt.Errorf("linha %d da planilha: %v", r+2, err)
+			}
+			out[r] = n
+		}
+		total += out[r]
+		if total > MaxLabels {
+			return nil, fmt.Errorf("a planilha pede mais de %d etiquetas; divida em partes menores", MaxLabels)
+		}
+	}
+	return out, nil
 }
 
 // Column devolve o índice da coluna chamada name: primeiro por nome

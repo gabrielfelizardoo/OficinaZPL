@@ -66,3 +66,206 @@ func TestPendingAndSetAside(t *testing.T) {
 		t.Fatal("arquivos que não são de etiqueta ficam onde estão")
 	}
 }
+
+// recorder guarda os eventos e quantas vezes cada arquivo foi entregue para imprimir.
+type recorder struct {
+	mu     sync.Mutex
+	events []Event
+	calls  map[string]int
+}
+
+func (r *recorder) notify(e Event) { r.mu.Lock(); r.events = append(r.events, e); r.mu.Unlock() }
+
+func (r *recorder) handler(h Handler) Handler {
+	return func(p string) (string, error) {
+		r.mu.Lock()
+		if r.calls == nil {
+			r.calls = map[string]int{}
+		}
+		r.calls[filepath.Base(p)]++
+		r.mu.Unlock()
+		return h(p)
+	}
+}
+
+func okHandler(string) (string, error) { return "impresso", nil }
+
+// newTest prepara um Watcher sem o ciclo automático: o teste chama scan() quando quer.
+func newTest(t *testing.T, dir string, r *recorder, h Handler) *Watcher {
+	t.Helper()
+	w, err := newWatcher(dir, time.Hour, r.handler(h), r.notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+func count(dir string) int {
+	entries, _ := os.ReadDir(dir)
+	return len(entries)
+}
+
+// Um pânico ao imprimir vira erro: o arquivo vai para com-erro e os próximos continuam.
+func TestHandlerPanicDoesNotStopWatching(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	w := newTest(t, dir, r, func(p string) (string, error) {
+		if strings.Contains(p, "pane") {
+			panic("índice fora do limite")
+		}
+		return "impresso", nil
+	})
+	os.WriteFile(filepath.Join(dir, "pane.zpl"), []byte("^XA^XZ"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.zpl"), []byte("^XA^XZ"), 0o644)
+	w.scan()
+	w.scan()
+	if len(r.events) != 2 || r.calls["pane.zpl"] != 1 || r.calls["b.zpl"] != 1 {
+		t.Fatalf("eventos %+v, chamadas %v", r.events, r.calls)
+	}
+	for _, e := range r.events {
+		if e.File == "pane.zpl" && (e.OK || !strings.Contains(e.Message, "inesperado")) {
+			t.Fatalf("pânico deveria virar erro: %+v", e)
+		}
+	}
+	if count(filepath.Join(dir, ErrorDir)) != 2 || count(filepath.Join(dir, DoneDir)) != 1 || count(filepath.Join(dir, ProcessingDir)) != 0 {
+		t.Fatal("arquivos no lugar errado")
+	}
+}
+
+// O arquivo vai para processando/ antes de imprimir; se não der, não imprime, avisa uma vez
+// e só tenta de novo quando o arquivo mudar.
+func TestNotPrintedWhenItCannotBeClaimed(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	var inProcessing bool
+	w := newTest(t, dir, r, func(p string) (string, error) {
+		inProcessing = filepath.Base(filepath.Dir(p)) == ProcessingDir
+		return "impresso", nil
+	})
+	proc := filepath.Join(dir, ProcessingDir)
+	os.Remove(proc)
+	os.WriteFile(proc, []byte("não é pasta"), 0o644)
+	file := filepath.Join(dir, "a.zpl")
+	os.WriteFile(file, []byte("^XA^XZ"), 0o644)
+	for i := 0; i < 5; i++ {
+		w.scan()
+	}
+	if len(r.calls) != 0 {
+		t.Fatalf("não deveria imprimir sem mover antes: %v", r.calls)
+	}
+	if len(r.events) != 1 || r.events[0].OK {
+		t.Fatalf("deveria avisar uma vez só: %+v", r.events)
+	}
+	if _, err := os.Stat(file); err != nil {
+		t.Fatal("o arquivo deveria continuar onde estava")
+	}
+	// Consertada a subpasta, o arquivo só volta a ser tentado se for alterado.
+	os.Remove(proc)
+	w.scan()
+	if len(r.calls) != 0 {
+		t.Fatal("arquivo sem mudança não deveria ser tentado de novo")
+	}
+	os.WriteFile(file, []byte("^XA^FDnovo^FS^XZ"), 0o644)
+	w.scan()
+	w.scan()
+	if r.calls["a.zpl"] != 1 || !inProcessing {
+		t.Fatalf("depois de alterado deveria imprimir uma vez, de dentro de processando: %v", r.calls)
+	}
+}
+
+// Se não der para mover para impressos/ depois de imprimir, o arquivo fica em processando/
+// e não é impresso de novo; ao ligar de novo, vai para com-erro sem imprimir.
+func TestNotReprintedWhenItCannotBeMovedAfterPrinting(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	w := newTest(t, dir, r, okHandler)
+	done := filepath.Join(dir, DoneDir)
+	os.Remove(done)
+	os.WriteFile(done, []byte("não é pasta"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.zpl"), []byte("^XA^XZ"), 0o644)
+	for i := 0; i < 5; i++ {
+		w.scan()
+	}
+	if r.calls["a.zpl"] != 1 {
+		t.Fatalf("deveria imprimir uma vez só: %v", r.calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ProcessingDir, "a.zpl")); err != nil {
+		t.Fatal("deveria ter ficado em processando")
+	}
+	if len(r.events) != 1 || !strings.Contains(r.events[0].Message, ProcessingDir) {
+		t.Fatalf("evento deveria dizer onde o arquivo ficou: %+v", r.events)
+	}
+	os.Remove(done)
+	w2 := newTest(t, dir, r, okHandler)
+	w2.recoverStale()
+	w2.scan()
+	w2.scan()
+	if r.calls["a.zpl"] != 1 {
+		t.Fatalf("não deveria imprimir de novo: %v", r.calls)
+	}
+	bad, _ := filepath.Glob(filepath.Join(dir, ErrorDir, "*_a.zpl*"))
+	if len(bad) != 2 || count(filepath.Join(dir, ProcessingDir)) != 0 { // arquivo + .erro.txt
+		t.Fatalf("deveria ir para com-erro com o motivo: %v", bad)
+	}
+}
+
+// O ciclo automático também trata o que sobrou em processando/ ao começar.
+func TestStaleProcessingGoesToErrorOnStart(t *testing.T) {
+	dir := t.TempDir()
+	os.Mkdir(filepath.Join(dir, ProcessingDir), 0o755)
+	os.WriteFile(filepath.Join(dir, ProcessingDir, "meio.zpl"), []byte("^XA^XZ"), 0o644)
+	r := &recorder{}
+	w, err := Start(dir, 20*time.Millisecond, r.handler(okHandler), r.notify)
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(150 * time.Millisecond)
+	w.Stop()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if len(r.calls) != 0 || len(r.events) != 1 || r.events[0].OK {
+		t.Fatalf("não deveria imprimir: %v %+v", r.calls, r.events)
+	}
+	if count(filepath.Join(dir, ErrorDir)) != 2 {
+		t.Fatal("deveria estar em com-erro com o motivo")
+	}
+}
+
+// Nomes repetidos não sobrescrevem nada.
+func TestSameNameDoesNotOverwrite(t *testing.T) {
+	dir := t.TempDir()
+	r := &recorder{}
+	w := newTest(t, dir, r, okHandler)
+	os.WriteFile(filepath.Join(dir, ProcessingDir, "a.zpl"), []byte("antigo"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.zpl"), []byte("^XA^XZ"), 0o644)
+	w.scan()
+	w.scan()
+	if r.calls["a (2).zpl"] != 1 {
+		t.Fatalf("deveria imprimir com outro nome: %v", r.calls)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, ProcessingDir, "a.zpl")); string(b) != "antigo" {
+		t.Fatal("arquivo que já estava lá foi sobrescrito")
+	}
+	os.Mkdir(filepath.Join(dir, IgnoredDir), 0o755)
+	os.WriteFile(filepath.Join(dir, IgnoredDir, "b.zpl"), []byte("antigo"), 0o644)
+	os.WriteFile(filepath.Join(dir, "b.zpl"), []byte("novo"), 0o644)
+	if n, err := SetAside(dir); err != nil || n != 1 {
+		t.Fatalf("SetAside: %d %v", n, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, IgnoredDir, "b.zpl")); string(b) != "antigo" {
+		t.Fatal("SetAside sobrescreveu um arquivo")
+	}
+}
+
+// Se ignorados/ não puder ser usado, SetAside avisa (senão os arquivos seriam impressos).
+func TestSetAsideReportsFailure(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, IgnoredDir), []byte("não é pasta"), 0o644)
+	os.WriteFile(filepath.Join(dir, "a.zpl"), []byte("^XA^XZ"), 0o644)
+	if n, err := SetAside(dir); err == nil || n != 0 {
+		t.Fatalf("deveria falhar: %d %v", n, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "a.zpl")); err != nil {
+		t.Fatal("o arquivo deveria continuar na pasta")
+	}
+}

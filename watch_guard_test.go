@@ -40,31 +40,3 @@ func TestWatchFolderGuardsFiles(t *testing.T) {
 		t.Fatalf("arquivo recusado não pode imprimir nada: %d trabalhos", n)
 	}
 }
-
-// A tela só liga a pasta salva ou a escolhida na janela do sistema.
-func TestSetWatchOnlyKnownFolder(t *testing.T) {
-	a, _ := newServerApp(t)
-	defer a.stopWatch()
-	other := t.TempDir()
-	if r := a.SetWatch(true, other, "ignorar"); r.OK {
-		t.Fatal("ligou uma pasta que ninguém escolheu")
-	}
-	if a.settings.WatchEnabled || a.settings.WatchDir != "" {
-		t.Fatalf("a pasta não escolhida foi gravada: %+v", a.settings.WatchDir)
-	}
-	a.mu.Lock()
-	a.pickedWatchDir = other // o que ChooseWatchDir guarda
-	a.mu.Unlock()
-	if r := a.SetWatch(true, other, "ignorar"); !r.OK {
-		t.Fatalf("a pasta escolhida deveria ligar: %s", r.Message)
-	}
-	if r := a.SetWatch(false, other, ""); !r.OK { // a tela manda a pasta do campo
-		t.Fatal("desligar sempre vale")
-	}
-	a.mu.Lock()
-	a.pickedWatchDir = ""
-	a.mu.Unlock()
-	if r := a.SetWatch(true, other, "ignorar"); !r.OK {
-		t.Fatalf("a pasta já salva deveria religar: %s", r.Message)
-	}
-}

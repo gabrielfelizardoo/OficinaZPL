@@ -16,6 +16,11 @@ import (
 func readCSV(data []byte) ([][]string, error) {
 	text := decodeText(data)
 	delim := detectDelimiter(text)
+	// O leitor de CSV monta a linha inteira antes de devolver: uma linha com milhões de
+	// separadores ocuparia centenas de MB. As colunas são contadas antes.
+	if err := checkColumns(text, delim); err != nil {
+		return nil, err
+	}
 
 	r := csv.NewReader(strings.NewReader(text))
 	r.Comma = delim
@@ -23,6 +28,7 @@ func readCSV(data []byte) ([][]string, error) {
 	r.FieldsPerRecord = -1
 
 	var rows [][]string
+	cells := 0
 	for {
 		rec, err := r.Read()
 		if errors.Is(err, io.EOF) {
@@ -35,13 +41,63 @@ func readCSV(data []byte) ([][]string, error) {
 			}
 			return nil, fmt.Errorf("erro ao ler o CSV: %w", err)
 		}
+		for i, f := range rec {
+			if cellTooLong(f) {
+				line, _ := r.FieldPos(i)
+				return nil, errCellTooLong(fmt.Sprintf("da linha %d", line))
+			}
+		}
 		rows = append(rows, rec)
 		// +1 do cabeçalho; linhas vazias são descartadas pelo csv.Reader.
 		if len(rows) > MaxRows+1 {
 			return nil, errTooManyRows()
 		}
+		if cells += len(rec); cells > maxCells {
+			return nil, errTooManyCells()
+		}
 	}
 	return rows, nil
+}
+
+// checkColumns recusa o CSV com alguma linha de mais de maxCols colunas. Segue as mesmas
+// regras de aspas do leitor (com LazyQuotes): aspas só abrem no começo do campo, "" é uma
+// aspa dentro do texto e uma aspa solta no meio do texto entre aspas não fecha nada.
+func checkColumns(text string, delim rune) error {
+	cols, line := 1, 1
+	fieldStart, inQuotes, quote := true, false, false
+	for _, r := range text {
+		if inQuotes {
+			switch {
+			case quote && r == '"': // "" dentro das aspas
+				quote = false
+				continue
+			case quote && (r == delim || r == '\n' || r == '\r'):
+				inQuotes, quote = false, false // fecha as aspas; r é tratado abaixo
+			default:
+				quote = r == '"'
+				if r == '\n' {
+					line++
+				}
+				continue
+			}
+		}
+		switch {
+		case r == delim:
+			if cols++; cols > maxCols {
+				return fmt.Errorf("a linha %d da planilha tem mais de %d colunas", line, maxCols)
+			}
+			fieldStart = true
+			continue
+		case r == '\n':
+			cols, fieldStart = 1, true
+			line++
+			continue
+		case r == '"' && fieldStart:
+			inQuotes = true
+		}
+		fieldStart = false
+	}
+	return nil
 }
 
 // decodeText converte os bytes em string UTF-8, removendo BOM.
