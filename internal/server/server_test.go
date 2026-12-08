@@ -357,7 +357,7 @@ func TestCrossOriginPostRejected(t *testing.T) {
 
 // browserOrigin imita o que o Chrome manda em Origin e Referer quando uma página
 // envia um formulário POST, conforme a Referrer-Policy dela (especificação Fetch,
-// "serializing a request origin"; testado no Chrome pela auditoria).
+// "serializing a request origin"; conferido no Chrome).
 func browserOrigin(policy string, page, action *url.URL) (origin, referer string) {
 	same := strings.EqualFold(page.Scheme, action.Scheme) && strings.EqualFold(page.Host, action.Host)
 	pageOrigin := page.Scheme + "://" + page.Host
@@ -734,7 +734,7 @@ func TestPINGlobalPause(t *testing.T) {
 		t.Fatalf("depois da pausa: %d", rec.Code)
 	}
 
-	// Força bruta trocando de IP a cada bloqueio, sem o relógio andar (como na auditoria):
+	// Força bruta trocando de IP a cada bloqueio, sem o relógio andar:
 	// o servidor confere no máximo 20 PINs e, daí em diante, só responde "pausada".
 	clock = clock.Add(time.Hour)
 	evaluated, paused, ipIdx := 0, 0, 0
