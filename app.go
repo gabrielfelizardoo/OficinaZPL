@@ -1597,6 +1597,17 @@ func (a *App) AddNetPrinter(name, host string, port int) Result {
 	if port <= 0 {
 		port = 9100
 	}
+	if port > 65535 {
+		return fail("porta inválida: %d", port)
+	}
+	far, err := outsideLAN(host)
+	if err != nil {
+		return fail("%v", err)
+	}
+	if far != "" && !confirmNative(a, "Impressora fora da rede local",
+		fmt.Sprintf("O endereço %s fica fora da rede local (%s).\n\nAs etiquetas impressas nela, com os dados dos clientes, vão sair pela internet. Cadastrar mesmo assim?", host, far)) {
+		return fail("impressora não cadastrada: o endereço fica fora da rede local")
+	}
 	a.mu.Lock()
 	for _, p := range a.settings.NetPrinters {
 		if strings.EqualFold(p.Name, name) {
