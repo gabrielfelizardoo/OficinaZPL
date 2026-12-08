@@ -559,6 +559,22 @@ export namespace main {
 		    return a;
 		}
 	}
+	export class NewsInfo {
+	    show: boolean;
+	    since: string;
+	    current: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new NewsInfo(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.show = source["show"];
+	        this.since = source["since"];
+	        this.current = source["current"];
+	    }
+	}
 	export class PrintPlan {
 	    count: number;
 	    unit: string;
@@ -1022,6 +1038,7 @@ export namespace store {
 	    seeded?: number;
 	    updatesOff?: boolean;
 	    backupExtraDir?: string;
+	    newsSeen?: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Settings(source);
@@ -1059,6 +1076,7 @@ export namespace store {
 	        this.seeded = source["seeded"];
 	        this.updatesOff = source["updatesOff"];
 	        this.backupExtraDir = source["backupExtraDir"];
+	        this.newsSeen = source["newsSeen"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {

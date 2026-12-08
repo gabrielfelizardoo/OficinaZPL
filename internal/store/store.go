@@ -71,6 +71,8 @@ type Settings struct {
 	UpdatesOff bool `json:"updatesOff,omitempty"`
 	// BackupExtraDir é o segundo destino das cópias de segurança (Drive, OneDrive, pen drive...).
 	BackupExtraDir string `json:"backupExtraDir,omitempty"`
+	// NewsSeen é a versão cujas novidades a pessoa já viu ("" = de antes da tela de novidades).
+	NewsSeen string `json:"newsSeen,omitempty"`
 }
 
 // NetPrinter é uma impressora acessada direto pela rede.
@@ -290,6 +292,12 @@ func (s *Store) LoadSettings() Settings {
 	}
 	st.Migrate()
 	return st
+}
+
+// HasSettings diz se as preferências já foram gravadas alguma vez (o app já foi usado aqui).
+func (s *Store) HasSettings() bool {
+	_, err := os.Stat(filepath.Join(s.dir, "preferencias.json"))
+	return err == nil
 }
 
 func (s *Store) SaveSettings(st Settings) error {

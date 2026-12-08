@@ -389,3 +389,7 @@ export function UpdateItem(arg1, arg2, arg3) {
 export function WatchPending(arg1) {
   return window['go']['main']['App']['WatchPending'](arg1);
 }
+
+export function WhatsNew() {
+  return window['go']['main']['App']['WhatsNew']();
+}

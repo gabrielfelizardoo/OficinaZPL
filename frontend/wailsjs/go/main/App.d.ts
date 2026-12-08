@@ -199,3 +199,5 @@ export function Thumb(arg1:string,arg2:number,arg3:number):Promise<string>;
 export function UpdateItem(arg1:string,arg2:string,arg3:string):Promise<main.Result>;
 
 export function WatchPending(arg1:string):Promise<number>;
+
+export function WhatsNew():Promise<main.NewsInfo>;
