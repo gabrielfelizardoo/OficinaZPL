@@ -415,9 +415,14 @@ body.station-full .topbar, body.station-full .side { display: none; }
 .btn-row { display: flex; gap: 8px; justify-content: flex-end; margin-top: 10px; }
 .row-path { display: flex; gap: 6px; margin-top: 10px; }
 .row-path input { flex: 1; }
-.net-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); }
-.net-row b { flex: 1; }
-.mini-log { margin-top: 10px; font-size: 12px; max-height: 160px; overflow: auto; }
+/* Endereços longos (sem espaço para quebrar) não podem empurrar o botão para fora do cartão:
+   o nome em negrito tem prioridade, o texto ao lado ocupa o que sobra e corta com "…". */
+.net-row { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--line); min-width: 0; }
+.net-row b, .net-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net-row b { flex: 0 1 auto; }
+.net-row span { flex: 1 1 0; }
+.net-row button { flex-shrink: 0; }
+.mini-log { margin-top: 10px; font-size: 12px; max-height: 160px; overflow: auto; overflow-wrap: anywhere; }
 .mini-log .err { color: var(--danger); }
 .srv-info { display: flex; gap: 14px; align-items: center; margin-top: 10px; }
 .srv-info img { width: 120px; height: 120px; border: 1px solid var(--line); border-radius: 8px; }
