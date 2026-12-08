@@ -15,10 +15,17 @@ import (
 
 // updatePublicKey confere a assinatura das versões. A chave privada fica só no GitHub.
 // Compilações de teste trocam esta chave por uma de teste (-X main.updatePublicKey=...).
-var updatePublicKey = "jZzy2KU9CN19/4fIrRWVx1U/IoX4IX1JmYZBNbFDBV8="
+var updatePublicKey = productionUpdateKey
+
+// productionUpdateKey é a chave pública das versões publicadas.
+const productionUpdateKey = "jZzy2KU9CN19/4fIrRWVx1U/IoX4IX1JmYZBNbFDBV8="
+
+// testBuild diz se é uma compilação de teste (com chave de teste). Só nela valem os modos
+// de autoteste e o endereço de atualização trocado pela variável de ambiente.
+func testBuild() bool { return updatePublicKey != productionUpdateKey }
 
 func updateURL() string {
-	if u := os.Getenv("OZPL_ATUALIZACAO_URL"); u != "" {
+	if u := os.Getenv("OZPL_ATUALIZACAO_URL"); u != "" && testBuild() {
 		return u // só para testes; a assinatura continua obrigatória
 	}
 	return update.DefaultURL
@@ -56,7 +63,7 @@ func (a *App) CheckUpdate(manual bool) UpdateInfo {
 	if off && !manual {
 		return info
 	}
-	if Version == "dev" && os.Getenv("OZPL_ATUALIZACAO_URL") == "" {
+	if Version == "dev" && updateURL() == update.DefaultURL {
 		if manual {
 			info.Error = "Esta é uma versão de desenvolvimento; ela não se atualiza sozinha."
 		}

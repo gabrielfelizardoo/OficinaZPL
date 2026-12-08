@@ -17,11 +17,12 @@ import (
 var assets embed.FS
 
 func main() {
-	// Modos sem janela usados pelo teste de atualização da compilação do GitHub.
-	if len(os.Args) >= 4 && os.Args[1] == "--autoteste-atualizacao" {
+	// Modos sem janela usados pelo teste de atualização (tools/teste-atualizacao.sh). Só
+	// existem nas compilações de teste; nas publicadas, esses argumentos não fazem nada.
+	if testBuild() && len(os.Args) >= 4 && os.Args[1] == "--autoteste-atualizacao" {
 		os.Exit(selfTestUpdate(os.Args[2], os.Args[3]))
 	}
-	if len(os.Args) >= 3 && os.Args[1] == "--autoteste-confirmar" {
+	if testBuild() && len(os.Args) >= 3 && os.Args[1] == "--autoteste-confirmar" {
 		update.WaitForPrevious()
 		_ = os.WriteFile(os.Args[2], []byte(Version), 0o644)
 		os.Exit(0)
