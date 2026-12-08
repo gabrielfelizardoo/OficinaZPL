@@ -53,6 +53,9 @@ func (a *App) ChooseWatchDir() string {
 	if err != nil {
 		return ""
 	}
+	a.mu.Lock()
+	a.pickedWatchDir = dir
+	a.mu.Unlock()
 	return dir
 }
 
@@ -78,6 +81,16 @@ func (a *App) WatchPending(dir string) int { return len(watch.Pending(dir)) }
 // SetWatch liga ou desliga a pasta monitorada. existing diz o que fazer com os arquivos que já
 // estão lá: "imprimir" (o padrão) ou "ignorar" (vão para a subpasta "ignorados", sem imprimir).
 func (a *App) SetWatch(enabled bool, dir, existing string) Result {
+	if enabled {
+		// só a pasta que já estava salva ou a escolhida agora na janela do sistema:
+		// a tela não liga a impressão automática de uma pasta qualquer
+		a.mu.Lock()
+		known := dir != "" && (dir == a.settings.WatchDir || dir == a.pickedWatchDir)
+		a.mu.Unlock()
+		if !known {
+			return fail("escolha a pasta pelo botão Escolher…")
+		}
+	}
 	a.stopWatch()
 	a.mu.Lock()
 	a.settings.WatchEnabled = enabled
@@ -331,7 +344,7 @@ func (a *App) ReadPDF(path string) (string, error) {
 		return "", errors.New("não é um arquivo PDF")
 	}
 	st, err := os.Stat(path)
-	if err != nil {
+	if err != nil || !st.Mode().IsRegular() {
 		return "", errors.New("não consegui abrir o PDF")
 	}
 	if st.Size() > 60<<20 {

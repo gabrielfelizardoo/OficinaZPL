@@ -78,6 +78,8 @@ type App struct {
 	bkp *backup.Manager
 	// pickedBackup é a última cópia escolhida na janela do sistema (fora da lista).
 	pickedBackup string
+	// pickedWatchDir é a última pasta escolhida na janela do sistema para monitorar.
+	pickedWatchDir string
 	// seqMu junta ler o último número de série, imprimir e gravar o novo num passo só:
 	// o computador e o celular imprimindo ao mesmo tempo não repetem números.
 	seqMu sync.Mutex
