@@ -1211,14 +1211,27 @@ func (a *App) GetSettings() store.Settings {
 	return a.settings
 }
 
+// keepOwnedSettings mantém as preferências que só mudam pelas funções próprias de cada
+// tela (rolos, pasta monitorada, servidor, sites autorizados…). A tela principal manda
+// a cópia que carregou ao abrir; sem isso, mudar o separador ou a impressora apagaria,
+// por exemplo, um site autorizado ou a pasta monitorada ligada depois.
+func keepOwnedSettings(s *store.Settings, cur store.Settings) {
+	s.Sizes, s.Calibration = cur.Sizes, cur.Calibration
+	s.BackupExtraDir = cur.BackupExtraDir
+	s.NetPrinters, s.Languages = cur.NetPrinters, cur.Languages
+	s.WatchEnabled, s.WatchDir, s.WatchPDFPrinter = cur.WatchEnabled, cur.WatchDir, cur.WatchPDFPrinter
+	s.ServerEnabled, s.ServerPort, s.ServerPIN = cur.ServerEnabled, cur.ServerPort, cur.ServerPIN
+	s.BridgeEnabled, s.BridgeOrigins = cur.BridgeEnabled, cur.BridgeOrigins
+	s.BrowserPrintEnabled = cur.BrowserPrintEnabled
+	s.StationQty, s.UpdatesOff = cur.StationQty, cur.UpdatesOff
+}
+
 func (a *App) SaveSettings(s store.Settings) Result {
 	a.mu.Lock()
 	if s.Seeded < a.settings.Seeded { // a tela não conhece esse campo; não deixa as etiquetas prontas voltarem
 		s.Seeded = a.settings.Seeded
 	}
-	// Rolos e calibração só mudam pelas funções próprias (a tela pode ter uma cópia antiga).
-	s.Sizes, s.Calibration = a.settings.Sizes, a.settings.Calibration
-	s.BackupExtraDir = a.settings.BackupExtraDir
+	keepOwnedSettings(&s, a.settings)
 	s.Migrate()
 	a.settings = s
 	a.mu.Unlock()
