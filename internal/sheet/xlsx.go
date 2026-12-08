@@ -15,8 +15,18 @@ import (
 )
 
 // maxXMLPart limita o tamanho descompactado de cada parte do XLSX, para
-// que um arquivo pequeno não exploda em gigabytes de memória.
-const maxXMLPart = 256 << 20
+// que um arquivo pequeno não exploda em gigabytes de memória. A aba é lida aos
+// poucos; da tabela de textos compartilhados fica na memória no máximo
+// maxSharedBytes, e dos estilos no máximo maxStyles formatos.
+const (
+	maxXMLPart     = 256 << 20
+	maxSharedBytes = 64 << 20
+	maxStyles      = 65536 // o Excel aceita até 64 mil formatos de célula
+)
+
+// maxCellBytes interrompe a leitura de uma célula muito antes de ela ocupar memória
+// demais (cada caractere tem no máximo 4 bytes); o limite exato é conferido depois.
+const maxCellBytes = 4 * maxCellLen
 
 var errNotXLSX = errors.New("o arquivo não é uma planilha .xlsx válida (talvez esteja corrompido ou seja outro formato com extensão trocada)")
 
@@ -181,11 +191,12 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 	defer rc.Close()
 
 	var (
-		out  []string
-		cur  strings.Builder
-		inSI bool
-		inT  bool
-		rph  int
+		out   []string
+		cur   strings.Builder
+		inSI  bool
+		inT   bool
+		rph   int
+		total int
 	)
 	dec := xml.NewDecoder(rc)
 	for {
@@ -210,8 +221,14 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 		case xml.EndElement:
 			switch t.Name.Local {
 			case "si":
+				if cellTooLong(cur.String()) {
+					return nil, errCellTooLong(fmt.Sprintf("com o texto %q…", truncate(cur.String(), 20)))
+				}
 				out = append(out, cur.String())
 				inSI = false
+				if total += cur.Len(); total > maxSharedBytes || len(out) > maxCells {
+					return nil, errTooManyCells()
+				}
 			case "rPh":
 				rph--
 			case "t":
@@ -219,11 +236,25 @@ func readSharedStrings(f *zip.File) ([]string, error) {
 			}
 		case xml.CharData:
 			if inT {
+				if cur.Len()+len(t) > maxCellBytes {
+					return nil, errCellTooLong(fmt.Sprintf("com o texto %q…", truncate(cur.String(), 20)))
+				}
 				cur.Write(t)
 			}
 		}
 	}
 	return out, nil
+}
+
+// truncate corta s em n caracteres, para mostrar numa mensagem.
+func truncate(s string, n int) string {
+	for i := range s {
+		if n == 0 {
+			return s[:i]
+		}
+		n--
+	}
+	return s
 }
 
 // readDateStyles devolve, para cada índice de estilo de célula (atributo
@@ -263,13 +294,13 @@ func readDateStyles(f *zip.File) ([]bool, error) {
 						code = a.Value
 					}
 				}
-				if id >= 0 {
+				if id >= 0 && len(custom) < maxStyles {
 					custom[id] = code
 				}
 			case "cellXfs":
 				inCellXfs = true
 			case "xf":
-				if inCellXfs {
+				if inCellXfs && len(xfFmts) < maxStyles {
 					id := 0
 					for _, a := range t.Attr {
 						if a.Name.Local == "numFmtId" {
@@ -334,6 +365,7 @@ done:
 
 type cellState struct {
 	col   int
+	ref   string
 	typ   string
 	style int
 	v     strings.Builder
@@ -353,6 +385,7 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 		inIs    bool
 		inT     bool
 		rph     int
+		cells   int
 	)
 	dec := xml.NewDecoder(r)
 	for {
@@ -371,12 +404,13 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 				lastCol = -1
 			case "c":
 				inCell = true
-				c.col, c.typ, c.style = lastCol+1, "", 0
+				c.col, c.ref, c.typ, c.style = lastCol+1, "", "", 0
 				c.v.Reset()
 				c.is.Reset()
 				for _, a := range t.Attr {
 					switch a.Name.Local {
 					case "r":
+						c.ref = a.Value
 						if col, ok := colIndex(a.Value); ok {
 							c.col = col
 						}
@@ -409,11 +443,14 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 				inCell = false
 				lastCol = c.col
 				if c.col >= maxCols {
-					continue
+					continue // célula perdida lá à direita: ignorada
 				}
 				val := cellValue(&c, shared, dateStyles, date1904)
 				if val == "" {
 					continue
+				}
+				if cellTooLong(val) {
+					return nil, errCellTooLong(c.ref)
 				}
 				if c.col >= len(row) {
 					row = append(row, make([]string, c.col+1-len(row))...)
@@ -425,6 +462,9 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 					if len(rows) > MaxRows+1 { // +1 do cabeçalho
 						return nil, errTooManyRows()
 					}
+					if cells += len(row); cells > maxCells {
+						return nil, errTooManyCells()
+					}
 				}
 				row = nil
 			}
@@ -433,6 +473,9 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 				c.v.Write(t)
 			} else if inT {
 				c.is.Write(t)
+			}
+			if c.v.Len() > maxCellBytes || c.is.Len() > maxCellBytes {
+				return nil, errCellTooLong(c.ref)
 			}
 		}
 	}
