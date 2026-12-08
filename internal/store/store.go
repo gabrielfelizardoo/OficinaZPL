@@ -60,6 +60,8 @@ type Settings struct {
 	// Integração com sites: a ponte em 127.0.0.1 e os sites autorizados a imprimir.
 	BridgeEnabled bool     `json:"bridgeEnabled"`
 	BridgeOrigins []string `json:"bridgeOrigins"`
+	// Modo Browser Print: responde nas portas do Zebra Browser Print (sites autorizados como os de cima).
+	BrowserPrintEnabled bool `json:"browserPrintEnabled"`
 
 	// Modo estação: quantidade padrão por leitura.
 	StationQty int `json:"stationQty"`

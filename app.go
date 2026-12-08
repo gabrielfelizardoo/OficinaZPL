@@ -72,6 +72,8 @@ type App struct {
 	release  *update.Release
 	// bridge é a integração com sites (API em 127.0.0.1).
 	bridge bridgeState
+	// bprint é o modo Browser Print (portas 9100 e 9101 em 127.0.0.1).
+	bprint browserPrintState
 	// bkp faz as cópias de segurança (biblioteca + preferências).
 	bkp *backup.Manager
 }
@@ -128,6 +130,12 @@ func (a *App) startup(ctx context.Context) {
 	if bridgeOn {
 		_ = a.startBridge()
 	}
+	a.mu.Lock()
+	bprintOn := a.settings.BrowserPrintEnabled
+	a.mu.Unlock()
+	if bprintOn {
+		_ = a.startBrowserPrint()
+	}
 }
 
 // shutdown fecha a pasta monitorada e o servidor ao sair.
@@ -135,6 +143,7 @@ func (a *App) shutdown(ctx context.Context) {
 	a.stopWatch()
 	a.stopServer()
 	a.stopBridge()
+	a.stopBrowserPrint()
 	_, _ = a.bkp.Flush() // a última alteração não espera os 2 minutos
 }
 
