@@ -7,19 +7,26 @@ on:
   pull_request:
   workflow_dispatch:
 
+# Por padrão os jobs só leem o repositório. Só o "publicar" escreve (cria a versão).
 permissions:
-  contents: write
+  contents: read
 
 jobs:
   testes:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version-file: go.mod
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # sempre a correção mais nova do Go 1.26 (o go.mod pede no mínimo a do "toolchain")
+          go-version: '1.26.x'
+          check-latest: true
       - run: go vet ./internal/...
       - run: go test ./internal/...
+      - name: Falhas conhecidas no Go e nas bibliotecas
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./internal/...
       - name: Compila o código de impressão do Windows
         run: GOOS=windows GOARCH=amd64 go build ./internal/...
 
@@ -40,11 +47,15 @@ jobs:
             name: linux-amd64
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # sempre a correção mais nova do Go 1.26 (o go.mod pede no mínimo a do "toolchain")
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
 
@@ -56,7 +67,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install nsis -y
+          choco install nsis -y --version=3.13.0
           Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\NSIS"
 
       - name: Testar a impressão pelo driver (Windows)
@@ -94,11 +105,13 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           wails build -platform ${{ matrix.platform }} -tags webkit2_41 -ldflags "-X main.Version=$VERSION"
+          # o programa que vai ser publicado, com tudo o que ele usa de verdade
+          go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -mode=binary build/bin/OficinaZPL
           mkdir -p pkg/OficinaZPL
           cp build/bin/OficinaZPL build/appicon.png build/linux/oficinazpl.desktop build/linux/instalar.sh pkg/OficinaZPL/
           tar -czf "OficinaZPL-${{ matrix.name }}.tar.gz" -C pkg OficinaZPL
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: OficinaZPL-${{ matrix.name }}
           path: OficinaZPL-${{ matrix.name }}*
@@ -122,11 +135,15 @@ jobs:
             cenario: windows-instalado
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version-file: go.mod
-      - uses: actions/setup-node@v4
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # sempre a correção mais nova do Go 1.26 (o go.mod pede no mínimo a do "toolchain")
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
         with:
           node-version: 20
       - name: Dependências do Linux
@@ -136,7 +153,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          choco install nsis -y
+          choco install nsis -y --version=3.13.0
           Add-Content -Path $env:GITHUB_PATH -Value "C:\Program Files (x86)\NSIS"
       - name: Instalar Wails
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.1
@@ -146,16 +163,27 @@ jobs:
 
   # Um único passo cria a versão: assim as notas não se repetem e cada arquivo
   # aparece com o nome do sistema (o nome do arquivo, e portanto o link, não muda).
+  #
+  # A chave de assinatura fica num Environment ("publicacao") com aprovação obrigatória e
+  # só para tags v*: um push de tag sozinho não publica nada, e um workflow de outro ramo
+  # não enxerga a chave. Configurado em Settings → Environments.
   publicar:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [compilar, atualizacao]
     runs-on: ubuntu-latest
+    environment: publicacao
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-go@v5
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
-          go-version-file: go.mod
-      - uses: actions/download-artifact@v4
+          persist-credentials: false
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          # sempre a correção mais nova do Go 1.26 (o go.mod pede no mínimo a do "toolchain")
+          go-version: '1.26.x'
+          check-latest: true
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
