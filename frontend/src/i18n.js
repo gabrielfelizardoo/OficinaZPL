@@ -66,6 +66,9 @@ const T = [
   ['Só permita sites que você usa e conhece. Dá para tirar a permissão depois em Configurações → Integração com sites.', 'Only allow sites you use and know. You can revoke it later in Settings → Website integration.', 'Permite solo sitios que usas y conoces. Puedes quitar el permiso después en Configuración → Integración con sitios.'],
   ['Permitir', 'Allow', 'Permitir'],
   ['Recusar', 'Deny', 'Rechazar'],
+  ['Não seguro (http)', 'Not secure (http)', 'No seguro (http)'],
+  ['Este site não usa https: alguém na mesma rede pode se passar por ele.', 'This site does not use https: someone on the same network could pretend to be it.', 'Este sitio no usa https: alguien en la misma red podría hacerse pasar por él.'],
+  ['pode imprimir por aqui.', 'can print through here.', 'puede imprimir por aquí.'],
   ['Remover site', 'Remove site', 'Quitar sitio'],
   ['Desligada.', 'Off.', 'Apagada.'],
   // Modo Browser Print

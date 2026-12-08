@@ -1,0 +1,112 @@
+package main
+
+import (
+	"errors"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
+)
+
+func bridgeTestApp(t *testing.T) *App {
+	t.Helper()
+	t.Setenv("OFICINAZPL_DADOS", t.TempDir())
+	return &App{store: store.Open(), settings: store.Settings{}}
+}
+
+// A resposta "Permitir" só vale para o site que está esperando: chamar BridgeDecide para
+// outro endereço não autoriza ninguém.
+func TestBridgeDecideOnlyAnswersThePendingSite(t *testing.T) {
+	a := bridgeTestApp(t)
+	b := bridgeBackend{a}
+	a.BridgeDecide("https://intruso.exemplo", true)
+	if b.Allowed("https://intruso.exemplo") {
+		t.Fatal("liberou um site que não pediu nada")
+	}
+
+	got := make(chan bool, 1)
+	go func() { got <- a.approvals().Ask("https://loja.exemplo") }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !a.approvals().Pending("https://loja.exemplo") {
+		if time.Now().After(deadline) {
+			t.Fatal("o pedido não chegou")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	a.BridgeDecide("https://intruso.exemplo", true)
+	if b.Allowed("https://intruso.exemplo") || !a.approvals().Pending("https://loja.exemplo") {
+		t.Fatal("a resposta para outro site mexeu no pedido aberto")
+	}
+	a.BridgeDecide("https://loja.exemplo", true)
+	select {
+	case ok := <-got:
+		if !ok {
+			t.Fatal("o site deveria ser liberado")
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("o site ficou esperando")
+	}
+	if !b.Allowed("https://loja.exemplo") {
+		t.Fatal("o site liberado deveria estar na lista")
+	}
+	saved := a.store.LoadSettings().BridgeOrigins
+	if len(saved) != 1 || saved[0] != "https://loja.exemplo" {
+		t.Fatalf("lista gravada errada: %v", saved)
+	}
+	// sem janela não há a quem perguntar
+	if b.Approve("https://outra.exemplo") {
+		t.Fatal("sem janela o pedido deveria ser recusado")
+	}
+}
+
+// A lista de impressoras para os sites vem de uma cópia recente (sem rodar o lpstat a
+// cada pedido) e nunca escolhe nem grava a impressora do app.
+func TestBridgePrintersAreCachedAndChooseNothing(t *testing.T) {
+	a := bridgeTestApp(t)
+	a.settings.NetPrinters = []store.NetPrinter{{Name: "Expedição", Host: "192.168.0.50", Port: 9100}}
+	calls := 0
+	old := listPrinters
+	listPrinters = func() ([]string, error) { calls++; return []string{"Elgin_L42DT"}, nil }
+	defer func() { listPrinters = old }()
+	b := bridgeBackend{a}
+	for i := 0; i < 20; i++ {
+		list := b.Printers()
+		if strings.Join(list, ",") != "Elgin_L42DT,rede:Expedição" {
+			t.Fatalf("lista errada: %v", list)
+		}
+	}
+	if calls != 1 {
+		t.Fatalf("listou as impressoras do sistema %d vezes", calls)
+	}
+	if a.settings.Printer != "" || a.store.HasSettings() {
+		t.Fatalf("pedido de site escolheu impressora: %q", a.settings.Printer)
+	}
+	a.bridge.listAt = time.Now().Add(-printersTTL - time.Second)
+	b.Printers()
+	if calls != 2 {
+		t.Fatal("depois do prazo a lista deveria ser lida de novo")
+	}
+	listPrinters = func() ([]string, error) { return nil, errors.New("sem CUPS") }
+	a.bridge.listAt = time.Time{}
+	if list := b.Printers(); len(list) != 1 {
+		t.Fatalf("sem impressoras do sistema, ficam as de rede: %v", list)
+	}
+}
+
+// ZPL × cópias grande demais é recusado antes de montar o trabalho na memória.
+func TestBridgePrintZPLLimitsJobSize(t *testing.T) {
+	a := bridgeTestApp(t)
+	b := bridgeBackend{a}
+	big := []byte("^XA^FD" + strings.Repeat("A", 1<<20) + "^FS^XZ")
+	if _, err := b.PrintZPL("https://loja.exemplo", "", big, "", 999); err == nil || !strings.Contains(err.Error(), "MB") {
+		t.Fatalf("1 MB × 999 cópias deveria ser recusado: %v", err)
+	}
+	if _, err := b.PrintZPL("https://loja.exemplo", "", []byte("^XA^XZ"), "", 5000); err == nil || !strings.Contains(err.Error(), "cópias") {
+		t.Fatalf("cópias demais deveriam ser recusadas: %v", err)
+	}
+	// dentro do limite segue para a impressão (aqui sem impressora escolhida)
+	if _, err := b.PrintZPL("https://loja.exemplo", "", []byte("^XA^XZ"), "", 3); err == nil || strings.Contains(err.Error(), "MB") {
+		t.Fatalf("pedido pequeno não deveria esbarrar no limite: %v", err)
+	}
+}

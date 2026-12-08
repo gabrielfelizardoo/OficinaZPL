@@ -329,22 +329,72 @@ window.addEventListener('drop', () => document.body.classList.remove('dragging')
 EventsOn('arquivos', (res) => afterAdd(res));
 EventsOn('pdfs', (paths) => openPaths(paths));
 // Um site pediu para imprimir: quem está no computador decide.
-EventsOn('ponte-pedido', (origin) => {
-  const host = String(origin).replace(/^https?:\/\//, '');
+// O app manda um pedido por vez (os outros esperam na fila dele); origin vazio = nenhum aberto.
+// "Permitir" só funciona 1 s depois de a pergunta aparecer (ou de o app voltar para a frente):
+// um clique que era para outra coisa não autoriza o site.
+const BRIDGE_ARM_MS = 1000;
+let bridgeHead = ''; // pedido que o app quer mostrar
+let bridgeShown = ''; // pedido que está na tela
+let bridgeArm = null;
+function armBridgeAllow() {
+  const yes = $('#modal-box [data-a=yes]');
+  if (!bridgeShown || !yes) return;
+  yes.disabled = true;
+  clearTimeout(bridgeArm);
+  bridgeArm = setTimeout(() => { yes.disabled = false; }, BRIDGE_ARM_MS);
+}
+function showBridgeRequest(origin) {
+  // O endereço inteiro, com http/https, dentro de <code>: a tradução da tela não mexe nele.
+  const insecure = /^http:\/\//i.test(origin);
   const box = openModal(`
     <div class="modal-head"><h2>Um site quer imprimir</h2></div>
     <div class="modal-body">
-      <p class="bridge-site">${esc(host)}</p>
+      <p class="bridge-site"><code>${esc(origin)}</code></p>
+      ${insecure ? '<p><span class="badge warn">Não seguro (http)</span> Este site não usa https: alguém na mesma rede pode se passar por ele.</p>' : ''}
       <p>quer mandar etiquetas para a impressora deste computador pelo OficinaZPL.</p>
       <p class="hint">Só permita sites que você usa e conhece. Dá para tirar a permissão depois em Configurações → Integração com sites.</p>
     </div>
-    <div class="modal-foot"><button data-a="no">Recusar</button><button data-a="yes" class="primary">Permitir</button></div>`, 'small',
-  () => App.BridgeDecide(origin, false));
-  const answer = (allow) => { App.BridgeDecide(origin, allow); modalDismiss = null; closeModal(); config?.renderBridge?.(); if (allow) toast(`${host} pode imprimir por aqui.`, 'ok'); };
+    <div class="modal-foot"><button data-a="no">Recusar</button><button data-a="yes" class="primary" disabled>Permitir</button></div>`, 'small',
+  () => {
+    // Esc ou clique fora: recusa. Outra janela abriu por cima: a pergunta volta quando ela fechar.
+    bridgeShown = '';
+    clearTimeout(bridgeArm);
+    if ($('#modal').classList.contains('hidden')) { bridgeHead = ''; App.BridgeDecide(origin, false); }
+  });
+  bridgeShown = origin;
+  armBridgeAllow();
+  const answer = (allow) => {
+    if (allow && box.querySelector('[data-a=yes]').disabled) return;
+    bridgeShown = bridgeHead = '';
+    clearTimeout(bridgeArm);
+    App.BridgeDecide(origin, allow);
+    modalDismiss = null;
+    closeModal();
+    config?.renderBridge?.();
+    if (allow) toast(`${origin} pode imprimir por aqui.`, 'ok');
+  };
   box.querySelector('[data-a=no]').onclick = () => answer(false);
   box.querySelector('[data-a=yes]').onclick = () => answer(true);
   requestAnimationFrame(() => box.querySelector('[data-a=no]').focus());
+}
+EventsOn('ponte-pedido', (origin) => {
+  bridgeHead = String(origin || '');
+  if (bridgeShown === bridgeHead) return; // a mesma pergunta já está na tela (ou nenhuma)
+  if (bridgeShown) { // a pergunta da tela acabou (respondida ou sem resposta a tempo)
+    modalDismiss = null;
+    bridgeShown = '';
+    clearTimeout(bridgeArm);
+    if (bridgeHead) showBridgeRequest(bridgeHead); else closeModal();
+    return;
+  }
+  // Com outra janela aberta, a pergunta espera ela fechar (sem atropelar o que a pessoa faz).
+  if (bridgeHead && $('#modal').classList.contains('hidden')) showBridgeRequest(bridgeHead);
 });
+new MutationObserver(() => {
+  if (bridgeHead && !bridgeShown && $('#modal').classList.contains('hidden')) showBridgeRequest(bridgeHead);
+}).observe($('#modal'), { attributes: true, attributeFilter: ['class'] });
+window.addEventListener('focus', armBridgeAllow);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) armBridgeAllow(); });
 EventsOn('progresso', (done, total) => toast(`${t('Gerando PDF…')} ${done.toLocaleString()} / ${total.toLocaleString()}`));
 
 // ---------- lista de arquivos e grade ----------
