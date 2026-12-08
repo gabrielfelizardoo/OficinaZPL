@@ -34,7 +34,7 @@ body:
     attributes:
       label: Versão da OficinaZPL
       description: Está em **Configurações → Atualizações**, em "Versão instalada".
-      placeholder: "Ex.: 0.2.11"
+      placeholder: "Ex.: 0.2.12"
     validations:
       required: true
 
