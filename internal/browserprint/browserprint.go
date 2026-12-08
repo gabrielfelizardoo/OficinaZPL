@@ -310,10 +310,19 @@ func writeJSON(w http.ResponseWriter, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+// devices lista as impressoras com a escolhida no app em primeiro lugar. Muitos sites
+// (o Mercado Livre, por exemplo) imprimem na primeira da lista e ignoram a padrão: no
+// Browser Print de verdade só aparecem impressoras Zebra, então qualquer uma serve.
+// Aqui aparecem todas as do computador, inclusive as de papel comum.
 func (s *Server) devices() []Device {
+	current := s.b.CurrentPrinter()
 	list := []Device{}
 	for _, name := range s.b.Printers() {
-		list = append(list, deviceFor(name))
+		if name == current {
+			list = append([]Device{deviceFor(name)}, list...)
+		} else {
+			list = append(list, deviceFor(name))
+		}
 	}
 	return list
 }

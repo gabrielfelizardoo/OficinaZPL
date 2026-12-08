@@ -81,6 +81,38 @@ func TestAvailableListsAppPrintersWithTheirRealNames(t *testing.T) {
 	}
 }
 
+// Sites que imprimem na primeira impressora da lista precisam receber a escolhida no app,
+// mesmo quando ela não vem primeiro em ordem alfabética.
+func TestAvailableListsTheAppPrinterFirst(t *testing.T) {
+	f := newFake()
+	f.printers = []string{"EPSON_L805", "L42DT_Elgin_ZPL", "rede:Expedição"}
+	f.current = "L42DT_Elgin_ZPL"
+	h := New(f, nil).Handler(HTTPSPort)
+	var out struct{ Printer, DeviceList []Device }
+	rec := do(t, h, "GET", "/available", site, "localhost:9101", "")
+	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, d := range out.Printer {
+		names = append(names, d.Name)
+	}
+	if strings.Join(names, ",") != "L42DT_Elgin_ZPL,EPSON_L805,rede:Expedição" {
+		t.Fatalf("a escolhida no app deveria vir primeiro: %v", names)
+	}
+	if len(out.DeviceList) != 3 || out.DeviceList[0].Name != "L42DT_Elgin_ZPL" {
+		t.Fatalf("deviceList fora de ordem: %+v", out.DeviceList)
+	}
+	// sem impressora escolhida (ou escolhida que sumiu), a ordem do sistema fica igual
+	f.current = "Zebra antiga"
+	rec = do(t, h, "GET", "/available", site, "localhost:9101", "")
+	out.Printer = nil
+	_ = json.Unmarshal(rec.Body.Bytes(), &out)
+	if len(out.Printer) != 3 || out.Printer[0].Name != "EPSON_L805" {
+		t.Fatalf("ordem mudou sem motivo: %+v", out.Printer)
+	}
+}
+
 func TestDefaultIsTheAppPrinterOrEmpty(t *testing.T) {
 	f := newFake()
 	h := New(f, nil).Handler(HTTPPort)

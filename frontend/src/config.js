@@ -9,7 +9,7 @@ export function initConfig(h) {
   async function load() {
     const s = await App.GetSettings();
     // impressoras de rede
-    $('#cfg-net-list').innerHTML = (s.netPrinters || []).map((p) => `<div class="net-row"><b>${esc(p.name)}</b><span class="muted">${esc(p.host)}:${p.port}</span>
+    $('#cfg-net-list').innerHTML = (s.netPrinters || []).map((p) => `<div class="net-row"><b title="${esc(p.name)}">${esc(p.name)}</b><span class="muted" title="${esc(p.host)}:${p.port}">${esc(p.host)}:${p.port}</span>
       <button class="ghost danger" data-rm="${esc(p.name)}" title="${t('Remover')}">✕</button></div>`).join('') || `<p class="muted small">${t('Nenhuma cadastrada.')}</p>`;
     // linguagem
     const printers = await App.Printers();
@@ -171,8 +171,8 @@ export function initConfig(h) {
       : st.running ? `Ligada em ${st.url}. Só este computador alcança esse endereço.` : 'Desligada.';
     $('#cfg-bridge-info').classList.toggle('field-err', !!st.error);
     $('#cfg-bridge-sites').innerHTML = st.origins.length
-      ? `<p class="small muted">${t('Sites que podem imprimir:')}</p>` + st.origins.map((o) => `<div class="net-row"><b>${esc(o.replace(/^https?:\/\//, ''))}</b>
-          <span class="muted small">${esc(o)}</span><button class="ghost danger" data-site="${esc(o)}" aria-label="Remover ${esc(o)}">Remover</button></div>`).join('')
+      ? `<p class="small muted">${t('Sites que podem imprimir:')}</p>` + st.origins.map((o) => `<div class="net-row"><b title="${esc(o)}">${esc(o.replace(/^https?:\/\//, ''))}</b>
+          <span class="muted small" title="${esc(o)}">${esc(o)}</span><button class="ghost danger" data-site="${esc(o)}" aria-label="Remover ${esc(o)}">Remover</button></div>`).join('')
       : (st.enabled ? `<p class="small muted">${t('Nenhum site liberado ainda. Quando um site pedir, o app pergunta.')}</p>` : '');
   }
   h.renderBridge = async () => renderBridge(await App.GetBridgeStatus());
