@@ -289,13 +289,14 @@
                     <div class="card-box">
                         <h3>Servidor na rede local</h3>
                         <p class="hint">Celulares, tablets e outros computadores da mesma rede abrem um endereço no navegador e imprimem etiquetas da biblioteca por este computador, sem instalar nada.</p>
-                        <div class="row2">
-                            <label>Porta<input id="cfg-srv-port" type="number" value="8787"></label>
-                            <label>PIN de acesso (4 a 8 números, opcional)<input id="cfg-srv-pin" inputmode="numeric" maxlength="8"></label>
-                        </div>
+                        <label>Porta<input id="cfg-srv-port" type="number" value="8787"></label>
+                        <label for="cfg-srv-pin">PIN de acesso (criado pelo app)</label>
+                        <div class="row-path"><input id="cfg-srv-pin" type="password" readonly autocomplete="off" spellcheck="false"><button id="cfg-srv-pin-show" type="button">Mostrar</button><button id="cfg-srv-pin-new" type="button">Criar outro</button></div>
+                        <p class="hint">Cada celular pede este PIN na primeira vez. Se alguém de fora souber, clique em “Criar outro”.</p>
                         <label class="check-row"><input type="checkbox" id="cfg-srv-on"> Ligar servidor</label>
+                        <p id="cfg-srv-warn" class="field-err" role="alert"></p>
                         <div id="cfg-srv-info"></div>
-                        <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão não é criptografada: use só em rede de confiança e com PIN.</p>
+                        <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão usa HTTP, sem criptografia: o PIN e as etiquetas passam abertos pela rede. Use só na rede da loja, nunca em Wi-Fi público, e não libere esta porta para a internet.</p>
                     </div>
                     <div class="card-box">
                         <h3>Integração com sites</h3>

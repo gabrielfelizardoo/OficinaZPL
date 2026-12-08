@@ -26,10 +26,10 @@ export function initConfig(h) {
       local.map((p) => `<option value="${esc(p)}">${esc(t('Imprimir em'))} ${esc(p)}</option>`).join('');
     $('#cfg-watch-pdf').value = local.includes(w.pdfPrinter) ? w.pdfPrinter : '';
     renderWatchLog(w.log || []);
-    // servidor
+    // servidor (o PIN vem de GetServerStatus e começa escondido)
     $('#cfg-srv-port').value = s.serverPort || 8787;
-    $('#cfg-srv-pin').value = s.serverPin || '';
     $('#cfg-srv-on').checked = s.serverEnabled;
+    srvPinShown = false;
     renderServer(await App.GetServerStatus());
     renderBridge(await App.GetBridgeStatus());
     renderBrowserPrint(await App.GetBrowserPrintStatus());
@@ -147,22 +147,41 @@ export function initConfig(h) {
   $('#cfg-watch-pdf').onchange = async () => showResult(await App.SetWatchPDFPrinter($('#cfg-watch-pdf').value));
   EventsOn('pasta', async () => renderWatchLog((await App.GetWatchStatus()).log || []));
 
-  // servidor
+  // servidor: o PIN é criado pelo app (não dá para ligar sem ele) e fica escondido até pedir
+  let srvPinShown = false;
   function renderServer(st) {
+    const pin = $('#cfg-srv-pin');
+    pin.value = st.pin || '';
+    pin.type = srvPinShown ? 'text' : 'password';
+    pin.placeholder = st.pin ? '' : t('Criado quando o servidor ligar');
+    $('#cfg-srv-pin-show').textContent = srvPinShown ? t('Esconder') : t('Mostrar');
+    $('#cfg-srv-pin-show').disabled = !st.pin;
+    // Não deveria acontecer: o servidor só liga com PIN. Se acontecer, avisa em vermelho.
+    $('#cfg-srv-warn').textContent = st.running && !st.hasPin
+      ? t('Atenção: o servidor está ligado sem PIN e qualquer aparelho da rede pode imprimir. Desligue e ligue de novo.') : '';
     $('#cfg-srv-info').innerHTML = st.running
       ? `<div class="srv-info">${st.qr ? `<img src="${st.qr}" alt="QR">` : ''}<div><p>${t('Abra no celular ou em outro computador:')}</p>
          ${st.urls.map((u) => `<code>${esc(u)}</code>`).join('<br>')}${st.hasPin ? `<p class="hint">${t('Será pedido o PIN.')}</p>` : ''}</div></div>`
       : '';
   }
   const applyServer = async () => {
-    const r = await App.SetServer($('#cfg-srv-on').checked, parseInt($('#cfg-srv-port').value) || 8787, $('#cfg-srv-pin').value);
+    const r = await App.SetServer($('#cfg-srv-on').checked, parseInt($('#cfg-srv-port').value) || 8787);
     showResult(r);
     if (!r.ok) $('#cfg-srv-on').checked = false;
     renderServer(await App.GetServerStatus());
   };
   $('#cfg-srv-on').onchange = applyServer;
   $('#cfg-srv-port').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
-  $('#cfg-srv-pin').onchange = () => { if ($('#cfg-srv-on').checked) applyServer(); };
+  $('#cfg-srv-pin-show').onclick = async () => {
+    srvPinShown = !srvPinShown;
+    renderServer(await App.GetServerStatus());
+  };
+  $('#cfg-srv-pin-new').onclick = async () => {
+    if (!(await confirmDialog(t('Criar outro PIN'), t('Os celulares e computadores que já entraram vão pedir o PIN novo.'), t('Criar PIN novo')))) return;
+    showResult(await App.NewServerPIN());
+    srvPinShown = true; // mostra o novo para a pessoa anotar
+    renderServer(await App.GetServerStatus());
+  };
 
   // integração com sites
   function renderBridge(st) {
