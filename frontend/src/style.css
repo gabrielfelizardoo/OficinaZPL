@@ -371,8 +371,10 @@ fieldset.qv legend { font-size: 13px; font-weight: 600; padding: 0 4px; }
 .row-inline { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
 .row-inline input { width: 80px; }
 .pdf-pages { display: flex; flex-wrap: wrap; gap: 14px; }
-.pdf-page { position: relative; width: 210px; }
-.pdf-page img { width: 100%; display: block; border: 1px solid var(--line); }
+.pdf-page { width: 210px; }
+/* a borda fica na moldura, não na imagem: assim a área dos recortes é exatamente a página */
+.pdf-page-frame { position: relative; border: 1px solid var(--line); }
+.pdf-page-frame img { width: 100%; display: block; }
 .pdf-region { position: absolute; border: 2px solid var(--accent); background: rgba(var(--accent-rgb), .10); color: var(--accent); font-size: 12px; font-weight: 700; padding: 1px 4px; }
 
 /* Planilha */

@@ -189,18 +189,23 @@ export async function importPDF(path, h) {
     pages.forEach((p, i) => {
       const wrap = document.createElement('div');
       wrap.className = 'pdf-page';
+      // Os recortes ficam numa moldura do tamanho exato da imagem: as porcentagens
+      // valem sobre a página desenhada, sem contar a legenda que vem embaixo.
+      const frame = document.createElement('div');
+      frame.className = 'pdf-page-frame';
       const img = document.createElement('img');
       img.src = p.canvas.toDataURL('image/png');
       img.alt = '';
-      wrap.appendChild(img);
+      frame.appendChild(img);
       regionsFor(p).forEach(([x0, y0, x1, y1]) => {
         n++;
         const r = document.createElement('div');
         r.className = 'pdf-region';
         Object.assign(r.style, { left: x0 * 100 + '%', top: y0 * 100 + '%', width: (x1 - x0) * 100 + '%', height: (y1 - y0) * 100 + '%' });
         r.textContent = n;
-        wrap.appendChild(r);
+        frame.appendChild(r);
       });
+      wrap.appendChild(frame);
       const cap = document.createElement('div');
       cap.className = 'muted small';
       cap.textContent = `${t('Página')} ${i + 1}`;
