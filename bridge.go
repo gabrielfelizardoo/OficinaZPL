@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/url"
@@ -11,33 +12,56 @@ import (
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/bridge"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
 // ---------- integração com sites (ponte em 127.0.0.1) ----------
 
-// Quanto tempo um site espera a pessoa responder "Permitir" antes de receber recusa.
-const approveTimeout = 2 * time.Minute
+// printersTTL é quanto tempo a lista de impressoras do sistema vale para os sites: pedidos
+// repetidos não rodam o lpstat (ou o PowerShell) a cada vez.
+const printersTTL = 10 * time.Second
 
-// pendingApproval é uma pergunta aberta para um site; várias requisições dele esperam a mesma resposta.
-type pendingApproval struct {
-	done  chan struct{}
-	allow bool
-}
+// listPrinters lista as impressoras do sistema (trocada nos testes).
+var listPrinters = printer.List
 
 type bridgeState struct {
-	mu      sync.Mutex
-	srv     *bridge.Server
-	err     string
-	pending map[string]*pendingApproval
-	denied  map[string]bool // recusados nesta sessão: não pergunta de novo até reabrir o app
+	mu   sync.Mutex
+	srv  *bridge.Server
+	err  string
+	asks *bridge.Approvals // sites esperando a resposta de quem está no computador
+
+	listMu sync.Mutex
+	list   []string
+	listAt time.Time
 }
 
 type bridgeBackend struct{ a *App }
 
 func (b bridgeBackend) Version() string        { return Version }
 func (b bridgeBackend) CurrentPrinter() string { return b.a.currentPrinter() }
-func (b bridgeBackend) Printers() []string     { return b.a.Printers() }
+
+// Printers lista as impressoras para os sites (ponte e Browser Print). Diferente de
+// App.Printers, não escolhe nem grava impressora: pedido de site não muda as preferências.
+func (b bridgeBackend) Printers() []string {
+	st := &b.a.bridge
+	st.listMu.Lock()
+	if st.list == nil || time.Since(st.listAt) > printersTTL {
+		list, err := listPrinters()
+		if err != nil || list == nil {
+			list = []string{}
+		}
+		st.list, st.listAt = list, time.Now()
+	}
+	out := append([]string{}, st.list...)
+	st.listMu.Unlock()
+	b.a.mu.Lock()
+	for _, np := range b.a.settings.NetPrinters {
+		out = append(out, printer.NetPrefix+np.Name)
+	}
+	b.a.mu.Unlock()
+	return out
+}
 
 // siteName mostra o site no histórico: "Site pgdash.app".
 func siteName(origin, title string) string {
@@ -53,6 +77,16 @@ func siteName(origin, title string) string {
 
 func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName string, copies int) (string, error) {
 	a := b.a
+	// antes de ler o ZPL: o trabalho montado na memória é o ZPL repetido a cada cópia
+	if copies < 1 {
+		copies = 1
+	}
+	if copies > bridge.MaxCopies {
+		return "", fmt.Errorf("no máximo %d cópias por pedido", bridge.MaxCopies)
+	}
+	if int64(len(data))*int64(copies) > bridge.MaxJobBytes {
+		return "", fmt.Errorf("o ZPL vezes as cópias passa de %d MB: mande menos cópias por pedido", bridge.MaxJobBytes>>20)
+	}
 	doc := zpl.Parse(string(data))
 	if len(doc.Labels) == 0 {
 		return "", errors.New("o ZPL não tem etiquetas (^XA ... ^XZ)")
@@ -98,46 +132,48 @@ func (b bridgeBackend) Allowed(origin string) bool {
 	return false
 }
 
-// Approve mostra a pergunta no app e espera a resposta (ou o tempo acabar).
+// uiContext é o contexto da janela (nil antes de ela abrir).
+func (a *App) uiContext() context.Context {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.ctx
+}
+
+// approvals é a fila de sites esperando resposta (a mesma para a ponte e o Browser Print).
+// A tela recebe "ponte-pedido" com o site da vez, ou "" quando não há mais pedido aberto.
+func (a *App) approvals() *bridge.Approvals {
+	a.bridge.mu.Lock()
+	defer a.bridge.mu.Unlock()
+	if a.bridge.asks == nil {
+		show := func(origin string) {
+			if ctx := a.uiContext(); ctx != nil {
+				wruntime.EventsEmit(ctx, "ponte-pedido", origin)
+			}
+		}
+		raise := func() {
+			if ctx := a.uiContext(); ctx != nil {
+				wruntime.WindowUnminimise(ctx)
+				wruntime.WindowShow(ctx)
+			}
+		}
+		a.bridge.asks = bridge.NewApprovals(show, raise)
+	}
+	return a.bridge.asks
+}
+
+// Approve mostra a pergunta no app e espera a resposta (ou o tempo acabar). Pedidos de
+// outros sites esperam a vez numa fila; um site recusado fica um tempo sem poder perguntar.
 func (b bridgeBackend) Approve(origin string) bool {
-	a := b.a
-	st := &a.bridge
-	st.mu.Lock()
-	if st.denied[origin] {
-		st.mu.Unlock()
-		return false
+	if b.a.uiContext() == nil {
+		return false // sem janela, não há a quem perguntar
 	}
-	p, asking := st.pending[origin]
-	if !asking {
-		p = &pendingApproval{done: make(chan struct{})}
-		if st.pending == nil {
-			st.pending = map[string]*pendingApproval{}
-		}
-		st.pending[origin] = p
-	}
-	st.mu.Unlock()
-	if !asking {
-		a.mu.Lock()
-		ctx := a.ctx
-		a.mu.Unlock()
-		if ctx == nil {
-			return false
-		}
-		wruntime.WindowUnminimise(ctx)
-		wruntime.WindowShow(ctx)
-		wruntime.EventsEmit(ctx, "ponte-pedido", origin)
-	}
-	select {
-	case <-p.done:
-		return p.allow
-	case <-time.After(approveTimeout):
-		return false
-	}
+	return b.a.approvals().Ask(origin)
 }
 
 // BridgeDecide é a resposta de quem está no computador: liberar ou não o site.
+// Só vale para o site que está esperando resposta agora; qualquer outro é ignorado.
 func (a *App) BridgeDecide(origin string, allow bool) {
-	if allow {
+	a.approvals().Decide(origin, allow, func() {
 		a.mu.Lock()
 		found := false
 		for _, o := range a.settings.BridgeOrigins {
@@ -149,21 +185,7 @@ func (a *App) BridgeDecide(origin string, allow bool) {
 		st := a.settings
 		a.mu.Unlock()
 		_ = a.store.SaveSettings(st)
-	}
-	s := &a.bridge
-	s.mu.Lock()
-	if !allow {
-		if s.denied == nil {
-			s.denied = map[string]bool{}
-		}
-		s.denied[origin] = true
-	}
-	if p, ok := s.pending[origin]; ok {
-		p.allow = allow
-		close(p.done)
-		delete(s.pending, origin)
-	}
-	s.mu.Unlock()
+	})
 }
 
 // BridgeStatus é o que a tela de Configurações mostra.
@@ -240,12 +262,9 @@ func (a *App) stopBridge() {
 	a.bridge.mu.Lock()
 	srv := a.bridge.srv
 	a.bridge.srv = nil
-	// quem estava esperando resposta recebe recusa
-	for o, p := range a.bridge.pending {
-		close(p.done)
-		delete(a.bridge.pending, o)
-	}
 	a.bridge.mu.Unlock()
+	// quem estava esperando resposta recebe recusa, e a pergunta sai da tela
+	a.approvals().CancelAll()
 	if srv != nil {
 		_ = srv.Stop()
 	}

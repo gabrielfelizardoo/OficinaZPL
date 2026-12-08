@@ -14,7 +14,10 @@
 //   - escuta só em 127.0.0.1 (e ::1): nada fica aberto para a rede;
 //   - confere o cabeçalho Host (contra "DNS rebinding");
 //   - cada site (Origin) precisa ser autorizado por quem está no computador, uma vez;
-//   - chamadas sem Origin vêm de programas do próprio computador e são aceitas.
+//   - chamadas sem Origin vêm de programas do próprio computador e são aceitas; páginas
+//     da internet sem Origin (Sec-Fetch-Site) são recusadas;
+//   - só sites autorizados leem as respostas (CORS);
+//   - o registro tem linhas curtas e cota por site: nenhum site enche a tela.
 package browserprint
 
 import (
@@ -27,10 +30,12 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/bridge"
 )
@@ -44,8 +49,21 @@ const (
 const (
 	maxBody       = 20 << 20
 	maxQueued     = 10
+	maxReplyKeys  = 32 // impressoras (por site) com respostas guardadas para /read
 	apiLevel      = 5
 	repeatQuietly = 30 * time.Second // o mesmo pedido repetido nesse tempo não vai de novo para o registro
+)
+
+// Limites do registro que a tela de Configurações mostra.
+const (
+	maxLogText = 200             // bytes de cada frase
+	maxLogSite = 100             // bytes do nome do site
+	logBurst   = 10              // linhas seguidas que um site pode pôr no registro
+	logEvery   = 6 * time.Second // depois, uma linha nova a cada logEvery
+	maxLogKeys = 256             // linhas lembradas para não repetir
+	// unauthorizedKey junta os sites sem permissão numa cota só: trocar de subdomínio
+	// não dá mais espaço no registro.
+	unauthorizedKey = "?"
 )
 
 // Backend é o que o aplicativo oferece. Pode ser chamado por várias requisições ao mesmo tempo.
@@ -100,14 +118,21 @@ type Server struct {
 
 	mu      sync.Mutex
 	servers []*http.Server
-	replies map[string][]string // respostas guardadas para /read, por impressora (uid)
-	last    Event
-	lastAt  time.Time
+	replies map[string][]string  // respostas guardadas para /read, por site e impressora (uid)
+	seen    map[string]time.Time // linha do registro → última vez que apareceu
+	quota   map[string]*logQuota // cota do registro por site
+}
+
+// logQuota é a cota de linhas de um site no registro.
+type logQuota struct {
+	tokens float64
+	at     time.Time
 }
 
 // New cria o servidor. notify recebe cada linha do registro (pode ser nil).
 func New(b Backend, notify func(Event)) *Server {
-	return &Server{b: b, notify: notify, replies: map[string][]string{}}
+	return &Server{b: b, notify: notify, replies: map[string][]string{},
+		seen: map[string]time.Time{}, quota: map[string]*logQuota{}}
 }
 
 // PortError diz que uma das portas já está em uso, quase sempre pelo próprio Zebra Browser Print.
@@ -119,7 +144,19 @@ func (e PortError) Error() string {
 
 // Start liga as duas portas. certDir guarda o certificado de localhost usado no https.
 // Se uma das portas não abrir, nenhuma fica ligada.
-func (s *Server) Start(certDir string) error {
+func (s *Server) Start(certDir string) error { return s.start(certDir, HTTPPort, HTTPSPort) }
+
+// ipv6Loopback diz se o computador tem o endereço ::1 (alguns têm o IPv6 desligado).
+func ipv6Loopback() bool {
+	ln, err := net.Listen("tcp", "[::1]:0")
+	if err != nil {
+		return false
+	}
+	ln.Close()
+	return true
+}
+
+func (s *Server) start(certDir string, httpPort, httpsPort int) error {
 	cert, err := EnsureCert(certDir, time.Now())
 	if err != nil {
 		return fmt.Errorf("não consegui preparar o certificado: %w", err)
@@ -138,21 +175,26 @@ func (s *Server) Start(certDir string) error {
 	for _, p := range []struct {
 		port   int
 		secure bool
-	}{{HTTPPort, false}, {HTTPSPort, true}} {
+	}{{httpPort, false}, {httpsPort, true}} {
 		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", p.port))
 		if err != nil {
 			closeAll()
 			return PortError{p.port}
 		}
 		lns = append(lns, listener{ln, p.secure, p.port})
-		// "localhost" pode virar ::1 no navegador; se o IPv6 não existir, segue só com o 127.0.0.1.
-		if ln6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", p.port)); err == nil {
+		// "localhost" pode virar ::1 no navegador. Sem IPv6 no computador, segue só com o
+		// 127.0.0.1; com IPv6, a porta ocupada é erro: o outro programa receberia as etiquetas.
+		ln6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", p.port))
+		if err == nil {
 			lns = append(lns, listener{ln6, p.secure, p.port})
+		} else if ipv6Loopback() {
+			closeAll()
+			return PortError{p.port}
 		}
 	}
 	var servers []*http.Server
 	for _, l := range lns {
-		srv := &http.Server{Handler: s.Handler(l.port), ReadHeaderTimeout: 10 * time.Second}
+		srv := bridge.NewHTTPServer(s.Handler(l.port))
 		ln := l.ln
 		if l.secure {
 			ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
@@ -198,18 +240,75 @@ func siteOf(origin string) string {
 	return origin
 }
 
-func (s *Server) log(origin, what string, ok bool) {
+// clip corta o texto em n bytes, sem partir uma letra.
+func clip(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	cut := n - len("…")
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return s[:cut] + "…"
+}
+
+// log põe uma linha no registro. origin é o site já conferido ("" = sem Origin).
+// Pedidos sem Origin que só leem (um <img> numa página, por exemplo) não entram.
+func (s *Server) log(r *http.Request, origin, what string, ok bool) {
 	if s.notify == nil {
 		return
 	}
-	ev := Event{Time: time.Now().Format("15:04:05"), Site: siteOf(origin), What: what, OK: ok}
+	if origin == "" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		return
+	}
+	key := origin
+	if origin != "" && !s.b.Allowed(origin) {
+		key = unauthorizedKey
+	}
+	now := time.Now()
+	ev := Event{Time: now.Format("15:04:05"), Site: clip(siteOf(origin), maxLogSite), What: clip(what, maxLogText), OK: ok}
 	s.mu.Lock()
-	same := s.last.Site == ev.Site && s.last.What == ev.What && s.last.OK == ev.OK && time.Since(s.lastAt) < repeatQuietly
-	s.last, s.lastAt = ev, time.Now()
+	admit := s.admitLog(key, ev, now)
 	s.mu.Unlock()
-	if !same {
+	if admit {
 		s.notify(ev)
 	}
+}
+
+// admitLog decide se a linha entra: a mesma linha repetida em pouco tempo entra uma vez,
+// e cada site tem uma cota (logBurst linhas, depois uma a cada logEvery). Chamar com s.mu.
+func (s *Server) admitLog(key string, ev Event, now time.Time) bool {
+	line := fmt.Sprintf("%s\x00%s\x00%v", ev.Site, ev.What, ev.OK)
+	last, repeated := s.seen[line]
+	if len(s.seen) >= maxLogKeys {
+		for l, at := range s.seen {
+			if now.Sub(at) >= repeatQuietly {
+				delete(s.seen, l)
+			}
+		}
+		if len(s.seen) >= maxLogKeys {
+			clear(s.seen)
+		}
+	}
+	s.seen[line] = now
+	if repeated && now.Sub(last) < repeatQuietly {
+		return false
+	}
+	q := s.quota[key]
+	if q == nil {
+		if len(s.quota) >= maxLogKeys {
+			clear(s.quota)
+		}
+		q = &logQuota{tokens: logBurst, at: now}
+		s.quota[key] = q
+	}
+	q.tokens = min(logBurst, q.tokens+float64(now.Sub(q.at))/float64(logEvery))
+	q.at = now
+	if q.tokens < 1 {
+		return false
+	}
+	q.tokens--
+	return true
 }
 
 // ---------- rotas ----------
@@ -225,14 +324,30 @@ func (s *Server) Handler(port int) http.Handler {
 	mux.HandleFunc("POST /write", s.guard(s.write))
 	mux.HandleFunc("POST /read", s.guard(s.read))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
-		origin := r.Header.Get("Origin")
-		s.log(origin, "Pediu "+r.Method+" "+r.URL.Path+", que o OficinaZPL ainda não conhece.", false)
+		// Só vai para o registro o que vem de um site autorizado ou de um programa do computador.
+		origin := ""
+		if raw := r.Header.Get("Origin"); raw != "" {
+			o, ok := bridge.CleanOrigin(raw)
+			if !ok || !s.b.Allowed(o) {
+				http.Error(w, "Rota desconhecida.", http.StatusNotFound)
+				return
+			}
+			origin = o
+		}
+		if !bridge.WebPageWithoutOrigin(r) {
+			s.log(r, origin, "Pediu "+r.Method+" "+clip(r.URL.Path, 80)+", que o OficinaZPL ainda não conhece.", false)
+		}
 		http.Error(w, "Rota desconhecida.", http.StatusNotFound)
 	})
 	return s.wrap(port, mux)
 }
 
+// Cabeçalhos que a pré-checagem aceita devolver como pedidos (nomes simples, lista curta).
+var reqHeaders = regexp.MustCompile(`^[A-Za-z0-9-]+(\s*,\s*[A-Za-z0-9-]+){0,9}$`)
+
 // wrap cuida do que vale para todas as rotas: Host, CORS e a pré-checagem do navegador.
+// As respostas só ficam legíveis (CORS) para sites autorizados; guard libera as dos sites
+// que acabaram de ser autorizados.
 func (s *Server) wrap(port int, next http.Handler) http.Handler {
 	hosts := map[string]bool{
 		fmt.Sprintf("127.0.0.1:%d", port): true,
@@ -246,32 +361,44 @@ func (s *Server) wrap(port int, next http.Handler) http.Handler {
 		}
 		h := w.Header()
 		h.Set("Cache-Control", "no-store")
-		if origin := r.Header.Get("Origin"); origin != "" {
-			h.Set("Access-Control-Allow-Origin", origin)
-			h.Add("Vary", "Origin")
-			h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-			if req := r.Header.Get("Access-Control-Request-Headers"); req != "" {
-				h.Set("Access-Control-Allow-Headers", req)
-			} else {
-				h.Set("Access-Control-Allow-Headers", "Content-Type")
-			}
-			// Chrome: um site da internet falando com o próprio computador precisa deste aval.
-			h.Set("Access-Control-Allow-Private-Network", "true")
-			h.Set("Access-Control-Max-Age", "600")
-		}
+		h.Add("Vary", "Origin")
+		raw := r.Header.Get("Origin")
+		origin, valid := bridge.CleanOrigin(raw)
 		if r.Method == http.MethodOptions {
+			// A pré-checagem vale para qualquer site de verdade: é o pedido seguinte que
+			// pergunta a quem está no computador se ele pode imprimir.
+			if raw != "" && valid {
+				bridge.AllowCORS(w, raw)
+				h.Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+				if req := r.Header.Get("Access-Control-Request-Headers"); reqHeaders.MatchString(req) {
+					h.Set("Access-Control-Allow-Headers", req)
+				} else {
+					h.Set("Access-Control-Allow-Headers", "Content-Type")
+				}
+				// Chrome: um site da internet falando com o próprio computador precisa deste aval.
+				h.Set("Access-Control-Allow-Private-Network", "true")
+				h.Set("Access-Control-Max-Age", "600")
+			}
 			w.WriteHeader(http.StatusNoContent)
 			return
+		}
+		if raw != "" && valid && s.b.Allowed(origin) {
+			bridge.AllowCORS(w, raw)
 		}
 		r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 		next.ServeHTTP(w, r)
 	})
 }
 
-// guard exige autorização do site (Origin). Sem Origin, é um programa do próprio computador.
+// guard exige autorização do site (Origin). Sem Origin, é um programa do próprio computador,
+// a não ser que o navegador diga que veio de uma página (Sec-Fetch-Site).
 func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		raw := r.Header.Get("Origin")
+		if bridge.WebPageWithoutOrigin(r) {
+			http.Error(w, "Origem não reconhecida.", http.StatusForbidden)
+			return
+		}
 		if raw == "" {
 			next(w, r, "")
 			return
@@ -281,10 +408,15 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			http.Error(w, "Origem não reconhecida.", http.StatusForbidden)
 			return
 		}
-		if !s.b.Allowed(origin) && !s.b.Approve(origin) {
-			s.log(origin, "Site sem permissão para imprimir: o pedido foi recusado.", false)
-			http.Error(w, "Este site não tem permissão para imprimir pelo OficinaZPL. Libere em Configurações → Integração com sites.", http.StatusForbidden)
-			return
+		if !s.b.Allowed(origin) {
+			allowed := s.b.Approve(origin)
+			bridge.AfterApproval(w)
+			if !allowed {
+				s.log(r, origin, "Site sem permissão para imprimir: o pedido foi recusado.", false)
+				http.Error(w, "Este site não tem permissão para imprimir pelo OficinaZPL. Libere em Configurações → Integração com sites.", http.StatusForbidden)
+				return
+			}
+			bridge.AllowCORS(w, raw)
 		}
 		next(w, r, origin)
 	}
@@ -329,7 +461,7 @@ func (s *Server) devices() []Device {
 
 func (s *Server) available(w http.ResponseWriter, r *http.Request, origin string) {
 	list := s.devices()
-	s.log(origin, fmt.Sprintf("Pediu a lista de impressoras (%d).", len(list)), true)
+	s.log(r, origin, fmt.Sprintf("Pediu a lista de impressoras (%d).", len(list)), true)
 	writeJSON(w, map[string]any{"printer": list, "deviceList": list})
 }
 
@@ -337,15 +469,15 @@ func (s *Server) available(w http.ResponseWriter, r *http.Request, origin string
 // que é como o Browser Print diz "nenhuma padrão".
 func (s *Server) defaultDevice(w http.ResponseWriter, r *http.Request, origin string) {
 	if t := r.URL.Query().Get("type"); t != "" && t != "printer" {
-		s.log(origin, "Pediu um aparelho padrão do tipo "+t+": o OficinaZPL só tem impressoras.", true)
+		s.log(r, origin, "Pediu um aparelho padrão do tipo "+t+": o OficinaZPL só tem impressoras.", true)
 		return
 	}
 	name := s.b.CurrentPrinter()
 	if name == "" {
-		s.log(origin, "Pediu a impressora padrão: nenhuma escolhida no OficinaZPL.", false)
+		s.log(r, origin, "Pediu a impressora padrão: nenhuma escolhida no OficinaZPL.", false)
 		return
 	}
-	s.log(origin, "Pediu a impressora padrão: "+name+".", true)
+	s.log(r, origin, "Pediu a impressora padrão: "+name+".", true)
 	writeJSON(w, deviceFor(name))
 }
 
@@ -359,7 +491,7 @@ func platform() string {
 }
 
 func (s *Server) config(w http.ResponseWriter, r *http.Request, origin string) {
-	s.log(origin, "Pediu a versão do programa.", true)
+	s.log(r, origin, "Pediu a versão do programa.", true)
 	writeJSON(w, map[string]any{"application": map[string]any{
 		"version":              s.b.Version(),
 		"apiLevel":             apiLevel,
@@ -403,21 +535,29 @@ func (s *Server) printerFor(d *Device) string {
 	return ""
 }
 
-func (s *Server) queueReply(uid, text string) {
+func (s *Server) queueReply(key, text string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	q := append(s.replies[uid], text)
+	if _, has := s.replies[key]; !has && len(s.replies) >= maxReplyKeys {
+		for k := range s.replies { // cheio: esquece as respostas de outra impressora
+			delete(s.replies, k)
+			break
+		}
+	}
+	q := append(s.replies[key], text)
 	if len(q) > maxQueued {
 		q = q[len(q)-maxQueued:]
 	}
-	s.replies[uid] = q
+	s.replies[key] = q
 }
 
-func uidOf(d *Device) string {
-	if d == nil {
-		return ""
+// replyKey separa as respostas guardadas por site e impressora: um site não lê as do outro.
+func replyKey(origin string, d *Device) string {
+	uid := ""
+	if d != nil {
+		uid = clip(d.UID, 200)
 	}
-	return d.UID
+	return origin + "\x00" + uid
 }
 
 func (s *Server) write(w http.ResponseWriter, r *http.Request, origin string) {
@@ -428,49 +568,54 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, origin string) {
 			http.Error(w, "Pedido grande demais (máximo 20 MB).", http.StatusRequestEntityTooLarge)
 			return
 		}
-		s.log(origin, "Mandou um pedido de impressão em formato desconhecido.", false)
+		s.log(r, origin, "Mandou um pedido de impressão em formato desconhecido.", false)
 		http.Error(w, "Pedido inválido.", http.StatusBadRequest)
 		return
 	}
 	if req.Data == nil {
 		if req.URL != "" {
-			s.log(origin, "Pediu para imprimir um arquivo por endereço (url), que o OficinaZPL ainda não aceita.", false)
+			s.log(r, origin, "Pediu para imprimir um arquivo por endereço (url), que o OficinaZPL ainda não aceita.", false)
 			http.Error(w, "O OficinaZPL ainda não imprime arquivos por endereço (url). Mande o ZPL no campo data.", http.StatusNotImplemented)
 			return
 		}
-		s.log(origin, "Mandou um pedido de impressão sem conteúdo.", false)
+		s.log(r, origin, "Mandou um pedido de impressão sem conteúdo.", false)
 		http.Error(w, "Pedido sem conteúdo.", http.StatusBadRequest)
 		return
 	}
 	data := *req.Data
-	uid := uidOf(req.Device)
+	key := replyKey(origin, req.Device)
 	if !strings.Contains(strings.ToUpper(data), "^XA") {
 		// Sem etiqueta: são perguntas à impressora (estado, configuração). O OficinaZPL responde
 		// por ela e não manda nada para a impressora.
 		answers, what := Answer(data)
 		for _, a := range answers {
-			s.queueReply(uid, a)
+			s.queueReply(key, a)
 		}
-		s.log(origin, what, len(answers) > 0)
+		s.log(r, origin, what, len(answers) > 0)
 		return
 	}
 	msg, err := s.b.PrintZPL(origin, "Browser Print", []byte(data), s.printerFor(req.Device), 1)
 	if err != nil {
-		s.log(origin, "Falhou ao imprimir: "+err.Error(), false)
+		s.log(r, origin, "Falhou ao imprimir: "+err.Error(), false)
 		http.Error(w, "Não foi possível imprimir: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	s.log(origin, "Imprimiu: "+msg, true)
+	s.log(r, origin, "Imprimiu: "+msg, true)
 }
 
 func (s *Server) read(w http.ResponseWriter, r *http.Request, origin string) {
 	req, _ := parseRequest(r)
-	uid := uidOf(req.Device)
+	key := replyKey(origin, req.Device)
 	s.mu.Lock()
-	q := s.replies[uid]
+	q := s.replies[key]
 	text := ""
 	if len(q) > 0 {
-		text, s.replies[uid] = q[0], q[1:]
+		text = q[0]
+		if len(q) == 1 {
+			delete(s.replies, key)
+		} else {
+			s.replies[key] = q[1:]
+		}
 	}
 	s.mu.Unlock()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
