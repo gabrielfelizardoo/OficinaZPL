@@ -3,6 +3,3 @@ contact_links:
   - name: Central de ajuda
     url: https://github.com/gabrielfelizardoo/OficinaZPL/wiki
     about: Instalação, configurar a impressora, calibração e perguntas frequentes.
-  - name: Falha de segurança
-    url: https://github.com/gabrielfelizardoo/OficinaZPL/security/advisories/new
-    about: Achou uma falha de segurança? Avise por aqui, em particular. Não abra uma issue pública.
