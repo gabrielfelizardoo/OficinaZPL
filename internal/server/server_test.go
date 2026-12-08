@@ -194,20 +194,232 @@ func TestPrint(t *testing.T) {
 	}
 }
 
-func TestCrossOriginPostRejected(t *testing.T) {
-	h := New(newFake()).Handler()
-	b, _ := json.Marshal(PrintRequest{ID: "1", Quantity: 1})
-	req := httptest.NewRequest("POST", "http://192.168.0.10:8080/api/print", bytes.NewReader(b))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://evil.example")
-	if rec := do(t, h, req); rec.Code != http.StatusForbidden {
-		t.Fatalf("origem externa: esperava 403, veio %d", rec.Code)
+// effectiveReferrerPolicy interpreta o cabeçalho Referrer-Policy como o
+// navegador: lista separada por vírgulas em que vale o último valor conhecido;
+// sem nenhum, vale o padrão strict-origin-when-cross-origin.
+func effectiveReferrerPolicy(header string) string {
+	policy := "strict-origin-when-cross-origin"
+	for _, tok := range strings.Split(header, ",") {
+		switch tok = strings.ToLower(strings.TrimSpace(tok)); tok {
+		case "no-referrer", "no-referrer-when-downgrade", "same-origin", "origin", "strict-origin",
+			"origin-when-cross-origin", "strict-origin-when-cross-origin", "unsafe-url":
+			policy = tok
+		}
 	}
-	req = httptest.NewRequest("POST", "http://192.168.0.10:8080/api/print", bytes.NewReader(b))
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Origin", "http://192.168.0.10:8080")
-	if rec := do(t, h, req); rec.Code != 200 {
-		t.Fatalf("mesma origem: esperava 200, veio %d %s", rec.Code, rec.Body)
+	return policy
+}
+
+// browserFormPost monta o POST que um navegador envia ao submeter um
+// <form method="post"> nativo da página pageURL, servida com o cabeçalho
+// Referrer-Policy rpHeader. Num envio de formulário (modo "navigate", não
+// "cors"), o Origin depende da política de referência da página
+// (https://fetch.spec.whatwg.org/#append-a-request-origin-header), e o Referer
+// também (https://w3c.github.io/webappsec-referrer-policy/#determine-requests-referrer).
+func browserFormPost(t *testing.T, rpHeader, pageURL, action string, form url.Values) *http.Request {
+	t.Helper()
+	page, err := url.Parse(pageURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	target, err := page.Parse(action)
+	if err != nil {
+		t.Fatal(err)
+	}
+	origin := page.Scheme + "://" + page.Host
+	sameOrig := strings.EqualFold(origin, target.Scheme+"://"+target.Host)
+	downgrade := page.Scheme == "https" && target.Scheme != "https"
+	full := *page
+	full.User, full.Fragment = nil, ""
+
+	sendOrigin, referer := true, ""
+	switch effectiveReferrerPolicy(rpHeader) {
+	case "no-referrer":
+		sendOrigin = false
+	case "no-referrer-when-downgrade":
+		if sendOrigin = !downgrade; sendOrigin {
+			referer = full.String()
+		}
+	case "same-origin":
+		if sendOrigin = sameOrig; sendOrigin {
+			referer = full.String()
+		}
+	case "origin":
+		referer = origin + "/"
+	case "strict-origin":
+		if sendOrigin = !downgrade; sendOrigin {
+			referer = origin + "/"
+		}
+	case "origin-when-cross-origin":
+		referer = origin + "/"
+		if sameOrig {
+			referer = full.String()
+		}
+	case "strict-origin-when-cross-origin":
+		sendOrigin = !downgrade
+		switch {
+		case sameOrig:
+			referer = full.String()
+		case !downgrade:
+			referer = origin + "/"
+		}
+	case "unsafe-url":
+		referer = full.String()
+	}
+
+	req := httptest.NewRequest("POST", target.String(), strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if sendOrigin {
+		req.Header.Set("Origin", origin)
+	} else {
+		req.Header.Set("Origin", "null")
+	}
+	if referer != "" {
+		req.Header.Set("Referer", referer)
+	}
+	return req
+}
+
+func sessionFrom(rec *httptest.ResponseRecorder) *http.Cookie {
+	for _, c := range rec.Result().Cookies() {
+		if c.Name == sessionCookie && c.Value != "" {
+			return c
+		}
+	}
+	return nil
+}
+
+// O celular abre a página de PIN e envia o formulário nativo; o navegador
+// decide o Origin a partir do Referrer-Policy que a página recebeu.
+func TestPINLoginFromBrowserForm(t *testing.T) {
+	s := New(newFake())
+	if err := s.SetPIN("4321"); err != nil {
+		t.Fatal(err)
+	}
+	h := s.Handler()
+	const base = "http://192.168.0.10:8080"
+
+	page := get(t, h, base+"/")
+	if page.Code != 200 || !strings.Contains(page.Body.String(), `<form method="post" action="/login"`) {
+		t.Fatalf("página de PIN: %d %s", page.Code, page.Body)
+	}
+
+	// PIN errado: o servidor responde com a página de PIN de novo (agora em /login).
+	req := browserFormPost(t, page.Header().Get("Referrer-Policy"), base+"/", "/login", url.Values{"pin": {"0000"}})
+	if got := req.Header.Get("Origin"); got != base {
+		t.Fatalf("com Referrer-Policy %q o navegador envia Origin %q, não a origem da página",
+			page.Header().Get("Referrer-Policy"), got)
+	}
+	retry := do(t, h, req)
+	if retry.Code != http.StatusUnauthorized || !strings.Contains(retry.Body.String(), "PIN incorreto") {
+		t.Fatalf("PIN errado pelo formulário: %d %s", retry.Code, retry.Body)
+	}
+
+	// Nova tentativa a partir dessa página, agora com o PIN certo.
+	req = browserFormPost(t, retry.Header().Get("Referrer-Policy"), base+"/login", "/login", url.Values{"pin": {"4321"}})
+	rec := do(t, h, req)
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != "/" {
+		t.Fatalf("PIN certo pelo formulário: %d %s", rec.Code, rec.Body)
+	}
+	sess := sessionFrom(rec)
+	if sess == nil || !sess.HttpOnly || sess.SameSite != http.SameSiteStrictMode || sess.MaxAge != int(sessionTTL/time.Second) {
+		t.Fatalf("cookie de sessão inadequado: %+v", sess)
+	}
+	if rec := get(t, h, base+"/", sess); !strings.Contains(rec.Body.String(), "app.js") {
+		t.Fatal("depois do login deveria mostrar a lista de etiquetas")
+	}
+}
+
+// Rotas que alteram estado só aceitam requisições da própria página.
+func TestCrossOriginPostRejected(t *testing.T) {
+	fb := newFake()
+	s := New(fb)
+	_ = s.SetPIN("4321")
+	h := s.Handler()
+	const base = "http://192.168.0.10:8080"
+
+	loginForm := func() *http.Request {
+		req := httptest.NewRequest("POST", base+"/login", strings.NewReader(url.Values{"pin": {"4321"}}.Encode()))
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		return req
+	}
+	ok := loginForm()
+	ok.Header.Set("Origin", base)
+	sess := sessionFrom(do(t, h, ok))
+	if sess == nil {
+		t.Fatal("login da mesma origem falhou")
+	}
+
+	routes := []struct {
+		name string
+		req  func() *http.Request
+		want int // status com a mesma origem
+	}{
+		{"login", loginForm, http.StatusSeeOther},
+		{"print", func() *http.Request {
+			b, _ := json.Marshal(PrintRequest{ID: "1", Quantity: 1})
+			req := httptest.NewRequest("POST", base+"/api/print", bytes.NewReader(b))
+			req.Header.Set("Content-Type", "application/json")
+			req.AddCookie(sess)
+			return req
+		}, http.StatusOK},
+		{"upload", func() *http.Request {
+			req := uploadReq(t, "a.zpl", []byte("^XA^XZ"))
+			req.Host = "192.168.0.10:8080"
+			req.AddCookie(sess)
+			return req
+		}, http.StatusOK},
+		{"logout", func() *http.Request {
+			req := httptest.NewRequest("POST", base+"/logout", nil)
+			req.AddCookie(sess)
+			return req
+		}, http.StatusSeeOther}, // por último: encerra a sessão
+	}
+	bad := []struct{ name, origin, referer string }{
+		{"outro site", "http://evil.example", ""},
+		{"Origin null", "null", ""},
+		{"outra porta", "http://192.168.0.10:9999", ""},
+		{"só Referer de outro site", "", "http://evil.example/pagina"},
+	}
+	for _, rt := range routes {
+		for _, b := range bad {
+			req := rt.req()
+			if b.origin != "" {
+				req.Header.Set("Origin", b.origin)
+			}
+			if b.referer != "" {
+				req.Header.Set("Referer", b.referer)
+			}
+			rec := do(t, h, req)
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("%s, %s: esperava 403, veio %d", rt.name, b.name, rec.Code)
+			}
+			if sessionFrom(rec) != nil {
+				t.Errorf("%s, %s: gerou cookie de sessão", rt.name, b.name)
+			}
+		}
+	}
+	// Um site que use no-referrer num formulário apontando para cá chega como Origin null.
+	if rec := do(t, h, browserFormPost(t, "no-referrer", "http://evil.example/", base+"/login",
+		url.Values{"pin": {"4321"}})); rec.Code != http.StatusForbidden || sessionFrom(rec) != nil {
+		t.Errorf("formulário de outro site: esperava 403 sem cookie, veio %d", rec.Code)
+	}
+	if len(fb.printed) != 0 || len(fb.raw) != 0 {
+		t.Fatalf("requisição de outra origem chegou ao backend: %v %v", fb.printed, fb.raw)
+	}
+	if rec := get(t, h, base+"/api/items", sess); rec.Code != 200 {
+		t.Fatalf("logout de outra origem encerrou a sessão: %d", rec.Code)
+	}
+
+	// Controle: as mesmas requisições, vindas da própria página, passam.
+	for _, rt := range routes {
+		req := rt.req()
+		req.Header.Set("Origin", base)
+		if rec := do(t, h, req); rec.Code != rt.want {
+			t.Errorf("%s da mesma origem: esperava %d, veio %d %s", rt.name, rt.want, rec.Code, rec.Body)
+		}
+	}
+	if rec := get(t, h, base+"/api/items", sess); rec.Code != 401 {
+		t.Fatalf("logout da mesma origem não encerrou a sessão: %d", rec.Code)
 	}
 }
 
@@ -388,6 +600,12 @@ func TestHTMLEscapingAndHeaders(t *testing.T) {
 			t.Errorf("%s CSP fraca: %q", p, csp)
 		}
 	}
+	// O endereço da página não vaza para outros sites pelo Referer.
+	rp := get(t, h, "/").Header().Get("Referrer-Policy")
+	if req := browserFormPost(t, rp, "http://192.168.0.10:8080/", "http://outro.example/", nil); req.Header.Get("Referer") != "" {
+		t.Errorf("Referrer-Policy %q envia Referer para outros sites", rp)
+	}
+
 	// A página não pode ter scripts ou estilos inline (a CSP os bloquearia).
 	page := get(t, h, "/").Body.String()
 	if strings.Contains(page, "<script>") || strings.Contains(page, "<style") || strings.Contains(page, " style=") {

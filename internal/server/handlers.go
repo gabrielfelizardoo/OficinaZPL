@@ -56,7 +56,11 @@ func (s *Server) secure(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin: nenhum Referer vai para outros sites, mas o navegador
+		// mantém o Origin real nos POSTs de formulário para o próprio servidor.
+		// Com no-referrer, o formulário de PIN chegava com "Origin: null" e era
+		// recusado pela verificação abaixo.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
 		if r.Body != nil {
@@ -81,6 +85,9 @@ func sameOrigin(r *http.Request) bool {
 			return true
 		}
 	}
+	// "null" vem de iframes com sandbox, páginas data:/file: ou de qualquer
+	// página com Referrer-Policy no-referrer (inclusive de outro site): não dá
+	// para saber a origem, então é recusado.
 	if src == "null" {
 		return false
 	}
