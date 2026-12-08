@@ -26,6 +26,6 @@ func processAlive(pid int) bool {
 	return syscall.Kill(pid, 0) == nil
 }
 
-func applyWindowsInstaller(Install, string, []string) error {
+func applyWindowsInstaller(Install, string, string, []string) error {
 	return errors.New("instalador do Windows fora do Windows")
 }

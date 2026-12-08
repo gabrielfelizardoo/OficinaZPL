@@ -112,3 +112,23 @@ func TestUnzipRejectsTraversal(t *testing.T) {
 		t.Fatal("zip com ../ foi aceito")
 	}
 }
+
+func TestCheckSHA256(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "instalador.exe")
+	if err := os.WriteFile(p, []byte("versão nova"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256([]byte("versão nova"))
+	if err := checkSHA256(p, hex.EncodeToString(sum[:])); err != nil {
+		t.Fatalf("arquivo certo foi recusado: %v", err)
+	}
+	if err := os.WriteFile(p, []byte("trocado"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkSHA256(p, hex.EncodeToString(sum[:])); err == nil {
+		t.Fatal("arquivo trocado depois do download deveria ser recusado")
+	}
+	if err := checkSHA256(p, ""); err == nil {
+		t.Fatal("sem SHA-256 não pode instalar")
+	}
+}

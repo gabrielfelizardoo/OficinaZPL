@@ -118,7 +118,7 @@ func (a *App) InstallUpdate() Result {
 	}
 	a.stopWatch()
 	a.stopServer()
-	if err := update.Apply(path, nil); err != nil {
+	if err := update.Apply(path, rel.Files[rel.Asset].SHA256, nil); err != nil {
 		return fail("não consegui instalar a atualização: %v", err)
 	}
 	go func() {
@@ -146,7 +146,7 @@ func selfTestUpdate(manifestURL, marker string) int {
 		fmt.Fprintln(os.Stderr, "autoteste:", err)
 		return 1
 	}
-	if err := update.Apply(path, []string{"--autoteste-confirmar", marker}); err != nil {
+	if err := update.Apply(path, rel.Files[rel.Asset].SHA256, []string{"--autoteste-confirmar", marker}); err != nil {
 		fmt.Fprintln(os.Stderr, "autoteste:", err)
 		return 1
 	}

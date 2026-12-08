@@ -294,21 +294,43 @@ func Download(ctx context.Context, r *Release, dir string, progress func(done, t
 
 // Apply troca o app pela versão baixada e abre a versão nova com args.
 // Quem chama deve fechar o app logo depois (a versão nova espera ele fechar).
-func Apply(downloaded string, args []string) error {
+// sha256 é o do manifesto assinado: o arquivo é conferido de novo antes de trocar o app
+// (e, no Windows, mais uma vez logo antes de o instalador rodar como administrador).
+func Apply(downloaded, sha256 string, args []string) error {
 	in, err := Current()
 	if err != nil {
+		return err
+	}
+	if err := checkSHA256(downloaded, sha256); err != nil {
 		return err
 	}
 	switch in.Kind {
 	case "mac":
 		return applyMac(in, downloaded, args)
 	case "windows-instalado":
-		return applyWindowsInstaller(in, downloaded, args)
+		return applyWindowsInstaller(in, downloaded, sha256, args)
 	case "windows-portatil":
 		return applyReplaceExe(in, downloaded, "OficinaZPL.exe", args)
 	default:
 		return applyReplaceExe(in, downloaded, "OficinaZPL", args)
 	}
+}
+
+// checkSHA256 confere o arquivo baixado contra o SHA-256 do manifesto assinado.
+func checkSHA256(path, want string) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return err
+	}
+	if want == "" || !strings.EqualFold(hex.EncodeToString(h.Sum(nil)), want) {
+		return errors.New("o arquivo baixado mudou depois de conferido; nada foi instalado")
+	}
+	return nil
 }
 
 const waitEnv = "OZPL_ESPERAR_PID"
