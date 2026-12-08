@@ -27,6 +27,10 @@ func updateURL() string {
 func updateCacheDir() string {
 	base, err := os.UserCacheDir()
 	if err != nil {
+		// sem pasta de cache: uma pasta temporária só deste usuário, nunca uma fixa em /tmp
+		if d, err := os.MkdirTemp("", "OficinaZPL-atualizacao-"); err == nil {
+			return d
+		}
 		base = os.TempDir()
 	}
 	return filepath.Join(base, "OficinaZPL", "atualizacao")

@@ -236,7 +236,7 @@ func CanInstall() (bool, string) {
 // Download baixa o arquivo da versão para dir, conferindo tamanho e SHA-256.
 func Download(ctx context.Context, r *Release, dir string, progress func(done, total int64)) (string, error) {
 	want := r.Files[r.Asset]
-	if err := os.MkdirAll(dir, 0o755); err != nil {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return "", err
 	}
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, r.URL, nil)
@@ -250,10 +250,14 @@ func Download(ctx context.Context, r *Release, dir string, progress func(done, t
 		return "", fmt.Errorf("não consegui baixar a atualização (%d)", resp.StatusCode)
 	}
 	path := filepath.Join(dir, r.Asset)
-	f, err := os.Create(path)
+	// Baixa num arquivo novo, com nome aleatório (não segue um link deixado na pasta), e só
+	// depois de conferido ganha o nome final.
+	f, err := os.CreateTemp(dir, "."+r.Asset+".*.part")
 	if err != nil {
 		return "", err
 	}
+	part := f.Name()
+	defer os.Remove(part)
 	h := sha256.New()
 	var done int64
 	buf := make([]byte, 256<<10)
@@ -276,7 +280,6 @@ func Download(ctx context.Context, r *Release, dir string, progress func(done, t
 		}
 		if rerr != nil {
 			f.Close()
-			os.Remove(path)
 			return "", fmt.Errorf("a conexão caiu durante o download")
 		}
 	}
@@ -284,8 +287,10 @@ func Download(ctx context.Context, r *Release, dir string, progress func(done, t
 		return "", err
 	}
 	if done != want.Size || hex.EncodeToString(h.Sum(nil)) != want.SHA256 {
-		os.Remove(path)
 		return "", errors.New("o arquivo baixado não confere com a assinatura; nada foi instalado")
+	}
+	if err := os.Rename(part, path); err != nil {
+		return "", err
 	}
 	return path, nil
 }
