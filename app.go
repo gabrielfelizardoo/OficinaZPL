@@ -78,6 +78,9 @@ type App struct {
 	bkp *backup.Manager
 	// pickedBackup é a última cópia escolhida na janela do sistema (fora da lista).
 	pickedBackup string
+	// seqMu junta ler o último número de série, imprimir e gravar o novo num passo só:
+	// o computador e o celular imprimindo ao mesmo tempo não repetem números.
+	seqMu sync.Mutex
 	// usedBefore: as preferências já existiam ao abrir (não é a primeira vez neste computador).
 	usedBefore bool
 }
@@ -1137,6 +1140,13 @@ func (a *App) PrintQueue(queue []QueueItem) Result { return a.printQueueTo(queue
 
 // printQueueTo imprime a fila numa impressora escolhida (vazio = a do app).
 func (a *App) printQueueTo(queue []QueueItem, printer string) Result {
+	a.seqMu.Lock()
+	defer a.seqMu.Unlock()
+	return a.printQueueLocked(queue, printer)
+}
+
+// printQueueLocked é o printQueueTo para quem já segura a.seqMu.
+func (a *App) printQueueLocked(queue []QueueItem, printer string) Result {
 	rows, adj, units, err := a.composeQueue(queue)
 	if err != nil {
 		return fail("%v", err)

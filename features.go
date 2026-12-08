@@ -237,6 +237,13 @@ func (a *App) StationFind(code string) (LibItem, error) {
 func (a *App) StationPrint(q QueueItem) Result { return a.stationPrintTo(q, "") }
 
 func (a *App) stationPrintTo(q QueueItem, printer string) Result {
+	a.seqMu.Lock()
+	defer a.seqMu.Unlock()
+	return a.stationPrintLocked(q, printer)
+}
+
+// stationPrintLocked é o stationPrintTo para quem já segura a.seqMu.
+func (a *App) stationPrintLocked(q QueueItem, printer string) Result {
 	it, found := a.lib.Get(q.ID)
 	if !found {
 		return fail("etiqueta não encontrada")
@@ -247,7 +254,7 @@ func (a *App) stationPrintTo(q QueueItem, printer string) Result {
 			q.SeqDigits = 3
 		}
 	}
-	res := a.printQueueTo([]QueueItem{q}, printer)
+	res := a.printQueueLocked([]QueueItem{q}, printer)
 	if res.OK {
 		res.Message = fmt.Sprintf("%s × %d — %s", it.Name, q.Quantity, res.Message)
 	}
@@ -389,6 +396,9 @@ func (b serverBackend) Thumb(id string, width int) ([]byte, error) {
 // entre dois aparelhos: SeqStart 0 (a página manda 0 quando o número sugerido não
 // foi mexido) continua do último número guardado na biblioteca.
 func (b serverBackend) Print(req server.PrintRequest) (string, error) {
+	// o último número é lido depois de pegar a vez: nada imprime no meio
+	b.a.seqMu.Lock()
+	defer b.a.seqMu.Unlock()
 	it, found := b.a.lib.Get(req.ID)
 	if !found {
 		return "", errors.New("etiqueta não encontrada")
@@ -406,7 +416,7 @@ func (b serverBackend) Print(req server.PrintRequest) (string, error) {
 			q.SeqDigits = 3
 		}
 	}
-	r := b.a.StationPrint(q)
+	r := b.a.stationPrintLocked(q, "")
 	if !r.OK {
 		return "", errors.New(r.Message)
 	}

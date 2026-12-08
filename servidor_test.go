@@ -349,3 +349,46 @@ func TestServerUploadDropsPrinterConfig(t *testing.T) {
 		t.Fatalf("a etiqueta deveria sair: %q", jobs[0])
 	}
 }
+
+// Celular, computador e site imprimindo a mesma etiqueta numerada ao mesmo tempo: cada
+// número sai uma vez só.
+func TestSeqNotRepeatedAcrossChannels(t *testing.T) {
+	a, p := newServerApp(t)
+	id := addSerialLabel(t, a)
+	b := serverBackend{a}
+	const rounds = 6
+	var wg sync.WaitGroup
+	for i := 0; i < rounds; i++ {
+		wg.Add(2)
+		go func() {
+			defer wg.Done()
+			if _, err := b.Print(server.PrintRequest{ID: id, Quantity: 2}); err != nil {
+				t.Error(err)
+			}
+		}()
+		go func() {
+			defer wg.Done()
+			if r := a.StationPrint(QueueItem{ID: id, Quantity: 2}); !r.OK {
+				t.Error(r.Message)
+			}
+		}()
+	}
+	wg.Wait()
+	jobs := waitJobs(p, 2*rounds)
+	seen := map[string]bool{}
+	for _, j := range jobs {
+		for _, part := range strings.Split(string(j), "Serie ")[1:] {
+			n := part[:3]
+			if seen[n] {
+				t.Fatalf("número %s saiu duas vezes", n)
+			}
+			seen[n] = true
+		}
+	}
+	if len(seen) != 4*rounds {
+		t.Fatalf("esperava %d números, saíram %d", 4*rounds, len(seen))
+	}
+	if it, _ := a.lib.Get(id); it.LastSeq != 4*rounds {
+		t.Fatalf("último número gravado %d, esperava %d", it.LastSeq, 4*rounds)
+	}
+}
