@@ -242,6 +242,9 @@ const T = [
   ['⛶ Tela cheia', '⛶ Full screen', '⛶ Pantalla completa'], ['Bipe ou digite o código…', 'Scan or type the code…', 'Escanea o escribe el código…'],
   ['Quantidade por leitura', 'Quantity per scan', 'Cantidad por lectura'], ['Últimas leituras', 'Recent scans', 'Últimas lecturas'], ['Não encontrada', 'Not found', 'No encontrada'],
   ['precisa de:', 'needs:', 'necesita:'], ['Erro ao imprimir', 'Print error', 'Error al imprimir'],
+  ['Valores repetidos em cada leitura:', 'Values repeated on every scan:', 'Valores que se repiten en cada lectura:'], ['Trocar valores', 'Change values', 'Cambiar valores'],
+  ['Apaga estes valores. A próxima leitura pergunta de novo.', 'Clears these values. The next scan asks again.', 'Borra estos valores. La próxima lectura vuelve a preguntar.'],
+  ['Valores apagados. Bipe o próximo código e digite os valores novos.', 'Values cleared. Scan the next code and type the new values.', 'Valores borrados. Escanea el próximo código y escribe los valores nuevos.'],
   // configurações
   ['Impressoras de rede', 'Network printers', 'Impresoras de red'], ['Impressoras ligadas por cabo de rede ou Wi-Fi recebem as etiquetas direto pelo IP (porta 9100), sem instalar driver.', 'Printers on Ethernet or Wi-Fi receive labels directly by IP (port 9100), no driver needed.', 'Las impresoras en red reciben etiquetas por IP (puerto 9100), sin instalar driver.'],
   ['Nome (ex.: Expedição)', 'Name (e.g. Shipping)', 'Nombre (ej.: Despacho)'], ['IP (ex.: 192.168.0.50)', 'IP (e.g. 192.168.0.50)', 'IP (ej.: 192.168.0.50)'], ['Testar conexão', 'Test connection', 'Probar conexión'],

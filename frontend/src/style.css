@@ -396,6 +396,10 @@ button.big { font-size: 22px; padding: 6px 18px; min-width: 52px; }
 .st-big { font-size: 26px; font-weight: 700; margin-bottom: 6px; }
 .st-varbox { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 10px; background: var(--warn-bg); border: 1px solid var(--warn-line); border-radius: 12px; padding: 14px; }
 .st-varbox label { display: flex; flex-direction: column; font-size: 13px; color: var(--muted); }
+.station-fixed { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; font-size: 15px; padding: 10px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.station-fixed:empty { display: none; }
+.station-fixed code { background: var(--surface-2); border-radius: 4px; padding: 2px 6px; color: var(--text); font-size: 15px; }
+.station-fixed button { margin-left: auto; }
 .station-log { display: flex; flex-direction: column; gap: 4px; }
 .st-row { display: grid; grid-template-columns: 70px 180px 1fr; gap: 10px; font-size: 13px; padding: 6px 10px; border-radius: 7px; background: var(--panel); border: 1px solid var(--line); }
 .st-row.err { color: var(--danger); }

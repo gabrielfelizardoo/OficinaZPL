@@ -45,7 +45,7 @@ type Backend interface {
 	Items() []Item
 	Thumb(id string, width int) ([]byte, error)        // bytes PNG
 	Print(req PrintRequest) (string, error)            // mensagem legível, ex.: "5 etiqueta(s) enviadas para X"
-	PrintRaw(name string, data []byte) (string, error) // imprime um .zpl/.txt enviado, sem alterações
+	PrintRaw(name string, data []byte) (string, error) // imprime um .zpl/.txt enviado, com o rolo e os ajustes do app, sem separador
 	PrinterName() string
 }
 

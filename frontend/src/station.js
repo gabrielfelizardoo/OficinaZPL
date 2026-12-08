@@ -14,7 +14,7 @@ function beep(ok) {
 }
 
 export function initStation(h) {
-  const { $, esc, t } = h;
+  const { $, esc, t, toast } = h;
   const log = [];
   const fixed = {}; // valores das variáveis livres, mantidos entre leituras
   let full = false;
@@ -27,6 +27,25 @@ export function initStation(h) {
   $('#st-full').onclick = () => { full = !full; App.SetFullscreen(full); document.body.classList.toggle('station-full', full); focus(); };
 
   function focus() { setTimeout(() => $('#st-code').focus(), 30); }
+
+  // Mostra os valores guardados ({{lote}} = 123) com o botão para trocá-los sem fechar o app.
+  // Os valores ficam em <code> para o tradutor da tela não mexer no que o operador digitou.
+  function renderFixed() {
+    const vals = Object.entries(fixed).filter(([, v]) => v !== '');
+    $('#st-fixed').innerHTML = vals.length ? `<span>${t('Valores repetidos em cada leitura:')}</span>
+      ${vals.map(([k, v]) => `<code>{{${esc(k)}}} = ${esc(v)}</code>`).join('')}
+      <button id="st-fixed-clear" title="${esc(t('Apaga estes valores. A próxima leitura pergunta de novo.'))}">${t('Trocar valores')}</button>` : '';
+  }
+  function clearVars() {
+    for (const k of Object.keys(fixed)) delete fixed[k];
+    renderFixed();
+  }
+  $('#st-fixed').addEventListener('click', (e) => {
+    if (!e.target.closest('#st-fixed-clear')) return;
+    clearVars();
+    toast(t('Valores apagados. Bipe o próximo código e digite os valores novos.'));
+    focus();
+  });
 
   function renderLog() {
     $('#st-log').innerHTML = log.map((l) => `<div class="st-row ${l.ok ? 'ok' : 'err'}"><span>${esc(l.time)}</span><b>${esc(l.code)}</b><span>${esc(l.msg)}</span></div>`).join('') ||
@@ -56,6 +75,7 @@ export function initStation(h) {
     // variáveis livres: pede uma vez e reaproveita nas próximas leituras
     const missing = item.vars.custom.filter((v) => !fixed[v]);
     if (missing.length) {
+      $('#st-fixed').innerHTML = ''; // enquanto pergunta, não dá para trocar os outros valores
       $('#st-vars').innerHTML = `<div class="st-varbox"><b>${esc(item.name)}</b> ${t('precisa de:')}
         ${missing.map((v) => `<label>{{${esc(v)}}}<input data-v="${esc(v)}"></label>`).join('')}
         <button id="st-vars-ok" class="primary big">${t('Imprimir')}</button></div>`;
@@ -69,6 +89,7 @@ export function initStation(h) {
         document.querySelectorAll('#st-vars input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#st-vars-ok').click(); }));
       });
       $('#st-vars').innerHTML = '';
+      renderFixed();
     }
     const qty = Math.max(1, parseInt(qtyInput.value) || 1);
     const r = await App.StationPrint({ id: item.id, quantity: qty, vars: { ...fixed }, seqStart: 0, seqDigits: 0 });
@@ -94,6 +115,6 @@ export function initStation(h) {
       qtyInput.value = s.stationQty || 1;
       focus();
     },
-    clearVars() { for (const k of Object.keys(fixed)) delete fixed[k]; },
+    clearVars,
   };
 }
