@@ -2,6 +2,9 @@ package browserprint
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -16,11 +19,12 @@ type fake struct {
 	printed  []string
 	printers []string
 	current  string
+	listed   int // quantas vezes a lista de impressoras foi pedida
 }
 
 func (f *fake) Version() string        { return "9.9.9" }
 func (f *fake) CurrentPrinter() string { return f.current }
-func (f *fake) Printers() []string     { return f.printers }
+func (f *fake) Printers() []string     { f.listed++; return f.printers }
 func (f *fake) PrintZPL(origin, title string, zpl []byte, printer string, copies int) (string, error) {
 	f.printed = append(f.printed, origin+"|"+printer+"|"+string(zpl))
 	return "1 etiqueta enviada para Elgin_L42DT.", nil
@@ -290,4 +294,219 @@ func TestCertIsCreatedOnceAndCoversLocalhost(t *testing.T) {
 	if c1.Leaf.Equal(c3.Leaf) {
 		t.Fatal("perto de vencer, deveria criar outro")
 	}
+}
+
+func doH(t *testing.T, h http.Handler, method, path, body string, hdr map[string]string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Host = "localhost:9101"
+	for k, v := range hdr {
+		req.Header.Set(k, v)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+// Pedidos sem Origin que só leem (um <img> numa página) não deixam rastro: nada no
+// registro, nenhuma impressora listada quando o navegador diz que veio de uma página.
+func TestRequestsWithoutOriginLeaveNoTrace(t *testing.T) {
+	f := newFake()
+	var events []Event
+	h := New(f, func(e Event) { events = append(events, e) }).Handler(HTTPSPort)
+	for _, p := range []string{"/available", "/default", "/config", "/default?type=Imprimiu%2050%20etiquetas", "/", "/" + strings.Repeat("X", 5000)} {
+		do(t, h, "GET", p, "", "localhost:9101", "")
+	}
+	if len(events) != 0 {
+		t.Fatalf("pedidos sem Origin foram para o registro: %+v", events)
+	}
+	f.listed = 0
+	page := map[string]string{"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Mode": "no-cors", "Sec-Fetch-Dest": "image"}
+	for _, p := range []string{"/available", "/default", "/config", "/nada"} {
+		if rec := doH(t, h, "GET", p, "", page); rec.Code != http.StatusForbidden && rec.Code != http.StatusNotFound {
+			t.Fatalf("%s de página sem Origin: %d", p, rec.Code)
+		}
+	}
+	if rec := doH(t, h, "POST", "/write", `{"data":"^XA^XZ"}`, page); rec.Code != http.StatusForbidden {
+		t.Fatalf("impressão de página sem Origin: %d", rec.Code)
+	}
+	if f.listed != 0 || len(f.printed) != 0 || len(f.asked) != 0 || len(events) != 0 {
+		t.Fatalf("página sem Origin teve efeito: %d %v %v %+v", f.listed, f.printed, f.asked, events)
+	}
+	// programa do computador imprimindo continua funcionando e aparece no registro
+	if rec := do(t, h, "POST", "/write", "", "localhost:9101", `{"data":"^XA^XZ"}`); rec.Code != 200 || len(f.printed) != 1 || len(events) != 1 {
+		t.Fatalf("programa local: %d %v %+v", rec.Code, f.printed, events)
+	}
+}
+
+// O registro tem linhas curtas, e nenhum site (nem trocando de subdomínio) enche a tela.
+func TestLogIsShortAndCannotBeFlooded(t *testing.T) {
+	f := newFake()
+	var events []Event
+	h := New(f, func(e Event) { events = append(events, e) }).Handler(HTTPSPort)
+	huge := "/" + strings.Repeat("X", 1_000_000)
+	do(t, h, "GET", huge, "https://intruso.exemplo", "localhost:9101", "")
+	if len(events) != 0 {
+		t.Fatalf("rota desconhecida de site sem permissão foi para o registro: %+v", events)
+	}
+	do(t, h, "GET", huge, site, "localhost:9101", "")
+	if len(events) != 1 || len(events[0].What) > maxLogText || len(events[0].Site) > maxLogSite {
+		t.Fatalf("linha comprida demais: %d eventos, %d bytes", len(events), len(events[0].What))
+	}
+	// cem subdomínios diferentes pedindo: contam como um site só
+	events = nil
+	for i := 0; i < 100; i++ {
+		do(t, h, "POST", "/write", fmt.Sprintf("https://s%d.intruso.exemplo", i), "localhost:9101", `{"data":"^XA^XZ"}`)
+	}
+	if len(events) > logBurst || len(f.printed) != 0 {
+		t.Fatalf("sites sem permissão puseram %d linhas no registro", len(events))
+	}
+	// um site autorizado mandando frases sempre diferentes também tem cota
+	events = nil
+	for i := 0; i < 100; i++ {
+		do(t, h, "GET", fmt.Sprintf("/default?type=t%d", i), site, "localhost:9101", "")
+	}
+	if len(events) > logBurst {
+		t.Fatalf("um site pôs %d linhas no registro", len(events))
+	}
+	// e a cota de um não tira o lugar de outro site autorizado
+	f.allowed["https://outra-loja.exemplo"] = true
+	events = nil
+	do(t, h, "GET", "/available", "https://outra-loja.exemplo", "localhost:9101", "")
+	if len(events) != 1 || events[0].Site != "outra-loja.exemplo" {
+		t.Fatalf("o outro site deveria aparecer no registro: %+v", events)
+	}
+	// nome de site comprido também é cortado
+	long := "https://" + strings.Repeat("a", 60) + "." + strings.Repeat("b", 60) + ".exemplo"
+	f.allowed[long] = true
+	events = nil
+	do(t, h, "GET", "/available", long, "localhost:9101", "")
+	if len(events) != 1 || len(events[0].Site) > maxLogSite {
+		t.Fatalf("nome do site sem corte: %+v", events)
+	}
+}
+
+// Só sites autorizados leem as respostas; a pré-checagem vale para qualquer site de
+// verdade, senão o pedido de autorização nem chegaria ao app.
+func TestCORSOnlyForAllowedSites(t *testing.T) {
+	f := newFake()
+	h := New(f, nil).Handler(HTTPSPort)
+	acao := func(rec *httptest.ResponseRecorder) string { return rec.Header().Get("Access-Control-Allow-Origin") }
+	if rec := do(t, h, "GET", "/ssl_support", "https://intruso.exemplo", "localhost:9101", ""); acao(rec) != "" {
+		t.Fatalf("página de boas-vindas legível por site sem permissão: %v", rec.Header())
+	}
+	rec := do(t, h, "GET", "/config", "https://intruso.exemplo", "localhost:9101", "")
+	if rec.Code != http.StatusForbidden || acao(rec) != "" || strings.Contains(rec.Body.String(), "9.9.9") {
+		t.Fatalf("site sem permissão viu a configuração: %d %v %q", rec.Code, rec.Header(), rec.Body)
+	}
+	if rec := do(t, h, "OPTIONS", "/write", "https://intruso.exemplo", "localhost:9101", ""); rec.Code != 204 || acao(rec) != "https://intruso.exemplo" {
+		t.Fatalf("pré-checagem de site novo: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(t, h, "OPTIONS", "/write", "null", "localhost:9101", ""); acao(rec) != "" {
+		t.Fatalf("pré-checagem de origem null: %v", rec.Header())
+	}
+	rec = doH(t, h, "OPTIONS", "/write", "", map[string]string{"Origin": site, "Access-Control-Request-Headers": "x\r\ny: z" + strings.Repeat(",a", 50)})
+	if rec.Header().Get("Access-Control-Allow-Headers") != "Content-Type" {
+		t.Fatalf("cabeçalhos estranhos não deveriam ser devolvidos: %v", rec.Header())
+	}
+	// recém-autorizado: lê a resposta do pedido que fez a pergunta
+	f.approve = true
+	if rec := do(t, h, "GET", "/available", "https://nova-loja.exemplo", "localhost:9101", ""); rec.Code != 200 || acao(rec) != "https://nova-loja.exemplo" {
+		t.Fatalf("site recém-autorizado: %d %v", rec.Code, rec.Header())
+	}
+	if rec := do(t, h, "GET", "/available", site, "localhost:9101", ""); rec.Header().Get("Vary") != "Origin" {
+		t.Fatalf("faltou Vary: Origin: %v", rec.Header())
+	}
+}
+
+// As respostas guardadas para /read são de cada site: um não lê a do outro.
+func TestRepliesAreKeptPerSite(t *testing.T) {
+	f := newFake()
+	f.allowed["https://outra-loja.exemplo"] = true
+	h := New(f, nil).Handler(HTTPSPort)
+	dev := `{"device":{"uid":"Elgin_L42DT"}`
+	do(t, h, "POST", "/write", site, "localhost:9101", dev+`,"data":"~HQES"}`)
+	if rec := do(t, h, "POST", "/read", "https://outra-loja.exemplo", "localhost:9101", dev+`}`); rec.Body.Len() != 0 {
+		t.Fatalf("outro site leu a resposta: %q", rec.Body)
+	}
+	if rec := do(t, h, "POST", "/read", site, "localhost:9101", dev+`}`); rec.Body.Len() == 0 {
+		t.Fatal("o site deveria ler a própria resposta")
+	}
+}
+
+// portasLivres acha duas portas livres em 127.0.0.1 (e em ::1, se existir).
+func portasLivres(t *testing.T) (int, int) {
+	t.Helper()
+	var ports []int
+	for len(ports) < 2 {
+		ln, err := net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		p := ln.Addr().(*net.TCPAddr).Port
+		ln.Close()
+		if ipv6Loopback() {
+			ln6, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", p))
+			if err != nil {
+				continue
+			}
+			ln6.Close()
+		}
+		ports = append(ports, p)
+	}
+	return ports[0], ports[1]
+}
+
+// Os servidores têm tempos-limite e ligam nas duas portas.
+func TestStartHasTimeouts(t *testing.T) {
+	httpPort, httpsPort := portasLivres(t)
+	s := New(newFake(), nil)
+	if err := s.start(t.TempDir(), httpPort, httpsPort); err != nil {
+		t.Fatal(err)
+	}
+	defer s.Stop()
+	s.mu.Lock()
+	servers := s.servers
+	s.mu.Unlock()
+	if len(servers) < 2 {
+		t.Fatalf("deveria ligar as duas portas: %d servidores", len(servers))
+	}
+	for _, srv := range servers {
+		if srv.ReadHeaderTimeout <= 0 || srv.ReadTimeout <= 0 || srv.WriteTimeout <= 0 || srv.IdleTimeout <= 0 {
+			t.Fatalf("faltam tempos-limite: %+v", srv)
+		}
+	}
+	resp, err := http.Get(fmt.Sprintf("http://127.0.0.1:%d/ssl_support", httpPort))
+	if err != nil || resp.StatusCode != 200 {
+		t.Fatalf("a porta http deveria responder: %v", err)
+	}
+	resp.Body.Close()
+}
+
+// Outro programa na porta do ::1 recebe o que as páginas mandam para "localhost":
+// isso é erro, e nenhuma porta fica ligada pela metade.
+func TestIPv6PortTakenIsAnError(t *testing.T) {
+	if !ipv6Loopback() {
+		t.Skip("este computador não tem IPv6")
+	}
+	httpPort, httpsPort := portasLivres(t)
+	squat, err := net.Listen("tcp", fmt.Sprintf("[::1]:%d", httpPort))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer squat.Close()
+	s := New(newFake(), nil)
+	err = s.start(t.TempDir(), httpPort, httpsPort)
+	var pe PortError
+	if !errors.As(err, &pe) || pe.Port != httpPort {
+		t.Fatalf("deveria avisar que a porta %d está ocupada: %v", httpPort, err)
+	}
+	if s.Running() {
+		t.Fatal("não pode ficar ligado pela metade")
+	}
+	ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", httpPort))
+	if err != nil {
+		t.Fatalf("a porta em 127.0.0.1 deveria ter sido fechada: %v", err)
+	}
+	ln.Close()
 }
