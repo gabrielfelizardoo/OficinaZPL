@@ -384,48 +384,116 @@ func (b serverBackend) Thumb(id string, width int) ([]byte, error) {
 	return base64.StdEncoding.DecodeString(s)
 }
 
+// Print imprime uma etiqueta da biblioteca pedida pela página do celular. O servidor
+// manda um pedido por vez, então a numeração {{seq}} decidida aqui não se repete
+// entre dois aparelhos: SeqStart 0 (a página manda 0 quando o número sugerido não
+// foi mexido) continua do último número guardado na biblioteca.
 func (b serverBackend) Print(req server.PrintRequest) (string, error) {
-	r := b.a.StationPrint(QueueItem{ID: req.ID, Quantity: req.Quantity, Vars: req.Vars, SeqStart: req.SeqStart, SeqDigits: req.SeqDigits})
+	it, found := b.a.lib.Get(req.ID)
+	if !found {
+		return "", errors.New("etiqueta não encontrada")
+	}
+	q := QueueItem{ID: req.ID, Quantity: req.Quantity, Vars: req.Vars, SeqStart: req.SeqStart, SeqDigits: req.SeqDigits}
+	seq := it.Design != nil && designer.Variables(*it.Design).UsesSeq
+	if seq {
+		if q.SeqStart <= 0 {
+			q.SeqStart = max(it.LastSeq, 0) + 1
+		}
+		if q.Quantity < 1 || q.SeqStart > server.MaxSeq-(q.Quantity-1) {
+			return "", fmt.Errorf("a numeração passaria de %d, o maior número possível; escolha um número inicial menor", server.MaxSeq)
+		}
+		if q.SeqDigits == 0 {
+			q.SeqDigits = 3
+		}
+	}
+	r := b.a.StationPrint(q)
 	if !r.OK {
 		return "", errors.New(r.Message)
+	}
+	if seq {
+		return fmt.Sprintf("%s Numeração: %d a %d.", r.Message, q.SeqStart, q.SeqStart+q.Quantity-1), nil
 	}
 	return r.Message, nil
 }
 
-func (b serverBackend) PrintRaw(name string, data []byte) (string, error) {
+// PrintRaw imprime um .zpl/.txt/.prn enviado pela página. maxLabels é quanto o limite
+// por minuto do servidor ainda deixa sair: se o arquivo pedir mais, nada é impresso.
+func (b serverBackend) PrintRaw(name string, data []byte, maxLabels int) (string, int, error) {
 	doc := zpl.Parse(string(data))
 	if len(doc.Labels) == 0 {
-		return "", errors.New("o arquivo não tem etiquetas ZPL")
+		return "", 0, errors.New("o arquivo não tem etiquetas ZPL")
 	}
 	b.a.mu.Lock()
 	adj := b.a.settings.Adjust()
 	b.a.mu.Unlock()
 	items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Adjust: adj})
-	if err := b.a.send("Rede: "+name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items), 1); err != nil {
-		return "", err
+	// Filtros dos comandos que vêm no arquivo entram aqui, antes de contar e enviar.
+	n := rawLabelCount(items)
+	if n > maxLabels {
+		return "", 0, &server.LabelLimitError{Labels: n}
 	}
-	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", len(items), b.a.currentPrinter()), nil
+	if err := b.a.send("Rede: "+name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items), 1); err != nil {
+		return "", 0, err
+	}
+	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", n, b.a.currentPrinter()), n, nil
+}
+
+// rawLabelCount conta as etiquetas que o trabalho faz a impressora soltar: cada
+// ^XA…^XZ vale uma, ou o que o último ^PQ dela pedir.
+func rawLabelCount(items []zpl.JobItem) int {
+	const ceiling = 1 << 30 // só evita estouro na soma; o limite do servidor é bem menor
+	n := 0
+	for _, it := range items {
+		n = min(n+pqCopies(it.Raw), ceiling)
+	}
+	return n
+}
+
+// pqCopies lê a quantidade do último ^PQ da etiqueta (1 se não houver).
+func pqCopies(raw string) int {
+	up := strings.ToUpper(raw)
+	i := strings.LastIndex(up, "^PQ")
+	if i < 0 {
+		return 1
+	}
+	q := 0
+	for _, c := range strings.TrimLeft(up[i+3:], " ") {
+		if c < '0' || c > '9' {
+			break
+		}
+		q = min(q*10+int(c-'0'), 99_999_999) // o maior ^PQ que a impressora aceita
+	}
+	return max(q, 1)
 }
 
 func (b serverBackend) PrinterName() string { return b.a.currentPrinter() }
 
 type ServerStatus struct {
-	Enabled bool     `json:"enabled"`
-	Running bool     `json:"running"`
-	Port    int      `json:"port"`
-	HasPIN  bool     `json:"hasPin"`
-	URLs    []string `json:"urls"`
-	QR      string   `json:"qr"`
+	Enabled bool `json:"enabled"`
+	Running bool `json:"running"`
+	Port    int  `json:"port"`
+	// HasPIN diz se o servidor exige PIN. Ligado sem PIN não deveria acontecer;
+	// se acontecer, a tela mostra um aviso vermelho.
+	HasPIN bool `json:"hasPin"`
+	// PIN é o PIN atual, para a tela mostrar (escondido até a pessoa pedir).
+	// Vazio até o servidor ser ligado pela primeira vez.
+	PIN  string   `json:"pin"`
+	URLs []string `json:"urls"`
+	QR   string   `json:"qr"`
 }
 
 // GetServerStatus informa se o servidor está ligado e os endereços para abrir no celular.
 func (a *App) GetServerStatus() ServerStatus {
 	a.mu.Lock()
-	st := ServerStatus{Enabled: a.settings.ServerEnabled, Port: a.settings.ServerPort, HasPIN: a.settings.ServerPIN != ""}
+	st := ServerStatus{Enabled: a.settings.ServerEnabled, Port: a.settings.ServerPort}
+	if server.ValidPIN(a.settings.ServerPIN) {
+		st.PIN, st.HasPIN = a.settings.ServerPIN, true
+	}
 	srv := a.srv
 	a.mu.Unlock()
 	if srv != nil && srv.Running() {
 		st.Running = true
+		st.HasPIN = srv.HasPIN()
 		st.URLs = srv.URLs()
 		if len(st.URLs) > 0 {
 			st.QR = qrPNG(st.URLs[0])
@@ -451,18 +519,15 @@ func qrPNG(text string) string {
 	return "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 }
 
-// SetServer liga ou desliga o servidor na rede local.
-func (a *App) SetServer(enabled bool, port int, pin string) Result {
-	pin = strings.TrimSpace(pin)
-	if pin != "" && (len(pin) < 4 || len(pin) > 8 || strings.Trim(pin, "0123456789") != "") {
-		return fail("o PIN precisa ter de 4 a 8 números")
-	}
+// SetServer liga ou desliga o servidor na rede local. O PIN não vem da tela: o app
+// cria um de 6 dígitos (ensureServerPIN) e nunca liga o servidor sem ele.
+func (a *App) SetServer(enabled bool, port int) Result {
 	if port <= 0 || port > 65535 {
 		port = 8787
 	}
 	a.stopServer()
 	a.mu.Lock()
-	a.settings.ServerEnabled, a.settings.ServerPort, a.settings.ServerPIN = enabled, port, pin
+	a.settings.ServerEnabled, a.settings.ServerPort = enabled, port
 	st := a.settings
 	a.mu.Unlock()
 	_ = a.store.SaveSettings(st)
@@ -475,9 +540,55 @@ func (a *App) SetServer(enabled bool, port int, pin string) Result {
 	return ok("Servidor ligado na porta %d.", port)
 }
 
-func (a *App) startServer() error {
+// NewServerPIN troca o PIN do servidor por outro, criado pelo app. Os aparelhos que
+// já tinham entrado precisam digitar o novo.
+func (a *App) NewServerPIN() Result {
+	pin, err := server.GeneratePIN()
+	if err != nil {
+		return fail("não consegui criar um PIN novo: %v", err)
+	}
 	a.mu.Lock()
-	port, pin := a.settings.ServerPort, a.settings.ServerPIN
+	a.settings.ServerPIN = pin
+	st := a.settings
+	srv := a.srv
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	if srv != nil {
+		if err := srv.SetPIN(pin); err != nil {
+			return fail("%v", err)
+		}
+	}
+	return ok("PIN novo criado. Os aparelhos vão pedir o PIN de novo.")
+}
+
+// ensureServerPIN garante um PIN válido (6 a 8 números) antes de ligar o servidor.
+// Preferências sem PIN ou com PIN curto (de versões antigas ou de uma cópia de
+// segurança) ganham um PIN novo de 6 dígitos, gravado nas preferências.
+func (a *App) ensureServerPIN() (string, error) {
+	a.mu.Lock()
+	if pin := a.settings.ServerPIN; server.ValidPIN(pin) {
+		a.mu.Unlock()
+		return pin, nil
+	}
+	pin, err := server.GeneratePIN()
+	if err != nil {
+		a.mu.Unlock()
+		return "", err
+	}
+	a.settings.ServerPIN = pin
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
+	return pin, nil
+}
+
+func (a *App) startServer() error {
+	pin, err := a.ensureServerPIN()
+	if err != nil {
+		return fmt.Errorf("não consegui criar o PIN do servidor: %v", err)
+	}
+	a.mu.Lock()
+	port := a.settings.ServerPort
 	a.mu.Unlock()
 	srv := server.New(serverBackend{a})
 	if err := srv.Start(port, pin); err != nil {
@@ -485,7 +596,11 @@ func (a *App) startServer() error {
 	}
 	a.mu.Lock()
 	a.srv = srv
+	cur := a.settings.ServerPIN
 	a.mu.Unlock()
+	if cur != pin && server.ValidPIN(cur) { // o PIN foi trocado enquanto ligava
+		_ = srv.SetPIN(cur)
+	}
 	return nil
 }
 

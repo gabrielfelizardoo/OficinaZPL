@@ -47,7 +47,9 @@ type Settings struct {
 	// como listas de separação. Vazio = ignorar esses PDFs.
 	WatchPDFPrinter string `json:"watchPdfPrinter,omitempty"`
 
-	// Servidor na rede local.
+	// Servidor na rede local. O PIN é obrigatório e criado pelo app (6 dígitos
+	// aleatórios) quando o servidor liga sem um PIN válido; fica legível porque a
+	// tela o mostra. Não deve ir para as cópias de segurança.
 	ServerEnabled bool   `json:"serverEnabled"`
 	ServerPort    int    `json:"serverPort"`
 	ServerPIN     string `json:"serverPin"`
