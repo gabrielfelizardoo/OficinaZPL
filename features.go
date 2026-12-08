@@ -419,7 +419,9 @@ func (b serverBackend) Print(req server.PrintRequest) (string, error) {
 // PrintRaw imprime um .zpl/.txt/.prn enviado pela página. maxLabels é quanto o limite
 // por minuto do servidor ainda deixa sair: se o arquivo pedir mais, nada é impresso.
 func (b serverBackend) PrintRaw(name string, data []byte, maxLabels int) (string, int, error) {
-	doc := zpl.Parse(string(data))
+	// Arquivo vindo da rede: sem comandos que mudam a impressora para sempre.
+	g := zpl.Guard(data)
+	doc := zpl.Parse(string(g.Data))
 	if len(doc.Labels) == 0 {
 		return "", 0, errors.New("o arquivo não tem etiquetas ZPL")
 	}
@@ -427,7 +429,6 @@ func (b serverBackend) PrintRaw(name string, data []byte, maxLabels int) (string
 	adj := b.a.settings.Adjust()
 	b.a.mu.Unlock()
 	items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Adjust: adj})
-	// Filtros dos comandos que vêm no arquivo entram aqui, antes de contar e enviar.
 	n := rawLabelCount(items)
 	if n > maxLabels {
 		return "", 0, &server.LabelLimitError{Labels: n}
@@ -435,7 +436,11 @@ func (b serverBackend) PrintRaw(name string, data []byte, maxLabels int) (string
 	if err := b.a.send("Rede: "+name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items), 1); err != nil {
 		return "", 0, err
 	}
-	return fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", n, b.a.currentPrinter()), n, nil
+	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", n, b.a.currentPrinter())
+	if len(g.Removed) > 0 {
+		msg += ". Comandos de configuração da impressora ignorados: " + strings.Join(g.Removed, ", ")
+	}
+	return msg, n, nil
 }
 
 // rawLabelCount conta as etiquetas que o trabalho faz a impressora soltar: cada

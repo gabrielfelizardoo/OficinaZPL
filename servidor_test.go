@@ -326,3 +326,26 @@ func equalInts(a, b []int) bool {
 	}
 	return true
 }
+
+// Arquivo enviado pela rede não muda a configuração da impressora.
+func TestServerUploadDropsPrinterConfig(t *testing.T) {
+	a, p := newServerApp(t)
+	b := serverBackend{a}
+	msg, n, err := b.PrintRaw("x.zpl", []byte("^XA^JUS^NS1,10.0.0.9^FO10,10^FDok^FS^XZ\r\n! U1 do \"device.reset\" \"\"\r\n~JR"), 2000)
+	if err != nil || n != 1 || !strings.Contains(msg, "^JU") {
+		t.Fatalf("PrintRaw: %q %d %v", msg, n, err)
+	}
+	jobs := waitJobs(p, 1)
+	if len(jobs) != 1 {
+		t.Fatalf("esperava 1 trabalho, veio %d", len(jobs))
+	}
+	got := strings.ToUpper(string(jobs[0]))
+	for _, bad := range []string{"^JU", "^NS", "~JR", "! U1", "DEVICE.RESET"} {
+		if strings.Contains(got, bad) {
+			t.Fatalf("%s chegou na impressora: %q", bad, jobs[0])
+		}
+	}
+	if !strings.Contains(got, "^FDOK^FS") {
+		t.Fatalf("a etiqueta deveria sair: %q", jobs[0])
+	}
+}
