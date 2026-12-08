@@ -1426,9 +1426,7 @@ func (a *App) RenderDesign(d designer.Design, v designer.Values) (DesignPreview,
 	out.Problems = probs
 	size := d.UnitSize()
 	adj := zpl.Adjust{Size: &size}
-	a.sem <- struct{}{}
-	img, err := render.Image(render.Request{Raw: raw, Adjust: adj})
-	<-a.sem
+	img, err := a.renderOne(render.Request{Raw: raw, Adjust: adj})
 	if err != nil {
 		return out, err
 	}

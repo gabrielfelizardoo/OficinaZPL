@@ -22,9 +22,7 @@ func (a *App) QueuePreview(queue []QueueItem, width int) (string, error) {
 	if len(rows) == 0 || adj.Size == nil {
 		return "", errors.New("fila vazia")
 	}
-	a.sem <- struct{}{}
-	img, err := render.Image(render.Request{Raw: rows[0], Adjust: adj})
-	<-a.sem
+	img, err := a.renderOne(render.Request{Raw: rows[0], Adjust: adj})
 	if err != nil {
 		return "", err
 	}
@@ -62,4 +60,12 @@ func withLabelOutlines(img image.Image, size zpl.Size) image.Image {
 		}
 	}
 	return out
+}
+
+// renderOne desenha uma etiqueta esperando a vez no limite de desenhos simultâneos. A vez
+// é devolvida mesmo se o desenho der errado no meio.
+func (a *App) renderOne(req render.Request) (image.Image, error) {
+	a.sem <- struct{}{}
+	defer func() { <-a.sem }()
+	return render.Image(req)
 }

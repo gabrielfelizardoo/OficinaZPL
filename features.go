@@ -791,21 +791,17 @@ func (a *App) RunSheet(job SheetJob) SheetResult {
 	if len(job.Design.Elements) == 0 {
 		return SheetResult{Message: "a etiqueta está vazia"}
 	}
+	// quantidades conferidas antes de montar qualquer etiqueta (máximo por linha e no total)
+	qtys, err := t.Quantities(job.QtyColumn)
+	if err != nil {
+		return SheetResult{Message: err.Error()}
+	}
 	var items []zpl.ComposeItem
 	seq, units := job.SeqStart, 0
-	qtyCol := -1
-	if job.QtyColumn != "" {
-		qtyCol = t.Column(job.QtyColumn)
-	}
 	for r, row := range t.Rows {
-		qty := 1
-		if qtyCol >= 0 {
-			n := 0
-			fmt.Sscan(strings.TrimSpace(strings.SplitN(row[qtyCol], ",", 2)[0]), &n)
-			qty = n
-			if qty <= 0 {
-				continue
-			}
+		qty := qtys[r]
+		if qty <= 0 {
+			continue
 		}
 		vars := map[string]string{}
 		for v, col := range job.Mapping {

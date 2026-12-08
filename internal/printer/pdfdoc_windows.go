@@ -5,7 +5,6 @@ package printer
 import (
 	"bytes"
 	"fmt"
-	"image/png"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -86,13 +85,12 @@ func printPDFTo(queue, title string, data []byte, output string) error {
 	}
 	job, _ := startLabelsTo(queue, title, output)
 	for _, f := range files {
-		fh, err := os.Open(f)
+		raw, err := os.ReadFile(f)
 		if err != nil {
 			job.Abort()
 			return err
 		}
-		img, err := png.Decode(fh)
-		fh.Close()
+		img, err := graphic.DecodeImage(raw) // confere as medidas da página antes de abrir
 		if err != nil {
 			job.Abort()
 			return fmt.Errorf("não consegui ler a página desenhada: %v", err)

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -70,6 +71,27 @@ func TestSheetBatch(t *testing.T) {
 	r := a.RunSheet(SheetJob{Design: d, Mapping: map[string]string{"nome": "Nome", "sku": "SKU"}, QtyColumn: "Qtd", SeqStart: 1, SeqDigits: 2, Action: "contar"})
 	if !r.OK || r.Units != 5 || r.Rows != 3 {
 		t.Fatalf("esperava 5 etiquetas em 3 linhas (linha com 0 pulada), veio %+v", r)
+	}
+
+	// quantidades absurdas são recusadas antes de montar qualquer etiqueta
+	var b strings.Builder
+	b.WriteString("SKU;Nome;Qtd\n")
+	for i := 0; i < 11; i++ {
+		fmt.Fprintf(&b, "X-%d;Item %d;10000\n", i, i)
+	}
+	os.WriteFile(path, []byte(b.String()), 0o644)
+	if a.sheet, err = sheet.Read(path); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.RunSheet(SheetJob{Design: d, QtyColumn: "Qtd", SeqStart: 1, Action: "contar"}); r.OK || !strings.Contains(r.Message, "100000") {
+		t.Fatalf("110 mil etiquetas deveriam ser recusadas: %+v", r)
+	}
+	os.WriteFile(path, []byte("SKU;Nome;Qtd\nX;Item;99999999\n"), 0o644)
+	if a.sheet, err = sheet.Read(path); err != nil {
+		t.Fatal(err)
+	}
+	if r := a.RunSheet(SheetJob{Design: d, QtyColumn: "Qtd", SeqStart: 1, Action: "contar"}); r.OK || !strings.Contains(r.Message, "linha 2") {
+		t.Fatalf("quantidade acima do máximo por linha deveria ser recusada: %+v", r)
 	}
 }
 
