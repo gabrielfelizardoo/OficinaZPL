@@ -76,6 +76,19 @@ document.getElementById('imprimir').onclick = async () =&gt; {
   body: JSON.stringify({ zpl: '^XA^FO50,50^A0N,40,40^FDOlá^FS^XZ', copies: 1 }),
 });
 const resposta = await r.json(); // { ok: true, message: "1 etiqueta enviada para Elgin L42DT." }</code></pre></article>
+  <article class="etq codigo"><h3>Dados do cliente: use ^FH</h3><pre><code>// Nome, endereço e observação vêm do cliente. Um "^" ou "~" no meio do texto vira
+// comando para a impressora, e alguns mudam a configuração dela de vez. Com ^FH antes
+// do ^FD, esses caracteres vão em código (_5E, _7E) e saem impressos como texto.
+function textoZPL(s) {
+  return String(s).replace(/[_^~]/g, (c) =&gt; '_' + c.charCodeAt(0).toString(16).toUpperCase());
+}
+
+const zpl = '^XA^CI28'
+  + '^FO50,50^A0N,40,40^FH^FD' + textoZPL(pedido.cliente) + '^FS'
+  + '^FO50,110^A0N,30,30^FH^FD' + textoZPL(pedido.endereco) + '^FS'
+  + '^XZ';
+
+// Com printLibrary, o app já faz isso com os valores de vars.</code></pre></article>
 </section>
 
 <section class="lado" id="referencia" aria-labelledby="h-ref">
@@ -86,7 +99,7 @@ const resposta = await r.json(); // { ok: true, message: "1 etiqueta enviada par
     <table class="tabela">
       <thead><tr><th>Rota</th><th>O que faz</th><th>Corpo e resposta</th></tr></thead>
       <tbody>
-        <tr><td><code>GET /v1/status</code></td><td>Diz se o app está aberto. Não pede permissão.</td><td>Resposta: <code>{ app, version, api, printer, authorized }</code>. <code>authorized</code> diz se o seu site já foi liberado.</td></tr>
+        <tr><td><code>GET /v1/status</code></td><td>Diz se o app está aberto. Não pede permissão.</td><td>Resposta: <code>{ app, version, api, printer, authorized }</code>. <code>authorized</code> diz se o seu site já foi liberado; <code>version</code> e <code>printer</code> só vêm para site liberado.</td></tr>
         <tr><td><code>GET /v1/printers</code></td><td>Lista as impressoras do computador.</td><td>Resposta: <code>{ printers: [...], default }</code>.</td></tr>
         <tr><td><code>POST /v1/print</code></td><td>Imprime ZPL. Passa pelos ajustes do app (posição, velocidade, densidade) e, se a impressora for TSPL ou EPL, pela conversão.</td><td>Corpo: <code>{ zpl, printer?, copies?, title? }</code>. Sem <code>printer</code>, usa a escolhida no app. <code>copies</code> vai de 1 a 999. <code>title</code> aparece no Histórico.</td></tr>
         <tr><td><code>POST /v1/print/library</code></td><td>Imprime uma etiqueta salva na Biblioteca, achada pelo código de barras, SKU ou nome.</td><td>Corpo: <code>{ code, quantity?, printer?, vars? }</code>. <code>quantity</code> vai de 1 a 9999. <code>vars</code> preenche as variáveis das etiquetas do Criador, como <code>{"lote": "A12"}</code>.</td></tr>
@@ -102,7 +115,7 @@ const resposta = await r.json(); // { ok: true, message: "1 etiqueta enviada par
         <tr><td><code>impressora_inexistente</code></td><td>404</td><td>O nome em <code>printer</code> não existe. Use <code>GET /v1/printers</code>.</td></tr>
         <tr><td><code>etiqueta_inexistente</code></td><td>404</td><td>Nenhuma etiqueta da Biblioteca tem esse código.</td></tr>
         <tr><td><code>zpl_vazio</code>, <code>json_invalido</code>, <code>codigo_vazio</code></td><td>400</td><td>Faltou o conteúdo ou o JSON veio errado.</td></tr>
-        <tr><td><code>copias_demais</code>, <code>quantidade_demais</code></td><td>400</td><td>Mais de 999 cópias ou 9999 etiquetas num pedido.</td></tr>
+        <tr><td><code>copias_demais</code>, <code>quantidade_demais</code></td><td>400</td><td>Mais de 999 cópias ou 9999 etiquetas num pedido, ou o ZPL vezes as cópias (as variáveis vezes a quantidade) passa de 20 MB.</td></tr>
         <tr><td><code>falha_impressao</code></td><td>502</td><td>A impressora recusou o trabalho; <code>message</code> diz o motivo.</td></tr>
         <tr><td><code>app_fechado</code></td><td>—</td><td>Só no <code>oficinazpl.js</code>: o app não está aberto ou a integração está desligada.</td></tr>
       </tbody>
