@@ -8,7 +8,7 @@ Obrigado pelo interesse! Toda ajuda conta: testar em outra impressora, corrigir 
 
 ## Testou com uma impressora?
 
-Abra uma issue com:
+Conte pelo formulário **[Testei com a minha impressora](https://github.com/gabrielfelizardoo/OficinaZPL/issues/new?template=2-impressora-testada.yml)**, mesmo que tudo tenha funcionado. Ele pede:
 - modelo da impressora (ex.: Zebra ZD220, Elgin L42 Pro, Argox OS-214);
 - sistema (Windows 11, macOS 15, Ubuntu 24.04…) e como a impressora está instalada (driver do fabricante, "Genérico / Somente Texto", fila Raw…);
 - o que funcionou e o que não funcionou (imprimir, teste, calibrar, rolo de 2 colunas…).

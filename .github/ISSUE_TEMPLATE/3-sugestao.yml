@@ -1,0 +1,27 @@
+name: Ideia ou sugestão
+description: Uma função nova ou um jeito melhor de fazer algo.
+title: "[Ideia] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problema
+    attributes:
+      label: O que você está tentando fazer
+      description: Conte a situação do dia a dia, não só a solução. Ajuda a achar o melhor jeito de resolver.
+      placeholder: "Ex.: todo dia imprimo as etiquetas da Shopee e depois preciso separar por produto na mão..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: ideia
+    attributes:
+      label: Como você imagina que funcionaria
+      placeholder: "Ex.: um botão que agrupa as etiquetas pelo SKU antes de imprimir."
+    validations:
+      required: true
+
+  - type: textarea
+    id: hoje
+    attributes:
+      label: Como você faz hoje (opcional)
+      description: Outro programa, planilha, na mão...

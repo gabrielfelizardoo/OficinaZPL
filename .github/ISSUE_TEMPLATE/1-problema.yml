@@ -1,0 +1,115 @@
+name: Algo não funcionou
+description: Um erro, uma etiqueta saindo errada ou algo que não funciona com a sua impressora.
+title: "[Problema] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Obrigado por avisar! Antes, veja se alguém já relatou o mesmo nas [issues abertas](https://github.com/gabrielfelizardoo/OficinaZPL/issues). Se sim, comente lá com o seu caso.
+
+        > [!WARNING]
+        > **Esta página é pública.** Não anexe etiquetas reais, PDFs de marketplace nem prints com nome, endereço, CEP, CPF ou código de rastreio de clientes. Use os [arquivos de exemplo](https://github.com/gabrielfelizardoo/OficinaZPL/tree/main/exemplos) ou uma etiqueta com dados inventados.
+
+  - type: textarea
+    id: passos
+    attributes:
+      label: O que você fez
+      description: Passo a passo, do jeito que aconteceu.
+      placeholder: "Ex.: abri o arquivo, marquei as etiquetas 1 a 5 e cliquei em Imprimir."
+    validations:
+      required: true
+
+  - type: textarea
+    id: aconteceu
+    attributes:
+      label: O que aconteceu e o que você esperava
+      description: Se apareceu uma mensagem na tela, copie do jeito que está.
+      placeholder: "Ex.: saiu só a primeira etiqueta e apareceu \"Impressora não respondeu\". Esperava que saíssem as 5."
+    validations:
+      required: true
+
+  - type: input
+    id: versao
+    attributes:
+      label: Versão da OficinaZPL
+      description: Está em **Configurações → Atualizações**, em "Versão instalada".
+      placeholder: "Ex.: 0.2.11"
+    validations:
+      required: true
+
+  - type: input
+    id: sistema
+    attributes:
+      label: Sistema
+      placeholder: "Ex.: Windows 11, macOS 15, Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: input
+    id: impressora
+    attributes:
+      label: Impressora (marca e modelo)
+      description: Se o problema não tem a ver com impressão, escreva "não se aplica".
+      placeholder: "Ex.: Zebra ZD220, Elgin L42 Pro, Argox OS-214"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: conexao
+    attributes:
+      label: Como a impressora está ligada
+      options:
+        - USB
+        - Rede (por IP)
+        - Não se aplica
+    validations:
+      required: true
+
+  - type: dropdown
+    id: linguagem
+    attributes:
+      label: Linguagem escolhida no app
+      options:
+        - ZPL
+        - TSPL
+        - EPL
+        - PDF
+        - Não sei
+        - Não se aplica
+    validations:
+      required: true
+
+  - type: dropdown
+    id: instalacao
+    attributes:
+      label: Como a impressora está instalada no sistema
+      options:
+        - Driver do fabricante
+        - '"Genérico / Somente Texto" (Windows)'
+        - Fila raw (macOS / Linux)
+        - Driver genérico Zebra ZPL (macOS / Linux)
+        - Não sei
+        - Não se aplica
+
+  - type: input
+    id: rolo
+    attributes:
+      label: Rolo de etiquetas
+      description: Tamanho de cada etiqueta e quantas colunas.
+      placeholder: "Ex.: 40 x 25 mm, 2 colunas · 10 x 15 cm (envio), 1 coluna"
+
+  - type: textarea
+    id: anexos
+    attributes:
+      label: Fotos ou arquivos (opcional)
+      description: |
+        Uma foto da etiqueta impressa ajuda muito em problemas de posição, corte ou impressão fraca. Use o **Imprimir teste** para ter uma etiqueta sem dados. Arraste os arquivos para cá.
+
+  - type: checkboxes
+    id: privacidade
+    attributes:
+      label: Privacidade
+      options:
+        - label: Conferi que nada do que mandei mostra dados de clientes (nome, endereço, CEP, CPF/CNPJ, código de rastreio).
+          required: true

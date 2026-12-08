@@ -58,7 +58,7 @@ A OficinaZPL envia o ZPL **direto para a impressora**, sem driver no meio (modo 
   ```
   Use `lpinfo -v` para descobrir o endereço `usb://` da impressora.
 
-**Testado com:** Elgin L42DT (emulação ZPL) no macOS. Testou com outra impressora? Conte em uma [issue](../../issues) para entrar nesta lista.
+**Testado com:** Elgin L42DT (emulação ZPL) no macOS. Testou com outra impressora? [Conte por este formulário](../../issues/new?template=2-impressora-testada.yml) para entrar nesta lista.
 
 ## Como usar
 

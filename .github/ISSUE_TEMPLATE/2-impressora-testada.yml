@@ -1,0 +1,92 @@
+name: Testei com a minha impressora
+description: Conte como a OficinaZPL se saiu na sua impressora, mesmo que tudo tenha funcionado.
+title: "[Impressora] "
+labels: ["impressora testada"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A lista de impressoras testadas, no README, ajuda outras pessoas a saber se a OficinaZPL funciona com o modelo delas. Relatos de impressoras **TSPL, EPL** e de impressão **por IP** são especialmente bem-vindos: ainda foram pouco testados.
+
+  - type: input
+    id: impressora
+    attributes:
+      label: Impressora (marca e modelo)
+      placeholder: "Ex.: Zebra ZD220, Elgin L42 Pro, Argox OS-214"
+    validations:
+      required: true
+
+  - type: input
+    id: sistema
+    attributes:
+      label: Sistema
+      placeholder: "Ex.: Windows 11, macOS 15, Ubuntu 24.04"
+    validations:
+      required: true
+
+  - type: input
+    id: versao
+    attributes:
+      label: Versão da OficinaZPL
+      description: Está em **Configurações → Atualizações**, em "Versão instalada".
+      placeholder: "Ex.: 0.2.11"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: conexao
+    attributes:
+      label: Como a impressora está ligada
+      options:
+        - USB
+        - Rede (por IP)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: linguagem
+    attributes:
+      label: Linguagem escolhida no app
+      options:
+        - ZPL
+        - TSPL
+        - EPL
+        - PDF
+    validations:
+      required: true
+
+  - type: dropdown
+    id: instalacao
+    attributes:
+      label: Como a impressora está instalada no sistema
+      options:
+        - Driver do fabricante
+        - '"Genérico / Somente Texto" (Windows)'
+        - Fila raw (macOS / Linux)
+        - Driver genérico Zebra ZPL (macOS / Linux)
+        - Não sei
+
+  - type: input
+    id: rolo
+    attributes:
+      label: Rolo de etiquetas
+      placeholder: "Ex.: 40 x 25 mm, 2 colunas"
+
+  - type: checkboxes
+    id: funcionou
+    attributes:
+      label: O que funcionou
+      description: Marque só o que você testou e deu certo.
+      options:
+        - label: Imprimir
+        - label: Imprimir teste
+        - label: Avançar etiqueta e calibrar
+        - label: Rolo de 2 colunas
+        - label: PDF → térmica (etiqueta de envio 10 x 15)
+        - label: Modo estação ou impressão pelo celular
+
+  - type: textarea
+    id: observacoes
+    attributes:
+      label: O que não funcionou ou precisou de ajuste
+      description: Por exemplo, um ajuste de calibração que você precisou fazer, ou algo que saiu torto. Sem dados de clientes em fotos.
