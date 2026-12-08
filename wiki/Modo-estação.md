@@ -43,7 +43,7 @@ Por exemplo, para uma caixa com 12 unidades, ponha 12: um bipe na caixa imprime 
 
 **Lote, validade e outros valores que você inventou** (como `{{lote}}`): na primeira leitura de uma etiqueta que pede um valor, o app mostra um campo para preencher. Digite e aperte **Enter** ou clique em **Imprimir**. Daí em diante, ele **repete o mesmo valor** em todas as leituras, inclusive de outros produtos que usam a mesma variável.
 
-Os valores ficam guardados enquanto o app estiver aberto. Para trocar o lote, feche e abra o app de novo.
+Os valores em uso aparecem embaixo da quantidade, em **Valores repetidos em cada leitura** (por exemplo, `{{lote}} = 123`). Para trocar o lote, clique em **Trocar valores** e bipe o próximo produto: o app pede os valores de novo. O campo de código continua pronto para bipar. Ao fechar o app, os valores também são esquecidos.
 
 **Datas** (`{{data}}`, `{{data+30}}`…) usam o dia de hoje, sem perguntar.
 
