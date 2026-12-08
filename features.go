@@ -10,11 +10,13 @@ import (
 	_ "image/png"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/bridge"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/designer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/files"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
@@ -153,17 +155,42 @@ func (a *App) printFromWatch(path string) (string, error) {
 	adj := a.settings.Adjust()
 	pdfPrinter := a.settings.WatchPDFPrinter
 	a.mu.Unlock()
+	// Arquivo que caiu na pasta sem ninguém olhar: sem comandos que mudam a impressora
+	// para sempre, e sem ^PQ que esvazie o rolo. Tudo é conferido antes de imprimir.
+	type job struct {
+		name  string
+		data  []byte
+		items int
+	}
+	var jobs []job
+	var removed []string
 	total := 0
 	for _, l := range loaded {
-		doc := zpl.Parse(l.Text)
+		g := zpl.Guard([]byte(l.Text))
+		removed = append(removed, g.Removed...)
+		doc := zpl.Parse(string(g.Data))
 		items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Separator: sep, Adjust: adj})
-		data := zpl.Join(doc.Preamble, items, adj, 1)
-		if err := a.send("Pasta: "+l.Name, []byte(data), len(items), 1); err != nil {
+		if len(items) == 0 {
+			continue
+		}
+		total += rawLabelCount(items)
+		if total > bridge.MaxLabels {
+			return "", fmt.Errorf("o arquivo faria sair mais de %d etiquetas (contando o ^PQ): nada foi impresso; abra e imprima pelo app se for isso mesmo", bridge.MaxLabels)
+		}
+		jobs = append(jobs, job{"Pasta: " + l.Name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items)})
+	}
+	if len(jobs) == 0 {
+		return "", errors.New("nenhuma etiqueta no arquivo")
+	}
+	for _, j := range jobs {
+		if err := a.send(j.name, j.data, j.items, 1); err != nil {
 			return "", err
 		}
-		total += len(items)
 	}
 	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter())
+	if len(removed) > 0 {
+		msg += " · comandos de configuração da impressora ignorados: " + strings.Join(slices.Compact(slices.Sorted(slices.Values(removed))), ", ")
+	}
 	// PDFs que vêm junto no .zip (lista de separação, DANFE): na impressora escolhida, ou ignorados.
 	pdfs := files.ZipPDFs(path)
 	switch {
