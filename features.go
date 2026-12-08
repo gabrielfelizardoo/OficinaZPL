@@ -1,16 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
+	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -45,11 +45,39 @@ func (a *App) watchStatus() WatchStatus {
 
 func (a *App) GetWatchStatus() WatchStatus { return a.watchStatus() }
 
+// watchChoice guarda a última pasta escolhida na janela do sistema (ChooseWatchDir).
+// SetWatch e WatchPending só aceitam essa pasta ou a que já está configurada: um pedido
+// vindo da interface não consegue apontar a pasta monitorada para outro lugar do computador.
+var watchChoice struct {
+	sync.Mutex
+	dir string
+}
+
+func samePath(a, b string) bool {
+	return a != "" && b != "" && filepath.Clean(a) == filepath.Clean(b)
+}
+
+// watchDirAllowed diz se dir é a pasta configurada ou a última escolhida na janela.
+func (a *App) watchDirAllowed(dir string) bool {
+	a.mu.Lock()
+	configured := a.settings.WatchDir
+	a.mu.Unlock()
+	watchChoice.Lock()
+	chosen := watchChoice.dir
+	watchChoice.Unlock()
+	return samePath(dir, configured) || samePath(dir, chosen)
+}
+
 // ChooseWatchDir abre a janela para escolher a pasta.
 func (a *App) ChooseWatchDir() string {
 	dir, err := wruntime.OpenDirectoryDialog(a.ctx, wruntime.OpenDialogOptions{Title: "Escolha a pasta a monitorar", CanCreateDirectories: true})
 	if err != nil {
 		return ""
+	}
+	if dir != "" {
+		watchChoice.Lock()
+		watchChoice.dir = dir
+		watchChoice.Unlock()
 	}
 	return dir
 }
@@ -71,15 +99,28 @@ func (a *App) SetWatchPDFPrinter(queue string) Result {
 }
 
 // WatchPending diz quantos arquivos de etiqueta já estão na pasta (seriam impressos ao ligar).
-func (a *App) WatchPending(dir string) int { return len(watch.Pending(dir)) }
+func (a *App) WatchPending(dir string) int {
+	if !a.watchDirAllowed(dir) {
+		return 0
+	}
+	return len(watch.Pending(dir))
+}
 
 // SetWatch liga ou desliga a pasta monitorada. existing diz o que fazer com os arquivos que já
 // estão lá: "imprimir" (o padrão) ou "ignorar" (vão para a subpasta "ignorados", sem imprimir).
+// Só aceita a pasta configurada ou a última escolhida em ChooseWatchDir; ao desligar com
+// outra pasta, a configurada continua a mesma.
 func (a *App) SetWatch(enabled bool, dir, existing string) Result {
+	allowed := a.watchDirAllowed(dir)
+	if enabled && !allowed {
+		return fail("escolha a pasta a monitorar no botão \"Escolher…\"")
+	}
 	a.stopWatch()
 	a.mu.Lock()
 	a.settings.WatchEnabled = enabled
-	a.settings.WatchDir = dir
+	if allowed {
+		a.settings.WatchDir = dir
+	}
 	st := a.settings
 	a.mu.Unlock()
 	_ = a.store.SaveSettings(st)
@@ -139,6 +180,21 @@ func (a *App) stopWatch() {
 	w.Stop()
 }
 
+// zipPDFsFor lê os PDFs que vêm junto no .zip (lista de separação, DANFE) e diz quantos são.
+// Quando vão para a impressora (pdfPrinter != ""), são conferidos antes de imprimir qualquer
+// coisa: se algum não puder ir (grande demais, páginas demais), nada sai e o arquivo vai
+// para com-erro com o motivo.
+func zipPDFsFor(path, pdfPrinter string) ([]files.PDFFile, int, error) {
+	pdfs, skipped, err := files.ZipPDFs(path)
+	if err != nil {
+		return nil, 0, err
+	}
+	if pdfPrinter != "" && len(skipped) > 0 {
+		return nil, 0, fmt.Errorf("nada foi impresso: PDF do .zip que não pode ir para a impressora: %s", strings.Join(skipped, "; "))
+	}
+	return pdfs, len(pdfs) + len(skipped), nil
+}
+
 // printFromWatch imprime um arquivo que chegou na pasta, com os ajustes e separadores escolhidos.
 func (a *App) printFromWatch(path string) (string, error) {
 	loaded, skipped := files.Load(path)
@@ -153,6 +209,10 @@ func (a *App) printFromWatch(path string) (string, error) {
 	adj := a.settings.Adjust()
 	pdfPrinter := a.settings.WatchPDFPrinter
 	a.mu.Unlock()
+	pdfs, nPDF, err := zipPDFsFor(path, pdfPrinter)
+	if err != nil {
+		return "", err
+	}
 	total := 0
 	for _, l := range loaded {
 		doc := zpl.Parse(l.Text)
@@ -164,12 +224,10 @@ func (a *App) printFromWatch(path string) (string, error) {
 		total += len(items)
 	}
 	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter())
-	// PDFs que vêm junto no .zip (lista de separação, DANFE): na impressora escolhida, ou ignorados.
-	pdfs := files.ZipPDFs(path)
 	switch {
-	case len(pdfs) == 0:
+	case nPDF == 0:
 	case pdfPrinter == "":
-		msg += fmt.Sprintf(" · %d PDF(s) do .zip ignorado(s) (escolha uma impressora para eles)", len(pdfs))
+		msg += fmt.Sprintf(" · %d PDF(s) do .zip ignorado(s) (escolha uma impressora para eles)", nPDF)
 	default:
 		for _, p := range pdfs {
 			if err := printer.PrintPDF(pdfPrinter, "Pasta: "+p.Name, p.Data); err != nil {
@@ -296,16 +354,29 @@ func (a *App) ReadPDF(path string) (string, error) {
 	if !strings.EqualFold(filepath.Ext(path), ".pdf") {
 		return "", errors.New("não é um arquivo PDF")
 	}
+	const maxPDF = 60 << 20
 	st, err := os.Stat(path)
 	if err != nil {
 		return "", errors.New("não consegui abrir o PDF")
 	}
-	if st.Size() > 60<<20 {
+	if !st.Mode().IsRegular() {
+		return "", errors.New("não é um arquivo comum")
+	}
+	if st.Size() > maxPDF {
 		return "", errors.New("PDF grande demais (máx. 60 MB)")
 	}
-	data, err := os.ReadFile(path)
+	f, err := os.Open(path)
+	if err != nil {
+		return "", errors.New("não consegui abrir o PDF")
+	}
+	defer f.Close()
+	// O arquivo pode ter crescido depois da conferência: lê no máximo o limite.
+	data, err := io.ReadAll(io.LimitReader(f, maxPDF+1))
 	if err != nil {
 		return "", errors.New("não consegui ler o PDF")
+	}
+	if len(data) > maxPDF {
+		return "", errors.New("PDF grande demais (máx. 60 MB)")
 	}
 	return base64.StdEncoding.EncodeToString(data), nil
 }
@@ -328,20 +399,32 @@ func decodeDataURL(s string) (image.Image, error) {
 	if err != nil {
 		return nil, errors.New("imagem inválida")
 	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	img, err := graphic.DecodeImage(raw) // confere as medidas antes de abrir
+	if errors.Is(err, graphic.ErrImageTooBig) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, errors.New("formato de imagem não suportado (use PNG ou JPG)")
 	}
 	return img, nil
 }
 
+// maxImageLabels limita os recortes de uma vez (um PDF de etiquetas raramente passa de centenas de páginas).
+const maxImageLabels = 2000
+
 // AddImageLabels transforma recortes de PDF (ou imagens) em etiquetas ZPL e abre como um arquivo.
 func (a *App) AddImageLabels(req ImageLabelsRequest) Result {
 	if len(req.Images) == 0 {
 		return fail("nenhuma etiqueta encontrada no PDF")
 	}
-	if req.WidthMM < 10 || req.HeightMM < 10 {
+	// O tamanho vira a imagem de cada etiqueta (8 pontos por mm): até 1 m de lado, como no desenho.
+	const maxMM = render.MaxCanvasSide / 8
+	if !(req.WidthMM >= 10 && req.HeightMM >= 10 && req.WidthMM <= maxMM && req.HeightMM <= maxMM) ||
+		math.IsInf(req.WidthMM, 0) || math.IsInf(req.HeightMM, 0) {
 		return fail("tamanho de etiqueta inválido")
+	}
+	if len(req.Images) > maxImageLabels {
+		return fail("etiquetas demais de uma vez (máx. %d)", maxImageLabels)
 	}
 	var b strings.Builder
 	for i, d := range req.Images {
