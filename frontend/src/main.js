@@ -392,23 +392,23 @@ function renderFiles() {
       n++;
       const sel = selected.get(f.id)?.has(l.index);
       const title = l.isSeparator ? 'Separador' : (l.sku ? 'SKU ' + l.sku : l.title);
-      return `<div class="card${sel ? ' selected' : ''}" data-file="${f.id}" data-index="${l.index}" data-n="${n}" title="${esc(l.title)}"
+      return `<div class="card${sel ? ' selected' : ''}" data-file="${esc(f.id)}" data-index="${esc(l.index)}" data-n="${esc(n)}" title="${esc(l.title)}"
         role="checkbox" tabindex="0" aria-checked="${sel ? 'true' : 'false'}" aria-label="Etiqueta ${n}: ${esc(title)}">
         <div class="check" aria-hidden="true">${sel ? '✓' : ''}</div>
-        <div class="thumb" data-file="${f.id}" data-index="${l.index}"><span class="loading">carregando…</span></div>
+        <div class="thumb" data-file="${esc(f.id)}" data-index="${esc(l.index)}"><span class="loading">carregando…</span></div>
         <div class="meta"><span class="num">${n}</span><span class="title">${esc(title)}</span></div>
         <div class="stripe" style="background:${groupColor(l.group)}"></div>
       </div>`;
     }).join('');
-    return `<section class="file" data-file="${f.id}">
+    return `<section class="file" data-file="${esc(f.id)}">
       <div class="file-head">
         <span class="file-name" title="${esc(f.name)}">${esc(f.name)}</span>
         <span class="file-stats">${stats}</span>
         ${seps ? `<span class="badge">${seps} separador(es)</span>` : ''}
         ${!f.hasSize && settings.preset === 'auto' ? '<span class="badge warn" title="Escolha o tamanho do rolo no painel ao lado">sem tamanho no arquivo</span>' : ''}
         <span class="grow"></span>
-        <button data-act="save" data-file="${f.id}">Salvar na biblioteca…</button>
-        <button data-act="remove" data-file="${f.id}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">${icon('fechar')}</button>
+        <button data-act="save" data-file="${esc(f.id)}">Salvar na biblioteca…</button>
+        <button data-act="remove" data-file="${esc(f.id)}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">${icon('fechar')}</button>
       </div>
       <div class="grid">${cards || '<div class="empty">Sem etiquetas</div>'}</div>
     </section>`;
@@ -641,8 +641,8 @@ let libThumbs = null;
 let libMore = null;
 
 const libCard = (it) => `
-    <div class="card lib-card" data-id="${it.id}">
-      <div class="thumb" data-lib="${it.id}"><span class="loading">carregando…</span></div>
+    <div class="card lib-card" data-id="${esc(it.id)}">
+      <div class="thumb" data-lib="${esc(it.id)}"><span class="loading">carregando…</span></div>
       <div class="name-row">
         <div class="name">${esc(it.name)}</div>
         <div class="card-tools">
@@ -789,7 +789,7 @@ async function openEditor(it) {
     const twin = f.twin >= 0 ? ' ed-twin' : '';
     if (f.editable) {
       const lines = Math.max(1, Math.min(6, (f.text || '').split('\n').length));
-      return `<label class="ed-row${twin}">Texto ${n}<textarea class="ed-field" data-i="${f.index}" rows="${lines}" placeholder="(vazio)"></textarea></label>`;
+      return `<label class="ed-row${twin}">Texto ${n}<textarea class="ed-field" data-i="${esc(f.index)}" rows="${esc(lines)}" placeholder="(vazio)"></textarea></label>`;
     }
     return `<div class="locked ed-row${twin}" title="${esc(f.note)}"><span class="lock">${icon('travado')} ${esc(lockLabel[f.kind] || 'Travado')}</span><code>${esc(f.text)}</code></div>`;
   };
@@ -830,7 +830,7 @@ async function openEditor(it) {
     input.value = f.text;
   });
   const sync = () => !!box.querySelector('#ed-sync')?.checked;
-  const fieldInput = (index) => box.querySelector(`.ed-field[data-i="${index}"]`);
+  const fieldInput = (index) => box.querySelector(`.ed-field[data-i="${CSS.escape(String(index))}"]`);
   const values = () => {
     const out = Object.fromEntries([...box.querySelectorAll('.ed-field')].map((i) => [i.dataset.i, i.value]));
     if (sync()) fields.filter((f) => f.twin >= 0 && f.editable).forEach((f) => { out[f.index] = fieldInput(f.twin)?.value ?? out[f.index]; });
@@ -946,7 +946,7 @@ function askQueueValues(okLabel) {
     const box = openModal(`
       <div class="modal-head"><h2>Valores das variáveis</h2><p>Algumas etiquetas da fila mudam a cada impressão.</p></div>
       <div class="modal-body form">
-        ${need.map(({ q, it }) => `<fieldset class="qv" data-id="${it.id}"><legend>${esc(it.name)} · ${q.quantity} un.</legend>
+        ${need.map(({ q, it }) => `<fieldset class="qv" data-id="${esc(it.id)}"><legend>${esc(it.name)} · ${q.quantity} un.</legend>
           ${it.vars.custom.map((v) => `<label>{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
           ${it.vars.usesSeq ? `<div class="row2"><label>Número inicial<input type="number" min="0" data-k="seqStart" value="${(it.lastSeq || 0) + 1}"></label>
             <label>Dígitos<input type="number" min="0" max="12" data-k="seqDigits" value="3"></label></div>
@@ -955,14 +955,14 @@ function askQueueValues(okLabel) {
       </div>
       <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small', () => resolve(false));
     need.forEach(({ q }) => {
-      const fs = box.querySelector(`fieldset[data-id="${q.id}"]`);
+      const fs = box.querySelector(`fieldset[data-id="${CSS.escape(q.id)}"]`);
       fs.querySelectorAll('[data-var]').forEach((i) => { i.value = (q.vars || {})[i.dataset.var] || ''; });
     });
     box.querySelector('[data-a=c]').onclick = () => { resolve(false); closeModal(); };
     box.querySelector('[data-a=ok]').onclick = () => {
       let missing = [];
       need.forEach(({ q, it }) => {
-        const fs = box.querySelector(`fieldset[data-id="${q.id}"]`);
+        const fs = box.querySelector(`fieldset[data-id="${CSS.escape(q.id)}"]`);
         q.vars = {};
         fs.querySelectorAll('[data-var]').forEach((i) => {
           q.vars[i.dataset.var] = i.value;
@@ -1009,11 +1009,11 @@ async function loadHistory() {
   $('#history').innerHTML = list.map((h) => {
     const head = h.day !== day ? `<div class="hist-day">${esc((day = h.day))}</div>` : '';
     const how = [h.speed ? `${h.speed} pol/s` : '', h.darkness ? `densidade ${h.darkness}` : ''].filter(Boolean).join(' · ');
-    return `${head}<div class="hist-row" data-row="${h.id}" title="Clique para reimprimir, com ou sem mudanças">
+    return `${head}<div class="hist-row" data-row="${esc(h.id)}" title="Clique para reimprimir, com ou sem mudanças">
       <span class="time">${esc(h.time)}</span>
       <span class="name">${esc(h.name)}</span>
       <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · ${esc(h.printer)}${how ? ' · ' + esc(how) : ''}</span>
-      <button data-id="${h.id}">Reimprimir…</button></div>`;
+      <button data-id="${esc(h.id)}">Reimprimir…</button></div>`;
   }).join('');
 }
 // Reimprimir: mostra como saiu e deixa trocar velocidade, densidade e separador.

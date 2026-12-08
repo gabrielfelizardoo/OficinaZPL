@@ -137,7 +137,7 @@ export function initDesigner(h) {
     ov.innerHTML = boxes.map((b, i) => {
       const e = design.elements.find((x) => x.id === b.id);
       if (!e) return '';
-      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}${extra.has(b.id) ? ' also' : ''}" data-id="${b.id}"
+      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}${extra.has(b.id) ? ' also' : ''}" data-id="${esc(b.id)}"
         style="left:${b.x * scale - 2}px;top:${b.y * scale - 2}px;width:${b.w * scale + 4}px;height:${b.h * scale + 4}px">
         <span class="dz-tag">${i + 1}</span></div>`;
     }).join('');
@@ -176,7 +176,7 @@ export function initDesigner(h) {
       ox: b.x - e.x, oy: b.y - e.y, bw: b.w, bh: b.h };
     box.setPointerCapture(ev.pointerId);
     drawOverlay();
-    drag.el = document.querySelector(`.dz-box[data-id="${e.id}"]`);
+    drag.el = document.querySelector(`.dz-box[data-id="${CSS.escape(e.id)}"]`);
     drag.el.setPointerCapture(ev.pointerId);
     renderProps();
   });
@@ -455,7 +455,7 @@ export function initDesigner(h) {
       return t && ['texto', 'codigo', 'qr'].includes(e.type) ? `${TYPE_NAMES[e.type]}: ${t.length > 22 ? t.slice(0, 21) + '…' : t}` : TYPE_NAMES[e.type];
     };
     return `<ol class="dz-layers">${design.elements.map((e, i) =>
-      `<li><button type="button" data-pick="${e.id}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
+      `<li><button type="button" data-pick="${esc(e.id)}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
   }
 
   // Lê a imagem escolhida e reduz para no máximo 1000 px (o desenho fica leve).

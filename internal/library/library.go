@@ -51,6 +51,8 @@ func keyFor(it Item) string {
 
 func fromDesign(it *Item, d designer.Design) {
 	dc := d
+	dc.Elements = append([]designer.Element(nil), d.Elements...)
+	dc.CleanIDs()
 	it.Design = &dc
 	it.Raw, _ = designer.Generate(d, designer.Sample(d, designer.Values{}))
 	it.WidthMM, it.HeightMM = d.WidthMM, d.HeightMM
@@ -184,7 +186,23 @@ func parse(data []byte) ([]Item, error) {
 	if f.App != "OficinaZPL" {
 		return nil, errors.New("arquivo não é da OficinaZPL")
 	}
+	cleanIDs(f.Items)
 	return f.Items, nil
+}
+
+// cleanIDs garante que os IDs vindos do disco ou de uma cópia sejam seguros para a janela
+// do app (só letras, números, "_" e "-") e não se repitam. Os inválidos ganham ID novo.
+func cleanIDs(items []Item) {
+	seen := make(map[string]bool, len(items))
+	for i := range items {
+		if !designer.ValidID(items[i].ID) || seen[items[i].ID] {
+			items[i].ID = newID()
+		}
+		seen[items[i].ID] = true
+		if items[i].Design != nil {
+			items[i].Design.CleanIDs()
+		}
+	}
 }
 
 // SetOnSave registra quem deve saber que a biblioteca foi gravada (as cópias de segurança).
