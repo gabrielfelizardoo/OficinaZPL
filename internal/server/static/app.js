@@ -102,6 +102,7 @@
       inp.type = "text";
       inp.id = id;
       inp.dataset.var = name;
+      inp.maxLength = 256; // o servidor recusa valores maiores
       inp.autocomplete = "off";
       vars.appendChild(lab);
       vars.appendChild(inp);
@@ -110,6 +111,9 @@
     $("seq").hidden = !it.usesSeq;
     if (it.usesSeq) {
       $("seq-start").value = String((it.lastSeq || 0) + 1);
+      // Guarda o número sugerido: se a pessoa não mexer, quem decide é o computador,
+      // na hora de imprimir (outro aparelho pode ter impresso nesse meio-tempo).
+      $("seq-start").dataset.suggested = $("seq-start").value;
       $("seq-digits").value = "3";
     }
     $("sheet").hidden = false;
@@ -145,7 +149,9 @@
       req.vars[inp.dataset.var] = inp.value;
     });
     if (current.usesSeq) {
-      req.seqStart = parseInt($("seq-start").value, 10) || 0;
+      var start = $("seq-start");
+      // 0 = continuar de onde parou (decidido no computador, sem repetir números).
+      req.seqStart = start.value === start.dataset.suggested ? 0 : (parseInt(start.value, 10) || 0);
       req.seqDigits = parseInt($("seq-digits").value, 10) || 0;
     }
     var usedSeq = !!current.usesSeq;

@@ -9,13 +9,16 @@ import (
 	"html/template"
 	"io"
 	"math"
+	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"path"
 	"strconv"
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed static/index.html static/login.html static/app.js static/style.css
@@ -49,18 +52,32 @@ func (s *Server) routes() http.Handler {
 	return s.secure(mux)
 }
 
-// secure aplica cabeçalhos de segurança, limite de corpo e verificação de origem.
+// secure aplica cabeçalhos de segurança, conferência do Host, limite de corpo e
+// verificação de origem.
 func (s *Server) secure(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Content-Security-Policy", csp)
 		h.Set("X-Frame-Options", "DENY")
-		h.Set("Referrer-Policy", "no-referrer")
+		// "same-origin" (e não "no-referrer"): com "no-referrer" o navegador manda
+		// Origin: null no formulário do PIN, e o login seria recusado logo abaixo.
+		h.Set("Referrer-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Cache-Control", "no-store")
+		// Só atende quem chegou pelo IP (ou por "localhost"): um site com nome de
+		// domínio apontado para este computador não vira "mesma origem" da página.
+		if !allowedHost(r.Host) {
+			http.Error(w, "Endereço não reconhecido. Abra a página pelo endereço com números (IP) "+
+				"mostrado no computador da impressora, por exemplo http://192.168.0.10:8787", http.StatusMisdirectedRequest)
+			return
+		}
 		if r.Body != nil {
-			r.Body = http.MaxBytesReader(w, r.Body, maxBodyBytes)
+			limit := int64(maxJSONBytes)
+			if r.URL.Path == "/api/upload" {
+				limit = maxUploadBytes + uploadSlack
+			}
+			r.Body = http.MaxBytesReader(w, r.Body, limit)
 		}
 		// Contra CSRF: requisições que alteram estado precisam vir da própria página.
 		if r.Method != http.MethodGet && r.Method != http.MethodHead && !sameOrigin(r) {
@@ -71,9 +88,28 @@ func (s *Server) secure(next http.Handler) http.Handler {
 	})
 }
 
+// allowedHost aceita no cabeçalho Host só um IP (v4 ou v6, com ou sem porta)
+// ou "localhost". Nomes de domínio são recusados.
+func allowedHost(host string) bool {
+	if host == "" {
+		return false
+	}
+	name := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		name = h
+	} else if strings.HasPrefix(host, "[") && strings.HasSuffix(host, "]") {
+		name = host[1 : len(host)-1]
+	}
+	if strings.EqualFold(name, "localhost") {
+		return true
+	}
+	_, err := netip.ParseAddr(name)
+	return err == nil
+}
+
 func sameOrigin(r *http.Request) bool {
-	// Navegadores enviam Origin em POSTs entre sites; sem Origin (clientes
-	// não-navegador), recorremos ao Referer, se houver.
+	// Navegadores enviam Origin em POSTs; sem Origin (clientes não-navegador),
+	// recorremos ao Referer, se houver. "null" (origem opaca) é recusado.
 	src := r.Header.Get("Origin")
 	if src == "" {
 		src = r.Header.Get("Referer")
@@ -137,21 +173,22 @@ func (s *Server) renderLogin(w http.ResponseWriter, status int, msg string) {
 }
 
 func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
-	if !s.pinEnabled() {
-		http.Redirect(w, r, "/", http.StatusSeeOther)
-		return
-	}
 	if err := r.ParseForm(); err != nil {
 		s.renderLogin(w, http.StatusBadRequest, "Requisição inválida.")
 		return
 	}
-	res, token, wait := s.checkLogin(clientIP(r), strings.TrimSpace(r.PostForm.Get("pin")))
+	pin := strings.ReplaceAll(strings.TrimSpace(r.PostForm.Get("pin")), " ", "")
+	res, token, wait := s.checkLogin(clientIP(r), pin)
 	switch res {
-	case loginBlocked:
+	case loginBlocked, loginPaused:
 		secs := int(math.Ceil(wait.Seconds()))
 		w.Header().Set("Retry-After", strconv.Itoa(secs))
-		s.renderLogin(w, http.StatusTooManyRequests,
-			fmt.Sprintf("Muitas tentativas erradas. Aguarde %d segundos e tente de novo.", secs))
+		msg := "Muitas tentativas erradas. Aguarde " + waitText(wait) + " e tente de novo."
+		if res == loginPaused {
+			msg = "Muitas tentativas erradas na rede. A entrada com PIN está pausada por " + waitText(wait) +
+				" para todos os aparelhos. Quem já entrou continua usando."
+		}
+		s.renderLogin(w, http.StatusTooManyRequests, msg)
 	case loginWrong:
 		s.renderLogin(w, http.StatusUnauthorized, "PIN incorreto.")
 	default:
@@ -164,6 +201,19 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 			SameSite: http.SameSiteStrictMode,
 		})
 		http.Redirect(w, r, "/", http.StatusSeeOther)
+	}
+}
+
+// waitText escreve uma espera em segundos ou minutos, como a pessoa lê.
+func waitText(d time.Duration) string {
+	secs := int(math.Ceil(d.Seconds()))
+	switch {
+	case secs <= 1:
+		return "1 segundo"
+	case secs < 120:
+		return fmt.Sprintf("%d segundos", secs)
+	default:
+		return fmt.Sprintf("%d minutos", (secs+59)/60)
 	}
 }
 
@@ -200,7 +250,7 @@ func (s *Server) handleStatic(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleInfo(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"printer": s.backend.PrinterName(),
-		"pin":     s.pinEnabled(),
+		"pin":     s.HasPIN(),
 	})
 }
 
@@ -308,8 +358,19 @@ func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, result{false, msg})
 		return
 	}
+	release, ok := s.acquirePrint(r.Context())
+	if !ok {
+		writeBusy(w)
+		return
+	}
+	defer release()
+	if !s.takeLabels(req.Quantity) {
+		s.writeLabelLimit(w, req.Quantity)
+		return
+	}
 	msg, err := s.backend.Print(req)
 	if err != nil {
+		s.returnLabels(req.Quantity)
 		writeJSON(w, http.StatusUnprocessableEntity, result{false, "Não foi possível imprimir: " + err.Error()})
 		return
 	}
@@ -325,52 +386,137 @@ func validatePrint(req *PrintRequest) string {
 		return fmt.Sprintf("A quantidade deve ser de 1 a %d.", maxQuantity)
 	case req.SeqStart < 0:
 		return "O número inicial não pode ser negativo."
+	case req.SeqStart > MaxSeq-(req.Quantity-1):
+		return fmt.Sprintf("A numeração passaria de %d dígitos. Use um número inicial menor.", maxSeqDigits)
 	case req.SeqDigits < 0 || req.SeqDigits > maxSeqDigits:
 		return fmt.Sprintf("Os dígitos devem ser de 0 a %d.", maxSeqDigits)
-	case len(req.Vars) > 200:
+	case len(req.Vars) > maxVars:
 		return "Variáveis demais."
 	}
+	work := 0
+	for name, v := range req.Vars {
+		if len(name) > maxVarName {
+			return "Nome de variável grande demais."
+		}
+		if utf8.RuneCountInString(v) > maxVarValue {
+			return fmt.Sprintf("O valor de “%s” passa de %d caracteres.", name, maxVarValue)
+		}
+		work += len(v)
+	}
+	if work*req.Quantity > maxVarWork {
+		return "Os textos digitados são grandes demais para essa quantidade. Diminua a quantidade ou encurte os textos."
+	}
 	return ""
+}
+
+// writeBusy responde que outro pedido está imprimindo agora.
+func writeBusy(w http.ResponseWriter) {
+	w.Header().Set("Retry-After", "5")
+	writeJSON(w, http.StatusServiceUnavailable, result{false,
+		"A impressora está ocupada com outro pedido da rede. Tente de novo em alguns segundos."})
+}
+
+// writeLabelLimit responde que n etiquetas não cabem no limite por minuto agora.
+func (s *Server) writeLabelLimit(w http.ResponseWriter, n int) {
+	if n > labelBurst {
+		writeJSON(w, http.StatusRequestEntityTooLarge, result{false,
+			fmt.Sprintf("Pela rede saem no máximo %d etiquetas por pedido; este pede %d.", labelBurst, n)})
+		return
+	}
+	wait := s.labelWait(n)
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+	writeJSON(w, http.StatusTooManyRequests, result{false, fmt.Sprintf(
+		"Muitas etiquetas em pouco tempo pela rede (o limite é %d por minuto). Aguarde %s e tente de novo.",
+		labelsPerMinute, waitText(wait))})
 }
 
 var allowedUploadExt = map[string]bool{".zpl": true, ".txt": true, ".prn": true}
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseMultipartForm(maxBodyBytes); err != nil {
-		var mbe *http.MaxBytesError
-		if errors.As(err, &mbe) {
-			writeJSON(w, http.StatusRequestEntityTooLarge, result{false, "Arquivo grande demais (máximo 20 MB)."})
+	// A vez de imprimir vem antes de ler o arquivo: assim só um envio por vez
+	// fica na memória.
+	release, ok := s.acquirePrint(r.Context())
+	if !ok {
+		writeBusy(w)
+		return
+	}
+	defer release()
+	name, data, status, msg := readUpload(r)
+	if msg != "" {
+		writeJSON(w, status, result{false, msg})
+		return
+	}
+	budget := s.labelBudget()
+	if n := countXA(data); n > budget {
+		s.writeLabelLimit(w, n)
+		return
+	}
+	msg, labels, err := s.backend.PrintRaw(name, data, budget)
+	if err != nil {
+		var lim *LabelLimitError
+		if errors.As(err, &lim) {
+			s.writeLabelLimit(w, lim.Labels)
 			return
 		}
-		writeJSON(w, http.StatusBadRequest, result{false, "Envio inválido."})
-		return
-	}
-	defer func() { _ = r.MultipartForm.RemoveAll() }()
-	f, hdr, err := r.FormFile("file")
-	if err != nil {
-		writeJSON(w, http.StatusBadRequest, result{false, "Escolha um arquivo para enviar."})
-		return
-	}
-	defer f.Close()
-
-	name := path.Base(strings.ReplaceAll(hdr.Filename, "\\", "/"))
-	if !allowedUploadExt[strings.ToLower(path.Ext(name))] {
-		writeJSON(w, http.StatusBadRequest, result{false, "Só são aceitos arquivos .zpl, .txt ou .prn."})
-		return
-	}
-	data, err := io.ReadAll(io.LimitReader(f, maxBodyBytes+1))
-	if err != nil || len(data) > maxBodyBytes {
-		writeJSON(w, http.StatusBadRequest, result{false, "Não foi possível ler o arquivo."})
-		return
-	}
-	if !bytes.Contains(bytes.ToUpper(data), []byte("^XA")) {
-		writeJSON(w, http.StatusBadRequest, result{false, "O arquivo não parece ser ZPL (falta ^XA)."})
-		return
-	}
-	msg, err := s.backend.PrintRaw(name, data)
-	if err != nil {
 		writeJSON(w, http.StatusUnprocessableEntity, result{false, "Não foi possível imprimir: " + err.Error()})
 		return
 	}
+	s.spendLabels(labels)
 	writeJSON(w, http.StatusOK, result{true, msg})
+}
+
+// readUpload lê o campo "file" do envio multipart direto para a memória (sem
+// arquivos temporários), respeitando maxUploadBytes. msg vazio = deu certo.
+func readUpload(r *http.Request) (name string, data []byte, status int, msg string) {
+	tooBig := fmt.Sprintf("Arquivo grande demais (máximo %d MB).", maxUploadBytes>>20)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		return "", nil, http.StatusBadRequest, "Envio inválido."
+	}
+	for {
+		part, err := mr.NextPart()
+		if err == io.EOF {
+			return "", nil, http.StatusBadRequest, "Escolha um arquivo para enviar."
+		}
+		if err != nil {
+			var mbe *http.MaxBytesError
+			if errors.As(err, &mbe) {
+				return "", nil, http.StatusRequestEntityTooLarge, tooBig
+			}
+			return "", nil, http.StatusBadRequest, "Envio inválido."
+		}
+		if part.FormName() != "file" {
+			continue
+		}
+		name = path.Base(strings.ReplaceAll(part.FileName(), "\\", "/"))
+		if !allowedUploadExt[strings.ToLower(path.Ext(name))] {
+			return "", nil, http.StatusBadRequest, "Só são aceitos arquivos .zpl, .txt ou .prn."
+		}
+		data, err = io.ReadAll(io.LimitReader(part, maxUploadBytes+1))
+		if err != nil {
+			var mbe *http.MaxBytesError
+			if errors.As(err, &mbe) {
+				return "", nil, http.StatusRequestEntityTooLarge, tooBig
+			}
+			return "", nil, http.StatusBadRequest, "Não foi possível ler o arquivo."
+		}
+		if len(data) > maxUploadBytes {
+			return "", nil, http.StatusRequestEntityTooLarge, tooBig
+		}
+		if countXA(data) == 0 {
+			return "", nil, http.StatusBadRequest, "O arquivo não parece ser ZPL (falta ^XA)."
+		}
+		return name, data, 0, ""
+	}
+}
+
+// countXA conta os ^XA (início de etiqueta), sem diferenciar maiúsculas.
+func countXA(b []byte) int {
+	n := 0
+	for i := 0; i+2 < len(b); i++ {
+		if b[i] == '^' && b[i+1]|0x20 == 'x' && b[i+2]|0x20 == 'a' {
+			n++
+		}
+	}
+	return n
 }

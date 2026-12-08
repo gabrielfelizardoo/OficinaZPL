@@ -12,9 +12,9 @@
 </header>
 <main class="login">
   <form method="post" action="/login" class="card-box">
-    <label for="pin">Digite o PIN mostrado no computador da impressora</label>
+    <label for="pin">Digite o PIN mostrado no computador da impressora (Configurações › Servidor na rede local)</label>
     <input id="pin" name="pin" type="password" inputmode="numeric" pattern="[0-9]*"
-           minlength="4" maxlength="8" autocomplete="off" required autofocus>
+           minlength="6" maxlength="8" autocomplete="off" required autofocus>
     {{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
     <button type="submit" class="btn primary big">Entrar</button>
   </form>
