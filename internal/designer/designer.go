@@ -3,15 +3,14 @@
 package designer
 
 import (
-	"bytes"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg"
-	_ "image/png"
 	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -154,7 +153,8 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 		case "texto":
 			text, missing := v.Apply(e.Text)
 			missingProblems(missing)
-			h := clampInt(zpl.Dots(e.FontMM), 10, 1200)
+			// Letra maior que render.MaxFontDots (45 mm) não cabe na memória da pré-visualização.
+			h := clampInt(zpl.Dots(e.FontMM), 10, render.MaxFontDots)
 			if e.FontMM <= 0 {
 				h = 24
 			}
@@ -357,7 +357,10 @@ func decodeImage(s string) (image.Image, error) {
 	if err != nil {
 		return nil, fmt.Errorf("imagem inválida")
 	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	img, err := graphic.DecodeImage(raw)
+	if errors.Is(err, graphic.ErrImageTooBig) {
+		return nil, err
+	}
 	if err != nil {
 		return nil, fmt.Errorf("use uma imagem PNG ou JPG")
 	}
