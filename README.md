@@ -28,7 +28,7 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Imagem e logo no Criador**: PNG ou JPG convertidos em pontos para a térmica, com pontilhado opcional para fotos.
 - **Impressoras de rede**: impressão direta por IP (porta 9100), sem driver.
 - **Impressoras TSPL e EPL**: para térmicas que não falam ZPL, cada etiqueta é convertida em imagem e enviada na linguagem delas.
-- **Servidor na rede local**: celulares, tablets e outros PCs abrem um endereço (ou leem o QR code) e imprimem etiquetas da biblioteca, com PIN opcional.
+- **Servidor na rede local**: celulares, tablets e outros PCs abrem um endereço (ou leem o QR code) e imprimem etiquetas da biblioteca, com PIN criado pelo app.
 - **Português, inglês e espanhol.**
 - **Tamanhos e calibração**: cadastre os rolos que você usa (medidas de cada etiqueta, colunas e vãos) e acerte cada impressora uma vez, com etiqueta de teste em régua de 1 mm. O ajuste fica guardado por impressora e por rolo: trocar de impressora não desalinha as outras.
 - **Exportar PDF** em três formatos: uma por página no tamanho da etiqueta, uma por página em tamanho personalizado, ou várias por folha A4 com linhas de corte.
@@ -166,7 +166,7 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - Export PDF (one label per page, custom page size, or A4 sheets with cut lines), save adjusted ZPL, print history and reprint.
 - PDF to thermal: opens marketplace PDF labels, auto-detects labels on each sheet and converts them to 4x6 (or any size).
 - **Backups**: the library and preferences are copied automatically after each change and before risky actions, as a .zip package, optionally to a second folder (cloud drive or USB stick). Restore either only what is missing or everything back to a moment.
-- Spreadsheet batch printing (XLSX/CSV), barcode-scanner station mode, watched folder, network printers by IP, TSPL/EPL printers, images/logos in the designer, LAN print server for phones and tablets (optional PIN). UI in Portuguese, English and Spanish.
+- Spreadsheet batch printing (XLSX/CSV), barcode-scanner station mode, watched folder, network printers by IP, TSPL/EPL printers, images/logos in the designer, LAN print server for phones and tablets (PIN required). UI in Portuguese, English and Spanish.
 - Prints in RAW mode: CUPS on macOS/Linux, the Windows spooler on Windows. No driver conversion, so text and barcodes come out crisp.
 - Private by design: no account, no server, no telemetry.
 

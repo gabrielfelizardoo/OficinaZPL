@@ -44,7 +44,7 @@ Palavras que aparecem no app e nesta ajuda, em ordem alfabética.
 
 **Pasta monitorada:** Uma pasta do computador de onde o app imprime sozinho todo arquivo que chega. Veja [Pasta monitorada](Pasta-monitorada).
 
-**PIN:** Senha de 4 a 8 números para usar o app pelo celular. Veja [Imprimir pelo celular](Imprimir-pelo-celular).
+**PIN:** Senha de 6 números, criada pelo app, para usar o app pelo celular. Veja [Imprimir pelo celular](Imprimir-pelo-celular).
 
 **Porta 9100:** A porta que quase todas as impressoras de rede usam para receber etiquetas.
 

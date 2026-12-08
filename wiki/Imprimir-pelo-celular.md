@@ -7,9 +7,9 @@ Com o servidor na rede local, qualquer celular, tablet ou outro computador **da 
 ## Ligar o servidor
 
 1. Abra a aba **Configurações** e vá até **Servidor na rede local**.
-2. Se quiser, escolha um **PIN de acesso**, de 4 a 8 números. Recomendado: sem PIN, qualquer pessoa na rede pode imprimir.
-3. Marque **Ligar servidor**.
-4. Aparecem um **QR code** e os endereços para abrir no celular, como `http://192.168.0.10:8787`.
+2. Marque **Ligar servidor**.
+3. Aparecem um **QR code** e os endereços para abrir no celular, como `http://192.168.0.10:8787`.
+4. O app cria sozinho um **PIN de acesso** de 6 números. Clique em **Mostrar** para ver o PIN e passe para quem vai usar o celular.
 
 ![O servidor ligado, com o QR code e o endereço para abrir no celular](https://raw.githubusercontent.com/wiki/gabrielfelizardoo/OficinaZPL/imagens/servidor-na-rede.png)
 
@@ -21,7 +21,7 @@ A escolha fica guardada: ao abrir o app, o servidor volta a ligar sozinho.
 
 1. Conecte o celular no **mesmo Wi-Fi** do computador.
 2. Aponte a câmera para o QR code, ou digite o endereço no navegador.
-3. Se você escolheu um PIN, digite o PIN e toque em **Entrar**. O celular fica conectado por 12 horas.
+3. Digite o PIN e toque em **Entrar**. O celular fica conectado por 8 horas, enquanto estiver na mesma rede.
 
 <img src="https://raw.githubusercontent.com/wiki/gabrielfelizardoo/OficinaZPL/imagens/celular.png" width="300" alt="A página no celular, com a busca e a lista de etiquetas da biblioteca">
 
@@ -45,8 +45,9 @@ Para escolher só algumas etiquetas do arquivo, abra o arquivo no computador, pe
 
 ## Segurança
 
-- **Use PIN.** Sem PIN, qualquer aparelho na mesma rede pode imprimir.
-- Depois de 5 PINs errados, o app bloqueia novas tentativas por um tempo ("Muitas tentativas erradas. Aguarde … segundos").
+- **O PIN é obrigatório** e é criado pelo app. Se alguém que não devia souber o PIN, clique em **Criar outro**: todos os celulares vão pedir o PIN novo.
+- Depois de 5 PINs errados, o app bloqueia novas tentativas daquele aparelho por um tempo, que vai aumentando ("Muitas tentativas erradas. Aguarde …"). Com muitos erros vindos de vários aparelhos, a entrada fica pausada para todos por alguns minutos; quem já entrou continua imprimindo.
+- Sai um pedido de impressão por vez, até 2.000 etiquetas por minuto. Comandos que mudam a configuração da impressora (rede, senha, gravar configuração) não passam pelo celular.
 - A conexão **não é criptografada**. Use só na rede da loja ou de casa, nunca em Wi-Fi público.
 - O servidor é feito para a rede local. Não libere a porta dele no roteador para a internet.
 - Para desligar, desmarque **Ligar servidor**.
@@ -57,4 +58,4 @@ Para escolher só algumas etiquetas do arquivo, abra o arquivo no computador, pe
 - **Firewall.** Se você negou a permissão na primeira vez, libere a OficinaZPL no firewall do Windows (Painel de Controle → Firewall do Windows Defender → Permitir um aplicativo) ou do macOS (Ajustes do Sistema → Rede → Firewall).
 - **Endereço mudou.** O endereço usa o IP do computador, que pode mudar ao reiniciar o roteador. Abra a aba Configurações e use o endereço novo.
 - **Porta em uso.** Se outro programa usa a porta 8787, troque o número em **Porta** (por exemplo, 8788) e ligue de novo.
-- **"PIN incorreto"**: o PIN é o que está no campo **PIN de acesso** do computador.
+- **"PIN incorreto"**: o PIN é o que aparece em **PIN de acesso** no computador (clique em **Mostrar**).

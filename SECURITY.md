@@ -26,7 +26,7 @@ As partes da OficinaZPL que recebem pedidos de fora do app:
 
 - **Integração com sites**: a ponte em `127.0.0.1:9180`, que só aceita sites autorizados por quem está no computador.
 - **Modo Browser Print**: a resposta no lugar do Zebra Browser Print, com certificado só para `localhost`.
-- **Servidor na rede local** (impressão pelo celular e por outros PCs), com PIN opcional.
+- **Servidor na rede local** (impressão pelo celular e por outros PCs), protegido por PIN.
 - **Atualização automática**: o app só instala arquivos que batem com a assinatura e o SHA-256 publicados em cada versão.
 - **Leitura de arquivos**: ZPL, ZIP, PDF, planilhas e imagens abertos no app ou deixados na pasta monitorada.
 
