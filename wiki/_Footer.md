@@ -1,0 +1,1 @@
+[Central de ajuda](Home) · [Baixar a OficinaZPL](https://gabrielfelizardoo.github.io/OficinaZPL/) · [Relatar um problema](Relatar-um-problema) · Nunca anexe etiquetas reais: elas têm dados de clientes. As etiquetas mostradas nesta ajuda são fictícias.

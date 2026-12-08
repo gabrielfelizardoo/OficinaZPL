@@ -1,0 +1,60 @@
+name: Wiki
+
+# Publica a central de ajuda: copia a pasta "wiki/" deste repositório para a
+# wiki do GitHub (o repositório OficinaZPL.wiki). As páginas são editadas aqui,
+# na pasta wiki/, e passam por pull request como o resto do projeto.
+#
+# A wiki fica igual à pasta: o que for editado direto pela página da wiki é
+# substituído na próxima publicação.
+#
+# Antes da primeira vez, a wiki precisa existir: na aba Wiki do GitHub, crie
+# qualquer página (por exemplo, "Home" com uma linha). Depois disso, este
+# workflow cuida de tudo.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "wiki/**"
+      - ".github/workflows/wiki.yml"
+  workflow_dispatch: # permite publicar na mão em Actions > Wiki
+
+permissions:
+  contents: write
+
+concurrency:
+  group: wiki
+
+jobs:
+  publicar:
+    # Em forks a wiki é outra; não tenta publicar lá.
+    if: ${{ !github.event.repository.fork }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Baixar a wiki atual
+        env:
+          TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          if ! git clone --depth 1 "https://x-access-token:${TOKEN}@github.com/${REPO}.wiki.git" wiki-publicada; then
+            echo "::error::Não consegui abrir a wiki. Na aba Wiki do GitHub, crie a primeira página (qualquer texto) e rode este workflow de novo."
+            exit 1
+          fi
+
+      - name: Copiar as páginas
+        run: rsync -a --delete --exclude .git wiki/ wiki-publicada/
+
+      - name: Publicar
+        working-directory: wiki-publicada
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "A wiki já está igual à pasta wiki/."
+          else
+            git commit -m "Wiki atualizada a partir de ${GITHUB_SHA::7}"
+            git push
+          fi

@@ -6,6 +6,8 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 
 **Página do projeto e downloads:** https://gabrielfelizardoo.github.io/OficinaZPL/
 
+**Central de ajuda (passo a passo de cada tela):** https://github.com/gabrielfelizardoo/OficinaZPL/wiki
+
 > 🇺🇸 [English version below](#english)
 
 ## O que ela faz
@@ -148,6 +150,8 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 ## English
 
 **Project page and downloads:** https://gabrielfelizardoo.github.io/OficinaZPL/en/
+
+**Help center (in Portuguese):** https://github.com/gabrielfelizardoo/OficinaZPL/wiki
 
 **OficinaZPL** is a free, lightweight, offline desktop tool to **preview, organize and print ZPL labels** on thermal printers. It runs on Windows, macOS and Linux.
 

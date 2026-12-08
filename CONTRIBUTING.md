@@ -13,6 +13,16 @@ Abra uma issue com:
 - sistema (Windows 11, macOS 15, Ubuntu 24.04…) e como a impressora está instalada (driver do fabricante, "Genérico / Somente Texto", fila Raw…);
 - o que funcionou e o que não funcionou (imprimir, teste, calibrar, rolo de 2 colunas…).
 
+## Central de ajuda (wiki)
+
+As páginas da [central de ajuda](https://github.com/gabrielfelizardoo/OficinaZPL/wiki) ficam na pasta [`wiki/`](wiki/) deste repositório. Edite lá e mande um pull request: quando a mudança entra na `main`, o workflow **Wiki** publica na wiki do GitHub. Não edite pela página da wiki, porque a próxima publicação substitui o que foi mudado lá.
+
+- Um arquivo por página. O nome do arquivo é o título, com `-` no lugar dos espaços (`Modo-estação.md` vira "Modo estação"). Links entre páginas usam o nome do arquivo sem `.md`: `[Modo estação](Modo-estação)`.
+- `Home.md` é a página inicial; `_Sidebar.md` e `_Footer.md` são a barra lateral e o rodapé.
+- Imagens ficam em `wiki/imagens/` e entram nas páginas pelo endereço completo: `https://raw.githubusercontent.com/wiki/gabrielfelizardoo/OficinaZPL/imagens/nome.png`.
+- Capturas de tela só com dados fictícios, como as dos arquivos em `exemplos/`.
+- Escreva como o app fala: português simples, frases curtas, o nome exato dos botões em **negrito**.
+
 ## Preparando o ambiente
 
 1. Instale [Go](https://go.dev/dl/), [Node.js](https://nodejs.org/) e o Wails: `go install github.com/wailsapp/wails/v2/cmd/wails@latest`
