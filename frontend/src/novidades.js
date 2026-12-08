@@ -8,6 +8,36 @@ import * as App from '../wailsjs/go/main/App';
 
 const NEWS = [
   {
+    version: '0.2.12',
+    items: [
+      {
+        title: 'Servidor na rede com PIN sempre',
+        text: 'O app cria sozinho o PIN do servidor na rede, e não dá mais para ligar sem ele. O PIN fica escondido até você pedir para ver, e dá para criar outro a qualquer hora.',
+        action: { label: 'Ver nas Configurações', tab: 'config', focus: '#cfg-srv-pin-show' },
+      },
+      {
+        title: 'A impressora fica como você deixou',
+        text: 'Etiquetas que chegam pelo celular, por sites ou pela pasta monitorada imprimem normalmente, mas não mudam mais as configurações da impressora. Quando o próprio arquivo pede várias cópias (^PQ), o app conta essas cópias.',
+      },
+      {
+        title: 'Pedidos de sites, um de cada vez',
+        text: 'Se mais de um site pedir para imprimir, os pedidos esperam a vez em vez de um fechar o outro. O endereço aparece inteiro, com aviso quando a conexão não é segura (http).',
+      },
+      {
+        title: 'Cópias de segurança mais cuidadosas',
+        text: 'Voltar uma cópia traz as etiquetas e as preferências de impressão, sem mexer no servidor na rede, nos sites autorizados nem na pasta monitorada. O PIN do servidor não vai nas cópias.',
+      },
+      {
+        title: 'Numeração sem repetir',
+        text: 'Imprimir a mesma etiqueta numerada no computador e no celular ao mesmo tempo não repete números.',
+      },
+      {
+        title: 'Arquivos estranhos não travam o app',
+        text: 'Etiquetas, planilhas, imagens e arquivos .zip muito grandes ou com defeito agora mostram um aviso em vez de travar o OficinaZPL.',
+      },
+    ],
+  },
+  {
     version: '0.2.11',
     items: [
       {
