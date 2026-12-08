@@ -66,6 +66,8 @@ export function GetBackupStatus():Promise<main.BackupStatus>;
 
 export function GetBridgeStatus():Promise<main.BridgeStatus>;
 
+export function GetBrowserPrintStatus():Promise<main.BrowserPrintStatus>;
+
 export function GetServerStatus():Promise<main.ServerStatus>;
 
 export function GetSettings():Promise<store.Settings>;
@@ -97,6 +99,8 @@ export function MeasureRoll(arg1:string,arg2:string):Promise<main.Result>;
 export function MoveItems(arg1:Array<string>,arg2:string):Promise<main.Result>;
 
 export function OpenBackupFolder():Promise<main.Result>;
+
+export function OpenBrowserPrintSetup():Promise<void>;
 
 export function OpenFromOS(arg1:Array<string>):Promise<void>;
 
@@ -161,6 +165,8 @@ export function SaveSettings(arg1:store.Settings):Promise<main.Result>;
 export function SaveSize(arg1:store.LabelSize):Promise<main.Result>;
 
 export function SetBridge(arg1:boolean):Promise<main.Result>;
+
+export function SetBrowserPrint(arg1:boolean):Promise<main.Result>;
 
 export function SetCalibration(arg1:string,arg2:string,arg3:store.Calib):Promise<main.Result>;
 

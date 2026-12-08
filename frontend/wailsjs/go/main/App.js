@@ -122,6 +122,10 @@ export function GetBridgeStatus() {
   return window['go']['main']['App']['GetBridgeStatus']();
 }
 
+export function GetBrowserPrintStatus() {
+  return window['go']['main']['App']['GetBrowserPrintStatus']();
+}
+
 export function GetServerStatus() {
   return window['go']['main']['App']['GetServerStatus']();
 }
@@ -184,6 +188,10 @@ export function MoveItems(arg1, arg2) {
 
 export function OpenBackupFolder() {
   return window['go']['main']['App']['OpenBackupFolder']();
+}
+
+export function OpenBrowserPrintSetup() {
+  return window['go']['main']['App']['OpenBrowserPrintSetup']();
 }
 
 export function OpenFromOS(arg1) {
@@ -312,6 +320,10 @@ export function SaveSize(arg1) {
 
 export function SetBridge(arg1) {
   return window['go']['main']['App']['SetBridge'](arg1);
+}
+
+export function SetBrowserPrint(arg1) {
+  return window['go']['main']['App']['SetBrowserPrint'](arg1);
 }
 
 export function SetCalibration(arg1, arg2, arg3) {

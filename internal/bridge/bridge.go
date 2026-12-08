@@ -172,8 +172,9 @@ func (s *Server) wrap(port int, next http.Handler) http.Handler {
 	})
 }
 
-// cleanOrigin aceita só origens de verdade (esquema + host), para mostrar e guardar.
-func cleanOrigin(o string) (string, bool) {
+// CleanOrigin aceita só origens de verdade (esquema + host), para mostrar e guardar.
+// Também é usada pelo modo Browser Print (internal/browserprint).
+func CleanOrigin(o string) (string, bool) {
 	u, err := url.Parse(o)
 	if err != nil || u.Host == "" || (u.Scheme != "https" && u.Scheme != "http") || (u.Path != "" && u.Path != "/") {
 		return "", false
@@ -189,7 +190,7 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			next(w, r, "")
 			return
 		}
-		origin, ok := cleanOrigin(raw)
+		origin, ok := CleanOrigin(raw)
 		if !ok {
 			fail(w, http.StatusForbidden, "origem_invalida", "Origem não reconhecida.")
 			return
@@ -215,7 +216,7 @@ type statusReply struct {
 func (s *Server) status(w http.ResponseWriter, r *http.Request) {
 	authorized := true
 	if raw := r.Header.Get("Origin"); raw != "" {
-		o, ok := cleanOrigin(raw)
+		o, ok := CleanOrigin(raw)
 		authorized = ok && s.b.Allowed(o)
 	}
 	writeJSON(w, http.StatusOK, statusReply{OK: true, App: "OficinaZPL", Version: s.b.Version(), API: apiVersion,

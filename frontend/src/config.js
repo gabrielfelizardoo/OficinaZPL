@@ -32,6 +32,7 @@ export function initConfig(h) {
     $('#cfg-srv-on').checked = s.serverEnabled;
     renderServer(await App.GetServerStatus());
     renderBridge(await App.GetBridgeStatus());
+    renderBrowserPrint(await App.GetBrowserPrintStatus());
     $('#cfg-language').value = s.language || 'pt-BR';
     $('#cfg-theme').value = s.theme || '';
     await backups.refresh();
@@ -187,6 +188,25 @@ export function initConfig(h) {
     renderBridge(await App.GetBridgeStatus());
   });
   $('#cfg-bridge-doc').onclick = () => BrowserOpenURL('https://gabrielfelizardoo.github.io/OficinaZPL/integracao.html');
+
+  // modo Browser Print
+  function renderBrowserPrint(st) {
+    $('#cfg-bp-on').checked = st.enabled;
+    $('#cfg-bp-info').textContent = st.error ? st.error
+      : st.running ? t('Ligado nas portas 9100 e 9101. Só este computador alcança esses endereços.') : t('Desligado.');
+    $('#cfg-bp-info').classList.toggle('field-err', !!st.error);
+    $('#cfg-bp-setup').disabled = !st.running;
+    const log = st.log || [];
+    $('#cfg-bp-log').innerHTML = log.length
+      ? `<p class="small muted">${t('O que os sites pediram:')}</p>` + log.map((ev) => `<div class="${ev.ok ? 'ok' : 'err'}">${esc(ev.time)} · <b>${esc(ev.site)}</b> · ${esc(ev.what)}</div>`).join('')
+      : (st.running ? `<p class="small muted">${t('Nenhum pedido ainda. Abra o site e mande imprimir: cada pedido aparece aqui.')}</p>` : '');
+  }
+  $('#cfg-bp-on').onchange = async () => {
+    showResult(await App.SetBrowserPrint($('#cfg-bp-on').checked));
+    renderBrowserPrint(await App.GetBrowserPrintStatus());
+  };
+  $('#cfg-bp-setup').onclick = () => App.OpenBrowserPrintSetup();
+  EventsOn('browserprint', async () => renderBrowserPrint(await App.GetBrowserPrintStatus()));
 
   // tema: muda na hora, sem reabrir
   $('#cfg-theme').onchange = () => h.setTheme($('#cfg-theme').value);

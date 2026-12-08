@@ -306,6 +306,16 @@
                         <div class="btn-row"><button id="cfg-bridge-doc" class="ghost">Como integrar um site…</button></div>
                     </div>
                     <div class="card-box">
+                        <h3>Modo Browser Print</h3>
+                        <p class="hint">Sites feitos para o Zebra Browser Print (como alguns painéis de marketplace) passam a imprimir por aqui, em qualquer impressora, com os ajustes do app. Não use junto com o Zebra Browser Print instalado: os dois disputam as mesmas portas.</p>
+                        <label class="check-row"><input type="checkbox" id="cfg-bp-on"> Responder como o Browser Print</label>
+                        <p id="cfg-bp-info" class="small muted"></p>
+                        <div class="btn-row"><button id="cfg-bp-setup" class="soft">Liberar no navegador…</button></div>
+                        <p class="hint">Faça uma vez em cada navegador: abre uma página do OficinaZPL; se o navegador avisar que a conexão não é particular, clique em Avançado e depois em continuar. Os sites ainda pedem permissão na primeira vez, como na integração acima.</p>
+                        <div id="cfg-bp-log" class="mini-log"></div>
+                        <p class="hint">Zebra e Browser Print são marcas da Zebra Technologies. O OficinaZPL é um projeto independente, sem ligação com a Zebra.</p>
+                    </div>
+                    <div class="card-box">
                         <h3>Atualizações</h3>
                         <p id="cfg-upd-version" class="small muted"></p>
                         <label class="check-row"><input type="checkbox" id="cfg-upd-on" checked> Procurar versões novas ao abrir</label>

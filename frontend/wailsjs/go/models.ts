@@ -48,6 +48,29 @@ export namespace backup {
 
 }
 
+export namespace browserprint {
+	
+	export class Event {
+	    time: string;
+	    site: string;
+	    what: string;
+	    ok: boolean;
+	
+	    static createFrom(source: any = {}) {
+	        return new Event(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.time = source["time"];
+	        this.site = source["site"];
+	        this.what = source["what"];
+	        this.ok = source["ok"];
+	    }
+	}
+
+}
+
 export namespace designer {
 	
 	export class Element {
@@ -283,6 +306,44 @@ export namespace main {
 	        this.origins = source["origins"];
 	        this.error = source["error"];
 	    }
+	}
+	export class BrowserPrintStatus {
+	    enabled: boolean;
+	    running: boolean;
+	    error: string;
+	    setupUrl: string;
+	    log: browserprint.Event[];
+	
+	    static createFrom(source: any = {}) {
+	        return new BrowserPrintStatus(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.enabled = source["enabled"];
+	        this.running = source["running"];
+	        this.error = source["error"];
+	        this.setupUrl = source["setupUrl"];
+	        this.log = this.convertValues(source["log"], browserprint.Event);
+	    }
+	
+		convertValues(a: any, classs: any, asMap: boolean = false): any {
+		    if (!a) {
+		        return a;
+		    }
+		    if (a.slice && a.map) {
+		        return (a as any[]).map(elem => this.convertValues(elem, classs));
+		    } else if ("object" === typeof a) {
+		        if (asMap) {
+		            for (const key of Object.keys(a)) {
+		                a[key] = new classs(a[key]);
+		            }
+		            return a;
+		        }
+		        return new classs(a);
+		    }
+		    return a;
+		}
 	}
 	export class Candidate {
 	    key: string;
@@ -956,6 +1017,7 @@ export namespace store {
 	    theme: string;
 	    bridgeEnabled: boolean;
 	    bridgeOrigins: string[];
+	    browserPrintEnabled: boolean;
 	    stationQty: number;
 	    seeded?: number;
 	    updatesOff?: boolean;
@@ -992,6 +1054,7 @@ export namespace store {
 	        this.theme = source["theme"];
 	        this.bridgeEnabled = source["bridgeEnabled"];
 	        this.bridgeOrigins = source["bridgeOrigins"];
+	        this.browserPrintEnabled = source["browserPrintEnabled"];
 	        this.stationQty = source["stationQty"];
 	        this.seeded = source["seeded"];
 	        this.updatesOff = source["updatesOff"];
