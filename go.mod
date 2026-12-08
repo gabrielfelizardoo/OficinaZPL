@@ -2,6 +2,8 @@ module github.com/gabrielfelizardoo/oficinazpl
 
 go 1.26.0
 
+toolchain go1.26.11
+
 require (
 	github.com/ingridhq/zebrash v1.38.0
 	github.com/wailsapp/wails/v2 v2.17.1
@@ -21,7 +23,7 @@ require (
 	github.com/ingridhq/gg v1.4.2 // indirect
 	github.com/ingridhq/maxicode v1.5.1 // indirect
 	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect
-	github.com/labstack/echo/v4 v4.16.1 // indirect
+	github.com/labstack/echo/v4 v4.16.6 // indirect
 	github.com/labstack/gommon v0.5.0 // indirect
 	github.com/leaanthony/go-ansi-parser v1.6.1 // indirect
 	github.com/leaanthony/gosod v1.0.4 // indirect
@@ -37,7 +39,7 @@ require (
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
 	github.com/valyala/fasttemplate v1.2.2 // indirect
 	github.com/wailsapp/go-webview2 v1.0.22 // indirect
-	golang.org/x/crypto v0.57.0 // indirect
-	golang.org/x/net v0.60.0 // indirect
+	golang.org/x/crypto v0.60.0 // indirect
+	golang.org/x/net v0.63.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 )
