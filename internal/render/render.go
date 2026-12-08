@@ -3,9 +3,11 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"regexp"
 	"strconv"
 	"sync"
@@ -46,7 +48,21 @@ func SizeFor(r Request) *zpl.Size {
 }
 
 // Image desenha a etiqueta na resolução da impressora (8 pontos/mm).
-func Image(r Request) (image.Image, error) {
+//
+// É a única porta para o zebrash: confere antes os tamanhos que o ZPL pede (limits.go) e
+// transforma qualquer pânico do zebrash (ex.: Code 128 com acento seguido de número) em erro.
+// Assim um arquivo estranho nunca derruba o app, venha da pasta monitorada, do servidor, da
+// ponte com sites ou de uma miniatura.
+func Image(r Request) (img image.Image, err error) {
+	defer func() {
+		if p := recover(); p != nil {
+			img, err = nil, fmt.Errorf("não consegui desenhar a etiqueta (%v)", p)
+		}
+	}()
+	return drawLabel(r)
+}
+
+func drawLabel(r Request) (image.Image, error) {
 	size := SizeFor(r)
 	w, h := autoWidthMM, autoHeightMM
 	if size != nil {
@@ -58,6 +74,9 @@ func Image(r Request) (image.Image, error) {
 	}
 	dx, dy := -lastInt(lsRe, data), lastInt(ltRe, data)
 	data = ltRe.ReplaceAllString(lsRe.ReplaceAllString(data, ""), "")
+	if err := checkLimits(data, canvasDots(w, defaultWidthMM), canvasDots(h, defaultHeightMM)); err != nil {
+		return nil, err
+	}
 	labels, err := zebrash.NewParser().Parse([]byte(data))
 	if err != nil {
 		return nil, err
@@ -93,6 +112,25 @@ var (
 	ltRe = regexp.MustCompile(`\^LT(-?\d+)`)
 )
 
+// Tamanho que o zebrash usa quando recebe 0 mm (4 x 8 polegadas).
+const defaultWidthMM, defaultHeightMM = 101.6, 203.2
+
+// canvasDots é a largura (ou altura) em pontos da imagem que o zebrash vai criar para mm
+// milímetros. Tamanhos sem sentido (negativos, NaN, infinitos) viram 0 e são recusados.
+func canvasDots(mm, zeroMM float64) int {
+	if mm == 0 {
+		mm = zeroMM
+	}
+	switch d := math.Ceil(mm * zpl.DotsPerMM); {
+	case d > MaxCanvasSide:
+		return MaxCanvasSide + 1
+	case d >= 1:
+		return int(d)
+	default:
+		return 0
+	}
+}
+
 // lastInt devolve o valor do último comando encontrado (o que vale na impressora), ou 0.
 func lastInt(re *regexp.Regexp, s string) int {
 	v := 0
@@ -103,8 +141,10 @@ func lastInt(re *regexp.Regexp, s string) int {
 }
 
 // translate move o desenho dx pontos para a direita e dy para baixo, sem mudar o tamanho.
+// Deslocamentos maiores que a etiqueta só a deixam em branco (sem estourar as contas).
 func translate(img image.Image, dx, dy int) image.Image {
 	b := img.Bounds()
+	dx, dy = min(max(dx, -b.Dx()), b.Dx()), min(max(dy, -b.Dy()), b.Dy())
 	out := image.NewGray(image.Rect(0, 0, b.Dx(), b.Dy()))
 	draw.Draw(out, out.Bounds(), image.White, image.Point{}, draw.Src)
 	draw.Draw(out, out.Bounds().Add(image.Pt(dx, dy)), img, b.Min, draw.Src)
