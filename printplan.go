@@ -95,6 +95,7 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 	}
 	var declared sizeSet
 	var noSize []string
+	pq := 0 // etiquetas a mais pedidas pelo próprio arquivo (^PQ)
 	for _, p := range parts {
 		if p.declW <= 0 || p.declH <= 0 {
 			noSize = append(noSize, "“"+p.name+"”")
@@ -102,6 +103,8 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 		for _, it := range p.items {
 			if it.Generated {
 				plan.Separators += copies
+			} else if n := zpl.Guard([]byte(it.Raw)).Labels; n > 1 {
+				pq += (n - 1) * copies
 			}
 		}
 		plan.Count += len(p.items) * copies
@@ -109,6 +112,11 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 			plan.Unit = "linha"
 		}
 		declared.add(p.declW, p.declH)
+	}
+	if pq > 0 {
+		plan.Count += pq
+		plan.Warnings = append(plan.Warnings, fmt.Sprintf(
+			"O próprio arquivo pede cópias de algumas etiquetas (comando ^PQ): saem %d etiquetas a mais, %d no total.", pq, plan.Count))
 	}
 	if adj.Size != nil {
 		plan.Roll = rollText(*adj.Size)

@@ -133,3 +133,13 @@ func TestRenderIgnoresSpeedDarkness(t *testing.T) {
 		t.Fatal("a caixa preta sumiu do desenho com velocidade/densidade ligadas")
 	}
 }
+
+// ^PQ dentro do arquivo: a confirmação mostra o que a impressora vai soltar de verdade.
+func TestPlanPrintCountsPQ(t *testing.T) {
+	raw := "^XA^PW800^LL1200^FO20,20^A0N,30,30^FDProduto A^FS^PQ50^XZ\n^XA^PW800^LL1200^FO20,20^A0N,30,30^FDProduto B^FS^XZ\n"
+	a, sel := appWithFile(zpl.SeparatorNone, raw)
+	p := a.PlanPrint(sel, 1)
+	if p.Count != 51 || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "^PQ") {
+		t.Fatalf("deveria contar o ^PQ e avisar: %+v", p)
+	}
+}
