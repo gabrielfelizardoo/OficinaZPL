@@ -103,8 +103,8 @@ func TestTextLineBreaks(t *testing.T) {
 	if len(probs) > 0 {
 		t.Fatal(probs)
 	}
-	// sem largura escolhida: bloco até a borda (48 mm = 384 pontos), 3 linhas
-	if !strings.Contains(out, "^FB384,3,0,L,0^FH^FDLinha 1\\&Linha 2\\&Linha 3^FS") {
+	// sem largura escolhida: bloco até a borda (48 mm = 384 pontos); lines = 0 é automático (50 linhas)
+	if !strings.Contains(out, "^FB384,50,0,L,0^FH^FDLinha 1\\&Linha 2\\&Linha 3^FS") {
 		t.Fatalf("quebras de linha não viraram bloco: %s", out)
 	}
 }

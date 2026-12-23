@@ -39,7 +39,7 @@ export function initFolders(h) {
             <button class="ghost danger" data-f="del" title="${esc(t('Apagar pasta'))}" aria-label="${esc(t('Apagar pasta'))}">${icon('excluir')}</button>
           </span>` : '';
       return `<div class="lf-row${sel ? ' on' : ''}" data-path="${esc(path)}" role="treeitem" aria-selected="${sel}" tabindex="0" style="--d:${depth}">
-        ${caret}<span class="lf-ico">${icon(ico)}</span><span class="lf-name">${esc(label)}</span><span class="lf-n">${count(path)}</span>${tools}</div>`;
+        ${caret}<span class="lf-ico">${icon(ico)}</span><span class="lf-name" translate="no">${esc(label)}</span><span class="lf-n">${count(path)}</span>${tools}</div>`;
     };
     const tree = (parent, depth) => kids(parent).map((f) => {
       const sub = kids(f).length > 0;
@@ -150,7 +150,7 @@ export function initFolders(h) {
       const it = items.find((i) => i.id === drag.id);
       drag.ghost = document.createElement('div');
       drag.ghost.className = 'lf-ghost';
-      drag.ghost.innerHTML = `${icon('pasta')} ${esc(it ? it.name : '')}`;
+      drag.ghost.innerHTML = `${icon('pasta')} <span translate="no">${esc(it ? it.name : '')}</span>`;
       document.body.appendChild(drag.ghost);
       document.body.classList.add('lf-dragging');
     }
@@ -189,6 +189,6 @@ export function initFolders(h) {
     current: () => current,
     // Opções do campo "Pasta" da janela de editar.
     options: (selected) => [`<option value="">${esc(t('Sem pasta'))}</option>`,
-      ...folders.map((f) => `<option value="${esc(f)}"${f === selected ? ' selected' : ''}>${esc(f.replaceAll('/', ' › '))}</option>`)].join(''),
+      ...folders.map((f) => `<option value="${esc(f)}" translate="no"${f === selected ? ' selected' : ''}>${esc(f.replaceAll('/', ' › '))}</option>`)].join(''),
   };
 }

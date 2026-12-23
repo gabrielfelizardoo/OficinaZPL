@@ -30,9 +30,11 @@ Cada impressora recebe as etiquetas numa "linguagem". Escolha em **Configuraçõ
 
 **Não sabe qual é a sua?** Comece com ZPL e clique em **Imprimir teste**. Se sair um monte de letras e símbolos, ou nada, tente TSPL. Se ainda não der certo, tente EPL. O manual ou a etiqueta embaixo da impressora costumam dizer qual linguagem ela usa.
 
+**Códigos que o app não desenha:** o GS1 DataBar (`^BR`) não tem desenho no app. Em ZPL a etiqueta sai normal (a prévia só não mostra o código). Em TSPL, EPL ou PDF o app não imprime a etiqueta e diz qual é, para você usar uma impressora ZPL.
+
 ### Opções do TSPL e do EPL
 
-- **Espaço entre etiquetas (mm):** o vão de papel entre uma etiqueta e a próxima, normalmente 2 ou 3 mm. Se a etiqueta sair "subindo" aos poucos, confira essa medida (ela também fica no cadastro do rolo, em [Tamanhos e calibração](Tamanhos-e-calibração)).
+- **Espaço entre etiquetas (mm):** o vão de papel entre uma etiqueta e a próxima, normalmente 2 ou 3 mm. Vazio: TSPL usa 2 mm e EPL usa 3 mm. Se a etiqueta sair "subindo" aos poucos, confira essa medida (ela também fica no cadastro do rolo, em [Tamanhos e calibração](Tamanhos-e-calibração)).
 - **Inverter preto/branco:** se a etiqueta sair "em negativo" (fundo preto e letras brancas), marque esta opção.
 
 ### Opção PDF / driver do sistema
@@ -47,7 +49,7 @@ Impressoras com cabo de rede ou Wi-Fi podem receber as etiquetas direto pelo IP 
 
 1. Descubra o IP da impressora. Muitas imprimem uma página de configuração com o IP quando você segura o botão FEED por alguns segundos. Veja no manual.
 2. Vá em **Configurações → Impressoras de rede**.
-3. Preencha **Nome** (por exemplo, "Expedição"), **IP** (por exemplo, `192.168.0.50`) e **Porta** (quase sempre `9100`).
+3. Preencha **Nome** (por exemplo, "Expedição"), **IP** (por exemplo, `192.168.0.50`) e **Porta** (quase sempre `9100`). Se o IP vier com a porta (`192.168.0.50:9100`), o app separa sozinho; sem `http://` na frente.
 4. Clique em **Testar conexão**. Se der certo, clique em **Adicionar**.
 
 A impressora aparece na lista do alto como `rede:Expedição`. Para tirá-la, clique no ✕ ao lado dela, na lista de impressoras de rede.

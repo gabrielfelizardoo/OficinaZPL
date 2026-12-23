@@ -24,6 +24,17 @@ const P = {
   'al-top': '<path d="M2 2.5h12"/><rect x="4" y="4.5" width="3" height="8" rx=".5"/><rect x="9" y="4.5" width="3" height="5" rx=".5"/>',
   'al-vcenter': '<path d="M2 8h12"/><rect x="4" y="3" width="3" height="10" rx=".5"/><rect x="9" y="4.5" width="3" height="7" rx=".5"/>',
   'al-bottom': '<path d="M2 13.5h12"/><rect x="4" y="3.5" width="3" height="8" rx=".5"/><rect x="9" y="6.5" width="3" height="5" rx=".5"/>',
+  // alinhamento do texto dentro do bloco (linhas de texto)
+  'tx-esq': '<path d="M2.5 4h11M2.5 7.5h7M2.5 11h9"/>',
+  'tx-cen': '<path d="M2.5 4h11M4.5 7.5h7M3.5 11h9"/>',
+  'tx-dir': '<path d="M2.5 4h11M6.5 7.5h7M4.5 11h9"/>',
+  desfazer: '<path d="M6 4L2.5 7.5 6 11"/><path d="M3 7.5h7a3.5 3.5 0 0 1 0 7H8"/>',
+  refazer: '<path d="M10 4l3.5 3.5L10 11"/><path d="M13 7.5H6a3.5 3.5 0 0 0 0 7h2"/>',
+  frente: '<path d="M8 13V3M4.5 6.5L8 3l3.5 3.5"/>',
+  tras: '<path d="M8 3v10M4.5 9.5L8 13l3.5-3.5"/>',
+  duplicar: '<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/>',
+  'dist-x': '<path d="M2.5 2v12M13.5 2v12"/><rect x="6.5" y="5" width="3" height="6" rx=".5"/>',
+  'dist-y': '<path d="M2 2.5h12M2 13.5h12"/><rect x="5" y="6.5" width="6" height="3" rx=".5"/>',
 };
 
 export function icon(name) {

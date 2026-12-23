@@ -143,7 +143,7 @@ func TestExamplesStillRender(t *testing.T) {
 		}
 		doc := zpl.Parse(string(data))
 		for _, l := range doc.Labels {
-			if _, err := Image(Request{Preamble: doc.Preamble, Raw: l.Raw, Label: l}); err != nil {
+			if _, err := Image(Request{Preamble: l.Context, Raw: l.Raw, Label: l}); err != nil {
 				t.Errorf("%s: %v", filepath.Base(p), err)
 			}
 		}

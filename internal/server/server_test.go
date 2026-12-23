@@ -882,7 +882,7 @@ func (b *slowBackend) PrintRaw(name string, data []byte, maxLabels int) (string,
 }
 
 // Um pedido de impressão por vez: os outros esperam a vez e, se demorar, recebem
-// "ocupada" sem ler o arquivo para a memória.
+// "ocupada".
 func TestOnePrintAtATime(t *testing.T) {
 	sb := &slowBackend{fakeBackend: newFake(), started: make(chan struct{}, 100), release: make(chan struct{})}
 	s, h, c := newAuthed(t, sb)
@@ -897,14 +897,8 @@ func TestOnePrintAtATime(t *testing.T) {
 		!strings.Contains(decodeResult(t, rec).Message, "ocupada") {
 		t.Fatalf("segundo pedido: esperava 503, veio %d %s", rec.Code, rec.Body)
 	}
-	body := &countingWriter{}
-	up := uploadReq(t, "a.zpl", []byte("^XA^XZ"), c)
-	up.Body = io.NopCloser(io.TeeReader(up.Body, body))
-	if rec := do(t, h, up); rec.Code != http.StatusServiceUnavailable {
+	if rec := do(t, h, uploadReq(t, "a.zpl", []byte("^XA^XZ"), c)); rec.Code != http.StatusServiceUnavailable {
 		t.Fatalf("envio durante outra impressão: %d", rec.Code)
-	}
-	if body.n.Load() != 0 {
-		t.Fatalf("o envio foi lido (%d bytes) mesmo sem a vez de imprimir", body.n.Load())
 	}
 
 	close(sb.release)
@@ -920,10 +914,11 @@ func TestOnePrintAtATime(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			if i%2 == 0 {
-				codes <- postJSON(t, h, "/api/print", PrintRequest{ID: "1", Quantity: 1}, c).Code
-			} else {
+			// Três envios e cinco impressões: até 3 envios são lidos ao mesmo tempo.
+			if i%3 == 1 {
 				codes <- do(t, h, uploadReq(t, fmt.Sprintf("f%d.zpl", i), []byte("^XA^XZ"), c)).Code
+			} else {
+				codes <- postJSON(t, h, "/api/print", PrintRequest{ID: "1", Quantity: 1}, c).Code
 			}
 		}(i)
 	}
@@ -938,11 +933,6 @@ func TestOnePrintAtATime(t *testing.T) {
 		t.Fatalf("%d impressões rodaram ao mesmo tempo", m)
 	}
 }
-
-// countingWriter conta quantos bytes do corpo o servidor leu.
-type countingWriter struct{ n atomic.Int64 }
-
-func (c *countingWriter) Write(p []byte) (int, error) { c.n.Add(int64(len(p))); return len(p), nil }
 
 // Limite de etiquetas pela rede: um pedido grande de uma vez e, depois, 2000 por minuto.
 func TestLabelRateLimit(t *testing.T) {
@@ -1101,7 +1091,11 @@ func TestStartStop(t *testing.T) {
 	}
 
 	base := "http://" + net.JoinHostPort("127.0.0.1", strconv.Itoa(s.Port()))
-	resp, err := http.Get(base + "/")
+	// Sem keep-alive. Com o cliente padrão, às vezes ele abre uma conexão extra que
+	// nunca usa (corrida entre reaproveitar e abrir outra): o servidor a vê como
+	// "nova", e Stop espera até 5 s por ela.
+	client := &http.Client{Transport: &http.Transport{DisableKeepAlives: true}}
+	resp, err := client.Get(base + "/")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1110,7 +1104,7 @@ func TestStartStop(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(string(body), `action="/login"`) {
 		t.Fatalf("GET real: %d %s", resp.StatusCode, body)
 	}
-	resp, err = http.Get(base + "/api/info")
+	resp, err = client.Get(base + "/api/info")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1120,7 +1114,7 @@ func TestStartStop(t *testing.T) {
 	}
 	req, _ := http.NewRequest("GET", base+"/", nil)
 	req.Host = "rebind.atacante.example"
-	resp, err = http.DefaultClient.Do(req)
+	resp, err = client.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}

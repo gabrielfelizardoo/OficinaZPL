@@ -38,7 +38,9 @@ const (
 	KeepDaily   = 30
 	KeepChanges = 10
 	KeepSafety  = 10
-	MaxBytes    = 500 << 20
+	// Cópias feitas à mão (Fazer cópia agora) têm cota própria, para as automáticas não as empurrarem para fora.
+	KeepManual = 20
+	MaxBytes   = 500 << 20
 	// Depois de uma alteração, espera este tempo antes de copiar (várias alterações seguidas viram uma cópia).
 	Delay = 2 * time.Minute
 	// Pasta criada dentro do segundo destino escolhido pela pessoa.
@@ -358,7 +360,12 @@ func CountLibrary(data []byte) (labels, folders int, err error) {
 func kind(name string) string {
 	switch {
 	case strings.HasPrefix(name, "biblioteca-") && strings.HasSuffix(name, ".json"):
-		return Legacy
+		// Só cópia antiga se depois do prefixo vier a data (com ou sem a hora) e nada mais.
+		// Assim a biblioteca exportada ("biblioteca-oficinazpl.json") não é apagada.
+		if legacyStamp(strings.TrimSuffix(strings.TrimPrefix(name, "biblioteca-"), ".json")) {
+			return Legacy
+		}
+		return ""
 	case !strings.HasPrefix(name, "oficinazpl-") || !strings.HasSuffix(name, ".zip"):
 		return ""
 	}
@@ -370,6 +377,19 @@ func kind(name string) string {
 		return strings.TrimSuffix(rest[len("2006-01-02-150405-"):], "-2")
 	}
 	return ""
+}
+
+// legacyStamp diz se s é exatamente AAAA-MM-DD ou AAAA-MM-DD-HHMMSS.
+func legacyStamp(s string) bool {
+	switch len(s) {
+	case len("2006-01-02"):
+		_, err := time.ParseInLocation("2006-01-02", s, time.Local)
+		return err == nil
+	case len("2006-01-02-150405"):
+		_, err := time.ParseInLocation("2006-01-02-150405", s, time.Local)
+		return err == nil
+	}
+	return false
 }
 
 // whenFromName lê a data/hora do nome do arquivo.
@@ -410,13 +430,15 @@ func (m *Manager) pruneLocked() {
 		switch kind(filepath.Base(f)) {
 		case Daily, Legacy:
 			groups[Daily] = append(groups[Daily], f)
-		case Change, Manual:
+		case Change:
 			groups[Change] = append(groups[Change], f)
+		case Manual:
+			groups[Manual] = append(groups[Manual], f)
 		default:
 			groups["antes"] = append(groups["antes"], f)
 		}
 	}
-	keep := map[string]int{Daily: KeepDaily, Change: KeepChanges, "antes": KeepSafety}
+	keep := map[string]int{Daily: KeepDaily, Change: KeepChanges, Manual: KeepManual, "antes": KeepSafety}
 	for g, files := range groups {
 		sortByTime(files)
 		for len(files) > keep[g] {
@@ -427,20 +449,45 @@ func (m *Manager) pruneLocked() {
 	all := m.files(m.dir)
 	sortByTime(all)
 	var total int64
-	sizes := make([]int64, len(all))
-	for i, f := range all {
+	sizes := make(map[string]int64, len(all))
+	for _, f := range all {
 		if st, err := os.Stat(f); err == nil {
-			sizes[i] = st.Size()
-			total += sizes[i]
+			sizes[f] = st.Size()
+			total += st.Size()
 		}
 	}
+	// Pelo teto de espaço: primeiro as automáticas (das mais antigas), depois as "antes de",
+	// e só por último as feitas à mão. A mais nova de todas nunca sai.
+	var order []string
+	if len(all) > 0 {
+		order = append(order, all[:len(all)-1]...)
+	}
+	sort.SliceStable(order, func(i, j int) bool {
+		return trimRank(order[i]) < trimRank(order[j])
+	})
 	m.trimmed = 0
-	for i := 0; total > m.limit && i < len(all)-1; i++ {
-		if os.Remove(all[i]) == nil {
-			total -= sizes[i]
+	for _, f := range order {
+		if total <= m.limit {
+			break
+		}
+		if os.Remove(f) == nil {
+			total -= sizes[f]
 			m.trimmed++
 		}
 	}
+}
+
+// trimRank diz a ordem de apagar pelo teto de espaço (menor sai primeiro).
+func trimRank(path string) int {
+	switch kind(filepath.Base(path)) {
+	case Change:
+		return 0
+	case Daily, Legacy:
+		return 1
+	case Manual:
+		return 3
+	}
+	return 2
 }
 
 // sortByTime põe da mais antiga para a mais nova. No mesmo dia, a cópia do dia (sem hora)
@@ -715,6 +762,40 @@ func LatestLibrary(dataDir string) ([]byte, string) {
 		}
 	}
 	return nil, ""
+}
+
+// LatestSettings devolve as preferências da cópia mais nova que tenha um preferencias.json válido
+// (para recuperar preferências estragadas ao abrir o app) e o nome da cópia.
+func LatestSettings(dataDir string) ([]byte, string) {
+	m := New(dataDir, "")
+	for _, e := range m.List() {
+		if data := settingsFrom(e.Path); data != nil {
+			return data, e.Name
+		}
+	}
+	return nil, ""
+}
+
+// settingsFrom lê só o preferencias.json de um pacote .zip (nil se não houver um válido).
+func settingsFrom(path string) []byte {
+	zr, err := zip.OpenReader(path)
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+	if checkNames(zr.File) != nil {
+		return nil
+	}
+	for _, f := range zr.File {
+		if f.Name != "preferencias.json" {
+			continue
+		}
+		data, err := readZipFile(f, maxSmall)
+		if err == nil && len(bytes.TrimSpace(data)) > 0 && json.Valid(data) {
+			return data
+		}
+	}
+	return nil
 }
 
 // Status resume a situação para a tela.

@@ -11,23 +11,33 @@ import (
 	"unicode/utf8"
 )
 
-// readCSV decodifica o texto (UTF-8, UTF-16 com BOM ou Windows-1252),
-// detecta o separador e devolve as linhas cruas.
-func readCSV(data []byte) ([][]string, error) {
+// readCSV decodifica o texto (UTF-8, UTF-16 com BOM ou Windows-1252), detecta o separador
+// e devolve as linhas com conteúdo. Uma primeira linha "sep=;" (gravada pelo Excel) define
+// o separador e é descartada, mas continua contando nas linhas.
+func readCSV(data []byte) (rawSheet, error) {
 	text := decodeText(data)
 	delim := detectDelimiter(text)
+	sepLine := false
+	if d, ok := sepDelimiter(text); ok {
+		delim, sepLine = d, true
+	}
 	// O leitor de CSV monta a linha inteira antes de devolver: uma linha com milhões de
 	// separadores ocuparia centenas de MB. As colunas são contadas antes.
 	if err := checkColumns(text, delim); err != nil {
-		return nil, err
+		return rawSheet{}, err
 	}
 
 	r := csv.NewReader(strings.NewReader(text))
 	r.Comma = delim
 	r.LazyQuotes = true
 	r.FieldsPerRecord = -1
+	if sepLine {
+		if _, err := r.Read(); err != nil {
+			return rawSheet{}, fmt.Errorf("erro ao ler o CSV: %w", err)
+		}
+	}
 
-	var rows [][]string
+	var out rawSheet
 	cells := 0
 	for {
 		rec, err := r.Read()
@@ -37,26 +47,61 @@ func readCSV(data []byte) ([][]string, error) {
 		if err != nil {
 			var pe *csv.ParseError
 			if errors.As(err, &pe) {
-				return nil, fmt.Errorf("erro ao ler o CSV na linha %d: %v", pe.Line, pe.Err)
+				return rawSheet{}, fmt.Errorf("erro ao ler o CSV na linha %d: %v", pe.Line, pe.Err)
 			}
-			return nil, fmt.Errorf("erro ao ler o CSV: %w", err)
+			return rawSheet{}, fmt.Errorf("erro ao ler o CSV: %w", err)
 		}
+		line, _ := r.FieldPos(0)
+		var row []rawCell
 		for i, f := range rec {
 			if cellTooLong(f) {
-				line, _ := r.FieldPos(i)
-				return nil, errCellTooLong(fmt.Sprintf("da linha %d", line))
+				fl, _ := r.FieldPos(i)
+				return rawSheet{}, errCellTooLong(fmt.Sprintf("da linha %d", fl))
+			}
+			if v := csvValue(f); v != "" {
+				row = append(row, rawCell{col: i, v: v})
 			}
 		}
-		rows = append(rows, rec)
-		// +1 do cabeçalho; linhas vazias são descartadas pelo csv.Reader.
-		if len(rows) > MaxRows+1 {
-			return nil, errTooManyRows()
+		if len(row) == 0 {
+			continue // linha vazia
 		}
-		if cells += len(rec); cells > maxCells {
-			return nil, errTooManyCells()
+		if cells += len(row); cells > maxCells {
+			return rawSheet{}, errTooManyCells()
+		}
+		out.rows = append(out.rows, rawRow{line: line, cells: row})
+		// +1 do cabeçalho
+		if len(out.rows) > MaxRows+1 {
+			return rawSheet{}, errTooManyRows()
 		}
 	}
-	return rows, nil
+	return out, nil
+}
+
+// sepDelimiter reconhece a primeira linha "sep=X" e devolve o separador X.
+func sepDelimiter(text string) (rune, bool) {
+	if !strings.HasPrefix(text, "sep=") {
+		return 0, false
+	}
+	rest := text[len("sep="):]
+	c, size := utf8.DecodeRuneInString(rest)
+	if c == utf8.RuneError || c == '"' || c == '\r' || c == '\n' {
+		return 0, false
+	}
+	after := rest[size:]
+	if !strings.HasPrefix(after, "\n") && !strings.HasPrefix(after, "\r\n") {
+		return 0, false
+	}
+	return c, true
+}
+
+// csvValue tira os espaços das pontas e o ="..." que o Excel grava para forçar texto
+// (="0789" vira 0789).
+func csvValue(f string) string {
+	s := strings.TrimSpace(f)
+	if len(s) >= 3 && strings.HasPrefix(s, `="`) && strings.HasSuffix(s, `"`) {
+		s = s[2 : len(s)-1]
+	}
+	return strings.TrimSpace(s)
 }
 
 // checkColumns recusa o CSV com alguma linha de mais de maxCols colunas. Segue as mesmas

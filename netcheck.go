@@ -2,9 +2,11 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,6 +16,28 @@ import (
 // Uma impressora de rede recebe as etiquetas como estão, com nome, endereço e CPF dos
 // clientes. Cadastrar uma fora da rede local manda tudo isso pela internet; por isso o
 // app pergunta numa janela do sistema (que a página do app não consegue responder sozinha).
+
+// netAddress separa a porta de um endereço digitado (192.168.0.50:9100, [::1]:9100). A porta
+// do endereço vale só se o campo porta estiver em 0 (em branco) ou em 9100, o padrão; com
+// outra porta no campo, ela ganha. "http://" na frente é recusado com uma explicação.
+func netAddress(host string, port int) (string, int, error) {
+	host = strings.TrimSpace(host)
+	if low := strings.ToLower(host); strings.HasPrefix(low, "http://") || strings.HasPrefix(low, "https://") {
+		return "", 0, errors.New("tire o http:// do endereço: digite só o IP ou o nome da impressora")
+	}
+	h, p, err := net.SplitHostPort(host)
+	if err != nil {
+		return host, port, nil // sem porta, ou IPv6 sem colchetes: fica como está
+	}
+	n, convErr := strconv.Atoi(p)
+	if convErr != nil || n < 1 || n > 65535 {
+		return "", 0, fmt.Errorf("porta inválida no endereço: %q", p)
+	}
+	if port == 0 || port == 9100 {
+		port = n
+	}
+	return h, port, nil
+}
 
 // lookupHost é trocado nos testes.
 var lookupHost = func(ctx context.Context, host string) ([]netip.Addr, error) {

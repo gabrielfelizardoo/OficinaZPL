@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -54,7 +55,7 @@ func List() ([]string, error) {
 	r, _, err := procEnumPrinters.Call(flags, 0, 4, uintptr(unsafe.Pointer(&buf[0])), uintptr(needed),
 		uintptr(unsafe.Pointer(&needed)), uintptr(unsafe.Pointer(&returned)))
 	if r == 0 {
-		return nil, fmt.Errorf("não consegui listar as impressoras: %v", err)
+		return nil, &falha{frase: "não consegui listar as impressoras: " + motivo(err), causa: err}
 	}
 	size := unsafe.Sizeof(printerInfo4{})
 	var names []string
@@ -64,6 +65,15 @@ func List() ([]string, error) {
 	}
 	sort.Slice(names, func(i, j int) bool { return strings.ToLower(names[i]) < strings.ToLower(names[j]) })
 	return names, nil
+}
+
+// falhaWin monta o erro de uma chamada do spooler. Sem código de erro, o Windows devolve
+// "The operation completed successfully.": a pessoa recebe só a frase em português.
+func falhaWin(fila, passo string, e error) error {
+	if errno, ok := e.(syscall.Errno); e == nil || (ok && errno == 0) {
+		return semMotivo(fila, e)
+	}
+	return &falha{frase: fmt.Sprintf("%s “%s”: %s", passo, fila, motivo(e)), causa: e}
 }
 
 // SendRaw envia os dados sem passar por driver.
@@ -78,7 +88,7 @@ func SendRaw(queue, title string, data []byte) error {
 	}
 	var h windows.Handle
 	if r, _, e := procOpenPrinter.Call(uintptr(unsafe.Pointer(name)), uintptr(unsafe.Pointer(&h)), 0); r == 0 {
-		return fmt.Errorf("não consegui abrir a impressora %q: %v", queue, e)
+		return falhaWin(queue, "não consegui abrir a impressora", e)
 	}
 	defer procClosePrinter.Call(uintptr(h))
 
@@ -86,17 +96,17 @@ func SendRaw(queue, title string, data []byte) error {
 	raw, _ := windows.UTF16PtrFromString("RAW")
 	di := docInfo1{DocName: docName, Datatype: raw}
 	if r, _, e := procStartDoc.Call(uintptr(h), 1, uintptr(unsafe.Pointer(&di))); r == 0 {
-		return fmt.Errorf("não consegui iniciar a impressão: %v", e)
+		return falhaWin(queue, "não consegui iniciar a impressão", e)
 	}
 	defer procEndDoc.Call(uintptr(h))
 	if r, _, e := procStartPage.Call(uintptr(h)); r == 0 {
-		return fmt.Errorf("não consegui iniciar a página: %v", e)
+		return falhaWin(queue, "não consegui iniciar a página", e)
 	}
 	var written uint32
 	r, _, e := procWritePrinter.Call(uintptr(h), uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)), uintptr(unsafe.Pointer(&written)))
 	procEndPage.Call(uintptr(h))
 	if r == 0 {
-		return fmt.Errorf("não consegui enviar os dados: %v", e)
+		return falhaWin(queue, "não consegui enviar os dados", e)
 	}
 	if int(written) != len(data) {
 		return fmt.Errorf("a impressora recebeu só %d de %d bytes", written, len(data))

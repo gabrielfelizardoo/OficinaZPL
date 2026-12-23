@@ -2,6 +2,7 @@ package zpl
 
 import (
 	"bytes"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -29,9 +30,10 @@ var blocked = map[string]bool{
 	"^SI": true, "^SO": true, "^SL": true,
 	// rede sem fio
 	"^WA": true, "^WE": true, "^WL": true, "^WP": true, "^WR": true, "~WR": true, "^WS": true, "^WX": true,
-	// objetos, fontes e firmware gravados na impressora. As fontes levam dados binários com
+	// fontes e firmware gravados na impressora. As fontes levam dados binários com
 	// tamanho declarado, que não dá para acompanhar aqui; etiquetas prontas não usam.
-	"~DY": true, "~DB": true, "~DE": true, "~DS": true, "~DT": true, "~DU": true,
+	// (~DY tem regra própria: ver graphicTextDY.)
+	"~DB": true, "~DE": true, "~DS": true, "~DT": true, "~DU": true,
 }
 
 // blockedFamily: toda a família sai (rede ^N…, ~N… e senha, nome e idioma ^K…, ~K…).
@@ -89,6 +91,8 @@ func Guard(data []byte) Guarded {
 			// prefixo sozinho no fim do arquivo: fica como está
 		case blocked[upper] || blockedFamily[upper[:2]]:
 			keep = false
+		case upper == "~DY" && !graphicTextDY(params):
+			keep = false
 		case ramOnly[upper] && !onRAM(params):
 			keep = false
 		}
@@ -144,6 +148,28 @@ func onRAM(params string) bool {
 		return p[0] == 'R' || p[0] == 'r'
 	}
 	return true
+}
+
+// graphicTextDY diz se um ~DY (~DYd:f,b,x,t,w,dados) é gráfico em texto na memória R:: formato
+// b = A, extensão x = G (GRF), dados hexadecimais ou :Z64:/:B64:. Dados binários não dá para
+// acompanhar aqui (o tamanho deles é declarado e pode ter qualquer byte), então saem.
+func graphicTextDY(params string) bool {
+	f := strings.SplitN(strings.TrimLeft(params, " \r\n"), ",", 6)
+	if len(f) < 6 || !onRAM(f[0]) {
+		return false
+	}
+	up := func(i int) string { return strings.ToUpper(strings.TrimSpace(f[i])) }
+	return up(1) == "A" && (up(2) == "G" || up(2) == "GRF") && textData(f[5])
+}
+
+var (
+	hexDataRe = regexp.MustCompile(`^[0-9A-Fa-f\s]*$`)
+	b64DataRe = regexp.MustCompile(`(?i)^:(Z64|B64):[A-Za-z0-9+/=:\s]*$`)
+)
+
+// textData diz se os dados são texto: hexadecimal, ou Z64/B64 (base64 com prefixo).
+func textData(d string) bool {
+	return hexDataRe.MatchString(d) || b64DataRe.MatchString(strings.TrimSpace(d))
 }
 
 // pqQuantity lê o total de etiquetas de ^PQq,p,r,o.

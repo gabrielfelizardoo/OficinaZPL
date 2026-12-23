@@ -5,13 +5,18 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"image/draw"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -30,18 +35,23 @@ import (
 // ---------- pasta monitorada ----------
 
 type WatchStatus struct {
-	PDFPrinter string        `json:"pdfPrinter"`
-	Enabled    bool          `json:"enabled"`
-	Dir        string        `json:"dir"`
-	Running    bool          `json:"running"`
-	Log        []watch.Event `json:"log"`
+	PDFPrinter string `json:"pdfPrinter"`
+	Enabled    bool   `json:"enabled"`
+	Dir        string `json:"dir"`
+	Running    bool   `json:"running"`
+	// Waiting diz que a pasta não está disponível agora (HD externo, rede fora) e o monitor espera ela voltar.
+	Waiting bool          `json:"waiting"`
+	Log     []watch.Event `json:"log"`
 }
 
 func (a *App) watchStatus() WatchStatus {
 	a.mu.Lock()
-	defer a.mu.Unlock()
 	log := append([]watch.Event{}, a.watchLog...)
-	return WatchStatus{PDFPrinter: a.settings.WatchPDFPrinter, Enabled: a.settings.WatchEnabled, Dir: a.settings.WatchDir, Running: a.watcher != nil, Log: log}
+	w := a.watcher
+	st := WatchStatus{PDFPrinter: a.settings.WatchPDFPrinter, Enabled: a.settings.WatchEnabled, Dir: a.settings.WatchDir, Running: w != nil, Log: log}
+	a.mu.Unlock()
+	st.Waiting = w.Waiting() // fora do lock: o monitor também pega o lock do app ao avisar
+	return st
 }
 
 func (a *App) GetWatchStatus() WatchStatus { return a.watchStatus() }
@@ -106,31 +116,55 @@ func (a *App) SetWatch(enabled bool, dir, existing string) Result {
 	if enabled && !allowed {
 		return fail("escolha a pasta pelo botão Escolher…")
 	}
-	a.stopWatch()
-	a.mu.Lock()
-	a.settings.WatchEnabled = enabled
-	if allowed {
-		a.settings.WatchDir = dir
-	}
-	st := a.settings
-	a.mu.Unlock()
-	_ = a.store.SaveSettings(st)
 	if !enabled {
+		a.stopWatch()
+		a.mu.Lock()
+		a.settings.WatchEnabled = false
+		if allowed {
+			a.settings.WatchDir = dir
+		}
+		st := a.settings
+		a.mu.Unlock()
+		_ = a.store.SaveSettings(st)
 		return ok("Pasta monitorada desligada.")
 	}
+	// Ligar: a pasta é conferida antes de qualquer mudança. Se algo falhar, o monitoramento
+	// anterior volta como estava e as preferências não mudam.
+	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
+		return fail("a pasta %q não existe", dir)
+	}
+	a.mu.Lock()
+	wasRunning := a.watcher != nil
+	a.mu.Unlock()
+	restore := func() {
+		if wasRunning {
+			_ = a.startWatch() // ainda com a pasta antiga nas preferências
+		}
+	}
+	// A pasta antiga para enquanto os arquivos são movidos: senão ela poderia imprimir um
+	// deles no meio do caminho.
+	a.stopWatch()
 	moved := 0
 	if existing == "ignorar" && strings.TrimSpace(dir) != "" {
 		var err error
 		if moved, err = watch.SetAside(dir); err != nil {
+			restore()
 			return fail("não consegui mover os arquivos que já estavam na pasta: %v", err)
 		}
 	}
-	if err := a.startWatch(); err != nil {
+	if err := a.startWatchDir(dir); err != nil {
+		restore()
 		return fail("%v", err)
 	}
+	a.mu.Lock()
+	a.settings.WatchEnabled = true
+	a.settings.WatchDir = dir
+	st := a.settings
+	a.mu.Unlock()
+	_ = a.store.SaveSettings(st)
 	msg := fmt.Sprintf("Monitorando %s. Arquivos impressos vão para a subpasta \"%s\".", dir, watch.DoneDir)
 	if moved > 0 {
-		msg += fmt.Sprintf(" %d arquivo(s) que já estavam lá foram para \"%s\", sem imprimir.", moved, watch.IgnoredDir)
+		msg += fmt.Sprintf(" %d %s para \"%s\", sem imprimir.", moved, plural(moved, "arquivo que já estava lá foi", "arquivos que já estavam lá foram"), watch.IgnoredDir)
 	}
 	return ok("%s", msg)
 }
@@ -142,7 +176,12 @@ func (a *App) startWatch() error {
 	if strings.TrimSpace(dir) == "" {
 		return errors.New("escolha a pasta a monitorar")
 	}
-	w, err := watch.Start(dir, 2*time.Second, a.printFromWatch, func(ev watch.Event) {
+	return a.startWatchDir(dir)
+}
+
+// startWatchDir liga o monitor na pasta dada, sem gravar nada nas preferências.
+func (a *App) startWatchDir(dir string) error {
+	w, err := watch.StartWaiting(dir, 2*time.Second, a.printFromWatch, func(ev watch.Event) {
 		a.mu.Lock()
 		a.watchLog = append([]watch.Event{ev}, a.watchLog...)
 		if len(a.watchLog) > 50 {
@@ -174,11 +213,14 @@ func (a *App) stopWatch() {
 // zipPDFsFor lê os PDFs que vêm junto no .zip (lista de separação, DANFE) e diz quantos são.
 // Quando vão para a impressora (pdfPrinter != ""), são conferidos antes de imprimir qualquer
 // coisa: se algum não puder ir (grande demais, páginas demais), nada sai e o arquivo vai
-// para com-erro com o motivo.
+// para com-erro com o motivo. Se os PDFs são ignorados, nem um PDF ilegível barra as etiquetas.
 func zipPDFsFor(path, pdfPrinter string) ([]files.PDFFile, int, error) {
 	pdfs, skipped, err := files.ZipPDFs(path)
 	if err != nil {
-		return nil, 0, err
+		if pdfPrinter != "" {
+			return nil, 0, err
+		}
+		return nil, 0, nil
 	}
 	if pdfPrinter != "" && len(skipped) > 0 {
 		return nil, 0, fmt.Errorf("nada foi impresso: PDF do .zip que não pode ir para a impressora: %s", strings.Join(skipped, "; "))
@@ -186,13 +228,46 @@ func zipPDFsFor(path, pdfPrinter string) ([]files.PDFFile, int, error) {
 	return pdfs, len(pdfs) + len(skipped), nil
 }
 
+// problemsText descreve os arquivos que não entraram num .zip (ou num arquivo só).
+func problemsText(path string, skipped []string) string {
+	list := strings.Join(skipped, "; ")
+	switch {
+	case !strings.EqualFold(filepath.Ext(path), ".zip"):
+		return "o arquivo tem problema: " + list
+	case len(skipped) == 1:
+		return "1 arquivo do .zip tem problema: " + list
+	default:
+		return fmt.Sprintf("%d arquivos do .zip têm problema: %s", len(skipped), list)
+	}
+}
+
+// splitNotLabels separa, dos arquivos recusados de um .zip, os textos que não são etiqueta (um
+// "leia-me.txt", por exemplo): eles não impedem de imprimir os outros. Um .zpl sem etiqueta é problema.
+func splitNotLabels(skipped []string) (problems, notLabels []string) {
+	for _, s := range skipped {
+		name, isText := strings.CutSuffix(s, " (não tem etiquetas ZPL)")
+		if isText && !strings.EqualFold(filepath.Ext(name), ".zpl") {
+			notLabels = append(notLabels, s)
+		} else {
+			problems = append(problems, s)
+		}
+	}
+	return
+}
+
 // printFromWatch imprime um arquivo que chegou na pasta, com os ajustes e separadores escolhidos.
+// Um .zip (ou arquivo) vira UM trabalho só: uma linha no Histórico, com as etiquetas de todos os
+// arquivos dele, na ordem. Se algum arquivo do .zip não puder ser lido, nada é impresso.
 func (a *App) printFromWatch(path string) (string, error) {
 	loaded, skipped := files.Load(path)
+	skipped, notLabels := splitNotLabels(skipped)
 	if len(loaded) == 0 {
-		if len(skipped) > 0 {
-			return "", errors.New(skipped[0])
-		}
+		skipped = append(skipped, notLabels...)
+	}
+	if len(skipped) > 0 {
+		return "", fmt.Errorf("nada foi impresso: %s", problemsText(path, skipped))
+	}
+	if len(loaded) == 0 {
 		return "", errors.New("nenhuma etiqueta no arquivo")
 	}
 	a.mu.Lock()
@@ -206,37 +281,44 @@ func (a *App) printFromWatch(path string) (string, error) {
 	}
 	// Arquivo que caiu na pasta sem ninguém olhar: sem comandos que mudam a impressora
 	// para sempre, e sem ^PQ que esvazie o rolo. Tudo é conferido antes de imprimir.
-	type job struct {
-		name  string
-		data  []byte
-		items int
-	}
-	var jobs []job
+	var labels []zpl.Label
 	var removed []string
-	total := 0
+	group := 0
 	for _, l := range loaded {
 		g := zpl.Guard([]byte(l.Text))
 		removed = append(removed, g.Removed...)
 		doc := zpl.Parse(string(g.Data))
-		items := zpl.BuildJob(doc.Labels, zpl.JobOptions{Separator: sep, Adjust: adj})
-		if len(items) == 0 {
-			continue
+		// grupos de arquivos diferentes não se misturam: o separador entra também entre eles
+		next := group
+		for _, lb := range doc.Labels {
+			if lb.Group >= 0 {
+				lb.Group += group
+				next = max(next, lb.Group+1)
+			}
+			labels = append(labels, lb)
 		}
-		total += rawLabelCount(items)
-		if total > bridge.MaxLabels {
-			return "", fmt.Errorf("o arquivo faria sair mais de %d etiquetas (contando o ^PQ): nada foi impresso; abra e imprima pelo app se for isso mesmo", bridge.MaxLabels)
-		}
-		jobs = append(jobs, job{"Pasta: " + l.Name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items)})
+		group = next
 	}
-	if len(jobs) == 0 {
+	items := zpl.BuildJob(labels, zpl.JobOptions{Separator: sep, Adjust: adj})
+	if len(items) == 0 {
 		return "", errors.New("nenhuma etiqueta no arquivo")
 	}
-	for _, j := range jobs {
-		if err := a.send(j.name, j.data, j.items, 1); err != nil {
-			return "", err
-		}
+	total := rawLabelCount(items)
+	if total > bridge.MaxLabels {
+		return "", fmt.Errorf("o arquivo faria sair mais de %d etiquetas (contando o ^PQ): nada foi impresso; abra e imprima pelo app se for isso mesmo", bridge.MaxLabels)
 	}
-	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", total, a.currentPrinter())
+	// um envio só, com o nome do .zip: uma linha no Histórico
+	if err := a.send("Pasta: "+filepath.Base(path), []byte(zpl.Join(items, adj, 1)), total, 1); err != nil {
+		var pe *printerError
+		if !errors.As(err, &pe) {
+			return "", fmt.Errorf("nada foi impresso: %v", err)
+		}
+		return "", fmt.Errorf("a impressora falhou: parte das etiquetas pode ter saído; confira antes de pôr o arquivo de novo (%v)", err)
+	}
+	msg := fmt.Sprintf("%d etiqueta%s enviada%s para %s", total, pluralS(total), pluralS(total), a.currentPrinter())
+	if len(notLabels) > 0 {
+		msg += " · não são etiquetas: " + strings.Join(notLabels, ", ")
+	}
 	if len(removed) > 0 {
 		msg += " · comandos de configuração da impressora ignorados: " + strings.Join(slices.Compact(slices.Sorted(slices.Values(removed))), ", ")
 	}
@@ -244,21 +326,23 @@ func (a *App) printFromWatch(path string) (string, error) {
 	switch {
 	case nPDF == 0:
 	case pdfPrinter == "":
-		msg += fmt.Sprintf(" · %d PDF(s) do .zip ignorado(s) (escolha uma impressora para eles)", nPDF)
+		msg += fmt.Sprintf(" · %d PDF%s do .zip ignorado%s (escolha uma impressora para eles)", nPDF, pluralS(nPDF), pluralS(nPDF))
 	default:
 		for _, p := range pdfs {
 			if err := printer.PrintPDF(pdfPrinter, "Pasta: "+p.Name, p.Data); err != nil {
 				return "", fmt.Errorf("etiquetas impressas, mas o PDF %s falhou: %v", p.Name, err)
 			}
 		}
-		msg += fmt.Sprintf(" · %d PDF(s) enviado(s) para %s", len(pdfs), pdfPrinter)
+		msg += fmt.Sprintf(" · %d PDF%s enviado%s para %s", len(pdfs), pluralS(len(pdfs)), pluralS(len(pdfs)), pdfPrinter)
 	}
 	return msg, nil
 }
 
 // ---------- modo estação (leitor de código de barras) ----------
 
-// codesFor lista os códigos que identificam uma etiqueta salva: códigos de barras, QR, SKU e nome.
+// codesFor lista os códigos que identificam uma etiqueta salva: códigos de barras, QR e SKU.
+// Vêm como estão, limpos (sem os controles do Code 128) e nas formas EAN/UPC que o leitor pode
+// mandar (ver eanForms).
 func (a *App) codesFor(id string) []string {
 	it, found := a.lib.Get(id)
 	if !found {
@@ -277,35 +361,124 @@ func (a *App) codesFor(id string) []string {
 	if doc := zpl.Parse(raw); len(doc.Labels) > 0 && doc.Labels[0].SKU != "" {
 		codes = append(codes, doc.Labels[0].SKU)
 	}
-	return append(codes, it.Name)
+	out := slices.Clone(codes)
+	for _, c := range codes {
+		k := cleanCode(c)
+		out = append(out, k)
+		out = append(out, eanForms(k)...)
+	}
+	return out
+}
+
+// aimRe pega o prefixo AIM que alguns leitores põem antes do código (]C1, ]E0…): não faz parte dele.
+var aimRe = regexp.MustCompile(`^\][A-Za-z][0-9]`)
+
+// code128Ctl tira os controles do ZPL que aparecem no texto de um Code 128: >:, >;, >5, >6, >9 e
+// >8 (FNC1) somem; >0 vale ">".
+var code128Ctl = strings.NewReplacer(">:", "", ">;", "", ">5", "", ">6", "", ">9", "", ">8", "", ">0", ">")
+
+// cleanCode tira os controles do Code 128 (ver code128Ctl).
+func cleanCode(s string) string { return code128Ctl.Replace(s) }
+
+// eanForms devolve as outras formas numéricas em que um EAN/UPC salvo pode chegar pelo leitor:
+//   - sem o verificador (EAN-8, UPC-A, EAN-13 digitados sem ele): com o verificador calculado;
+//   - UPC-A de 12 números: com o 0 da frente, mas só se o EAN resultante fecha;
+//   - EAN-13 com 0 da frente que fecha: sem o 0 (UPC-A).
+func eanForms(d string) []string {
+	if !allDigits(d) {
+		return nil
+	}
+	switch len(d) {
+	case 7:
+		return []string{d + string(eanCheck(d))}
+	case 11:
+		withCheck := d + string(eanCheck(d))
+		return []string{withCheck, "0" + withCheck}
+	case 12:
+		full := d + string(eanCheck(d))
+		out := []string{full}
+		if full[0] == '0' { // UPC-A do Criador (é um EAN-13 com 0 na frente): o leitor manda sem o 0
+			out = append(out, full[1:])
+		}
+		if validEAN("0" + d) {
+			out = append(out, "0"+d)
+		}
+		return out
+	case 13:
+		if d[0] == '0' && validEAN(d) {
+			return []string{d[1:]}
+		}
+	}
+	return nil
+}
+
+// eanCheck calcula o verificador de EAN/UPC para os números sem ele (pesos 3 e 1, contando do fim).
+func eanCheck(body string) byte {
+	sum := 0
+	for i := 0; i < len(body); i++ {
+		d := int(body[len(body)-1-i] - '0')
+		if i%2 == 0 {
+			sum += 3 * d
+		} else {
+			sum += d
+		}
+	}
+	return byte('0' + (10-sum%10)%10)
+}
+
+// validEAN diz se o último número é o verificador certo do resto.
+func validEAN(code string) bool {
+	return len(code) > 1 && allDigits(code) && eanCheck(code[:len(code)-1]) == code[len(code)-1]
+}
+
+func allDigits(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func normCode(s string) string {
 	return strings.ToUpper(strings.Join(strings.Fields(s), ""))
 }
 
-// StationFind procura na biblioteca a etiqueta do código lido.
+// StationFind procura na biblioteca a etiqueta do código lido. Primeiro o código idêntico ao lido
+// (coincidência exata); depois o mesmo código sem diferença de maiúsculas, espaços, controles e
+// prefixo AIM; por último o nome. Dois itens com o mesmo código: vale o primeiro da lista.
 func (a *App) StationFind(code string) (LibItem, error) {
-	want := normCode(code)
-	if want == "" {
+	raw := strings.TrimSpace(code)
+	want := normCode(cleanCode(aimRe.ReplaceAllString(raw, "")))
+	if raw == "" || want == "" {
 		return LibItem{}, errors.New("código vazio")
 	}
 	items := a.LibraryItems()
-	// 1º: código de barras/QR/SKU idêntico; 2º: nome idêntico.
-	for _, li := range items {
-		codes := a.codesFor(li.ID)
-		for _, c := range codes[:len(codes)-1] {
+	codes := make([][]string, len(items))
+	for i, li := range items {
+		codes[i] = a.codesFor(li.ID)
+	}
+	for i, li := range items {
+		if slices.Contains(codes[i], raw) {
+			return li, nil
+		}
+	}
+	for i, li := range items {
+		for _, c := range codes[i] {
 			if normCode(c) == want {
 				return li, nil
 			}
 		}
 	}
 	for _, li := range items {
-		if normCode(li.Name) == want {
+		if normCode(li.Name) == normCode(raw) {
 			return li, nil
 		}
 	}
-	return LibItem{}, fmt.Errorf("nenhuma etiqueta da biblioteca tem o código %q", strings.TrimSpace(code))
+	return LibItem{}, fmt.Errorf("nenhuma etiqueta da biblioteca tem o código %q", raw)
 }
 
 // StationPrint imprime a etiqueta encontrada (com sequencial continuando de onde parou).
@@ -323,7 +496,7 @@ func (a *App) stationPrintLocked(q QueueItem, printer string) Result {
 	if !found {
 		return fail("etiqueta não encontrada")
 	}
-	if it.Design != nil && designer.Variables(*it.Design).UsesSeq && q.SeqStart <= 0 {
+	if it.Design != nil && designer.Variables(*it.Design).UsesSeq && q.SeqStart <= 0 && !q.SeqSet {
 		q.SeqStart = it.LastSeq + 1
 		if q.SeqDigits == 0 {
 			q.SeqDigits = 3
@@ -464,7 +637,7 @@ func (a *App) AddImageLabels(req ImageLabelsRequest) Result {
 	a.nextID++
 	a.files = append(a.files, &fileEntry{ID: fmt.Sprintf("f%d", a.nextID), Name: req.Name, Doc: doc})
 	a.mu.Unlock()
-	return ok("%d etiqueta(s) criada(s) a partir do PDF, em %s x %s mm.", len(req.Images), zpl.FormatMM(req.WidthMM), zpl.FormatMM(req.HeightMM))
+	return ok("%d etiqueta%s criada%s a partir do PDF, em %s x %s mm.", len(req.Images), pluralS(len(req.Images)), pluralS(len(req.Images)), zpl.FormatMM(req.WidthMM), zpl.FormatMM(req.HeightMM))
 }
 
 // ---------- servidor na rede local ----------
@@ -506,9 +679,11 @@ func (b serverBackend) Print(req server.PrintRequest) (string, error) {
 	q := QueueItem{ID: req.ID, Quantity: req.Quantity, Vars: req.Vars, SeqStart: req.SeqStart, SeqDigits: req.SeqDigits}
 	seq := it.Design != nil && designer.Variables(*it.Design).UsesSeq
 	if seq {
-		if q.SeqStart <= 0 {
+		// SeqAuto: a página não mexeu no número (ver PrintRequest); 0 digitado vale como número
+		if req.SeqAuto {
 			q.SeqStart = max(it.LastSeq, 0) + 1
 		}
+		q.SeqSet = true // já decidido aqui
 		if q.Quantity < 1 || q.SeqStart > server.MaxSeq-(q.Quantity-1) {
 			return "", fmt.Errorf("a numeração passaria de %d, o maior número possível; escolha um número inicial menor", server.MaxSeq)
 		}
@@ -543,10 +718,10 @@ func (b serverBackend) PrintRaw(name string, data []byte, maxLabels int) (string
 	if n > maxLabels {
 		return "", 0, &server.LabelLimitError{Labels: n}
 	}
-	if err := b.a.send("Rede: "+name, []byte(zpl.Join(doc.Preamble, items, adj, 1)), len(items), 1); err != nil {
+	if err := b.a.send("Rede: "+name, []byte(zpl.Join(items, adj, 1)), n, 1); err != nil {
 		return "", 0, err
 	}
-	msg := fmt.Sprintf("%d etiqueta(s) enviada(s) para %s", n, b.a.currentPrinter())
+	msg := fmt.Sprintf("%d etiqueta%s enviada%s para %s", n, pluralS(n), pluralS(n), b.a.currentPrinter())
 	if len(g.Removed) > 0 {
 		msg += ". Comandos de configuração da impressora ignorados: " + strings.Join(g.Removed, ", ")
 	}
@@ -559,26 +734,9 @@ func rawLabelCount(items []zpl.JobItem) int {
 	const ceiling = 1 << 30 // só evita estouro na soma; o limite do servidor é bem menor
 	n := 0
 	for _, it := range items {
-		n = min(n+pqCopies(it.Raw), ceiling)
+		n = min(n+zpl.Copies(it.Raw), ceiling)
 	}
 	return n
-}
-
-// pqCopies lê a quantidade do último ^PQ da etiqueta (1 se não houver).
-func pqCopies(raw string) int {
-	up := strings.ToUpper(raw)
-	i := strings.LastIndex(up, "^PQ")
-	if i < 0 {
-		return 1
-	}
-	q := 0
-	for _, c := range strings.TrimLeft(up[i+3:], " ") {
-		if c < '0' || c > '9' {
-			break
-		}
-		q = min(q*10+int(c-'0'), 99_999_999) // o maior ^PQ que a impressora aceita
-	}
-	return max(q, 1)
 }
 
 func (b serverBackend) PrinterName() string { return b.a.currentPrinter() }
@@ -590,12 +748,19 @@ type ServerStatus struct {
 	// HasPIN diz se o servidor exige PIN. Ligado sem PIN não deveria acontecer;
 	// se acontecer, a tela mostra um aviso vermelho.
 	HasPIN bool `json:"hasPin"`
+	// Error é por que o servidor não está ligado, se ele está ligado nas preferências e não rodando.
+	Error string `json:"error"`
 	// PIN é o PIN atual, para a tela mostrar (escondido até a pessoa pedir).
 	// Vazio até o servidor ser ligado pela primeira vez.
 	PIN  string   `json:"pin"`
 	URLs []string `json:"urls"`
-	QR   string   `json:"qr"`
+	// QR é o QR do primeiro endereço; QRs tem um por endereço (até 4), nunca nulo.
+	QR  string   `json:"qr"`
+	QRs []string `json:"qrs"`
 }
+
+// maxQRs é quantos QR codes o status leva (um por endereço da máquina).
+const maxQRs = 4
 
 // GetServerStatus informa se o servidor está ligado e os endereços para abrir no celular.
 func (a *App) GetServerStatus() ServerStatus {
@@ -605,17 +770,25 @@ func (a *App) GetServerStatus() ServerStatus {
 		st.PIN, st.HasPIN = a.settings.ServerPIN, true
 	}
 	srv := a.srv
+	srvErr := a.srvErr
 	a.mu.Unlock()
 	if srv != nil && srv.Running() {
 		st.Running = true
 		st.HasPIN = srv.HasPIN()
 		st.URLs = srv.URLs()
-		if len(st.URLs) > 0 {
-			st.QR = qrPNG(st.URLs[0])
-		}
 	}
 	if st.URLs == nil {
 		st.URLs = []string{}
+	}
+	st.QRs = []string{}
+	for _, u := range st.URLs[:min(len(st.URLs), maxQRs)] {
+		st.QRs = append(st.QRs, qrPNG(u))
+	}
+	if len(st.QRs) > 0 {
+		st.QR = st.QRs[0]
+	}
+	if st.Enabled && !st.Running {
+		st.Error = srvErr
 	}
 	return st
 }
@@ -627,7 +800,17 @@ func qrPNG(text string) string {
 	if err != nil {
 		return ""
 	}
-	data, err := render.PNG(img)
+	// só o QR, no meio, com a margem branca de 4 módulos que o leitor pede
+	x, y, w, h, found := render.ContentBox(img)
+	if !found {
+		return ""
+	}
+	const margin = 4 * 8
+	dots := func(mm float64) int { return int(math.Round(mm * zpl.DotsPerMM)) }
+	out := image.NewRGBA(image.Rect(0, 0, dots(w)+2*margin, dots(h)+2*margin))
+	draw.Draw(out, out.Bounds(), image.White, image.Point{}, draw.Src)
+	draw.Draw(out, image.Rect(margin, margin, margin+dots(w), margin+dots(h)), img, img.Bounds().Min.Add(image.Pt(dots(x), dots(y))), draw.Src)
+	data, err := render.PNG(out)
 	if err != nil {
 		return ""
 	}
@@ -698,6 +881,17 @@ func (a *App) ensureServerPIN() (string, error) {
 }
 
 func (a *App) startServer() error {
+	err := a.startServerNow()
+	a.mu.Lock()
+	a.srvErr = ""
+	if err != nil {
+		a.srvErr = err.Error()
+	}
+	a.mu.Unlock()
+	return err
+}
+
+func (a *App) startServerNow() error {
 	pin, err := a.ensureServerPIN()
 	if err != nil {
 		return fmt.Errorf("não consegui criar o PIN do servidor: %v", err)
@@ -736,6 +930,8 @@ type SheetInfo struct {
 	Headers []string   `json:"headers"`
 	Preview [][]string `json:"preview"`
 	Rows    int        `json:"rows"`
+	Hidden  int        `json:"hidden"` // linhas escondidas que ficaram de fora
+	Lines   []int      `json:"lines"`  // número da linha na planilha de cada linha do preview
 }
 
 // OpenSheet abre um CSV ou XLSX para imprimir etiquetas em lote.
@@ -758,7 +954,11 @@ func (a *App) OpenSheet() (SheetInfo, error) {
 	if len(prev) > 5 {
 		prev = prev[:5]
 	}
-	return SheetInfo{Name: filepath.Base(path), Headers: t.Headers, Preview: prev, Rows: len(t.Rows)}, nil
+	lines := make([]int, len(prev))
+	for i := range prev {
+		lines[i] = t.Line(i)
+	}
+	return SheetInfo{Name: filepath.Base(path), Headers: t.Headers, Preview: prev, Rows: len(t.Rows), Hidden: t.Hidden, Lines: lines}, nil
 }
 
 // SheetJob descreve como ligar as colunas às variáveis da etiqueta.
@@ -769,6 +969,7 @@ type SheetJob struct {
 	SeqStart  int               `json:"seqStart"`
 	SeqDigits int               `json:"seqDigits"`
 	Action    string            `json:"action"` // imprimir, pdf, zpl, contar
+	ItemID    string            `json:"itemId"` // etiqueta da Biblioteca ("" = não salva): guarda o último número
 }
 
 type SheetResult struct {
@@ -776,10 +977,22 @@ type SheetResult struct {
 	Message string `json:"message"`
 	Units   int    `json:"units"`
 	Rows    int    `json:"rows"`
+	NextSeq int    `json:"nextSeq"` // próximo número livre (sugestão para a próxima vez)
+	// Warnings são avisos que não impedem a impressão (linhas de fora, avisos do desenho); nunca nulo.
+	Warnings []string `json:"warnings"`
 }
 
 // RunSheet gera uma etiqueta para cada linha (repetida pela coluna de quantidade).
+// warnings nunca é nulo: a tela sempre recebe uma lista.
 func (a *App) RunSheet(job SheetJob) SheetResult {
+	res := a.runSheet(job)
+	if res.Warnings == nil {
+		res.Warnings = []string{}
+	}
+	return res
+}
+
+func (a *App) runSheet(job SheetJob) SheetResult {
 	a.mu.Lock()
 	t := a.sheet
 	adj := a.settings.Adjust()
@@ -796,29 +1009,41 @@ func (a *App) RunSheet(job SheetJob) SheetResult {
 	if err != nil {
 		return SheetResult{Message: err.Error()}
 	}
+	nameVar := sheetNameVar(job.Design, job.Mapping)
+	var warn sheetWarnings
 	var items []zpl.ComposeItem
-	seq, units := job.SeqStart, 0
+	var linhas []sheetLinha
+	seq, units, zeroRows := job.SeqStart, 0, 0
 	for r, row := range t.Rows {
 		qty := qtys[r]
 		if qty <= 0 {
+			zeroRows++
 			continue
 		}
 		vars := map[string]string{}
 		for v, col := range job.Mapping {
-			if i := t.Column(col); i >= 0 {
-				vars[v] = row[i]
+			i := t.Column(col)
+			if i < 0 {
+				continue
 			}
+			if sheet.IsErrorValue(row[i]) {
+				return SheetResult{Message: fmt.Sprintf("linha %d da planilha: a coluna %s tem o erro %s", t.Line(r), col, strings.TrimSpace(row[i]))}
+			}
+			vars[v] = row[i]
 		}
-		raws, probs := designer.Batch(job.Design, designer.Values{Vars: vars, SeqStart: seq, SeqDigits: job.SeqDigits}, qty)
+		// célula vazia numa coluna ligada é texto vazio (EmptyOK), não valor que falta
+		vals := designer.Values{Vars: vars, SeqStart: seq, SeqDigits: job.SeqDigits, EmptyOK: true}
+		raws, probs := designer.Batch(job.Design, vals, qty)
 		if len(probs) > 0 {
-			return SheetResult{Message: fmt.Sprintf("linha %d da planilha: %s", r+2, probs[0].Message)}
+			return SheetResult{Message: fmt.Sprintf("linha %d da planilha: %s", t.Line(r), probs[0].Message)}
 		}
-		name := fmt.Sprintf("linha %d", r+2)
-		for _, v := range vars {
-			if strings.TrimSpace(v) != "" {
-				name = v
-				break
-			}
+		for _, p := range designer.Warnings(job.Design, vals) {
+			warn.add(t.Line(r), p.Message)
+		}
+		linhas = append(linhas, sheetLinha{line: t.Line(r), vals: vals})
+		name := strings.TrimSpace(vars[nameVar])
+		if name == "" {
+			name = fmt.Sprintf("linha %d", t.Line(r))
 		}
 		items = append(items, zpl.ComposeItem{Raws: raws, Name: name})
 		seq += qty
@@ -827,25 +1052,172 @@ func (a *App) RunSheet(job SheetJob) SheetResult {
 	if units == 0 {
 		return SheetResult{Message: "nenhuma linha com quantidade para imprimir"}
 	}
+	a.sheetClipped(job.Design, linhas, &warn)
+	var notes []string
+	if zeroRows > 0 {
+		notes = append(notes, fmt.Sprintf("%d %s de fora por quantidade vazia ou zero", zeroRows, plural(zeroRows, "linha ficou", "linhas ficaram")))
+	}
+	if t.Hidden > 0 {
+		notes = append(notes, fmt.Sprintf("%d %s", t.Hidden, plural(t.Hidden, "linha escondida na planilha ficou de fora", "linhas escondidas na planilha ficaram de fora")))
+	}
 	size := job.Design.Size()
 	adj.Size = &size
 	rows := zpl.Compose(items, size, sep)
-	res := SheetResult{OK: true, Units: units, Rows: len(rows)}
+	res := SheetResult{OK: true, Units: units, Rows: len(rows), NextSeq: job.SeqStart + units,
+		Warnings: append(notes, warn.list()...)}
 	switch job.Action {
 	case "contar":
-		res.Message = fmt.Sprintf("%d etiqueta(s) em %d linha(s) do rolo", units, len(rows))
+		res.Message = fmt.Sprintf("%d etiqueta%s em %d linha%s do rolo", units, pluralS(units), len(rows), pluralS(len(rows)))
 		return res
 	case "pdf":
 		r := a.savePDF(jobsFor("", rows), adj, "etiquetas.pdf")
 		res.OK, res.Message = r.OK, r.Message
 	case "zpl":
-		r := a.saveZPL(zpl.Join("", rowsToItems(rows), adj, 1), "etiquetas.zpl")
+		r := a.saveZPL(zpl.Join(rowsToItems(rows), adj, 1), "etiquetas.zpl")
 		res.OK, res.Message = r.OK, r.Message
 	default:
-		if err := a.send("Planilha", []byte(zpl.Join("", rowsToItems(rows), adj, 1)), len(rows), 1); err != nil {
-			return SheetResult{Message: err.Error()}
+		// A numeração da planilha e a do Criador ou do celular não podem se cruzar (ver seqMu).
+		// Só aqui: salvar PDF ou ZPL espera a pessoa na janela, e não pode travar as impressões.
+		a.seqMu.Lock()
+		defer a.seqMu.Unlock()
+		if err := a.send("Planilha", []byte(zpl.Join(rowsToItems(rows), adj, 1)), units, 1); err != nil {
+			return SheetResult{Message: err.Error() + seqFailNote(err, job.Design)}
 		}
-		res.Message = fmt.Sprintf("%d etiqueta(s) em %d linha(s) enviadas para %s.", units, len(rows), a.currentPrinter())
+		a.rememberItemSeq(job.ItemID, job.Design, job.SeqStart, units)
+		res.Message = fmt.Sprintf("%d etiqueta%s em %d linha%s enviada%s para %s.", units, pluralS(units), len(rows), pluralS(len(rows)), pluralS(units), a.currentPrinter())
 	}
 	return res
+}
+
+// sheetVarRe pega as variáveis {{nome}} de um texto.
+var sheetVarRe = regexp.MustCompile(`\{\{([^{}]+)\}\}`)
+
+// sheetNameVar escolhe a variável que dá o nome ao separador (e à linha, se a célula está vazia):
+// a primeira que aparece num texto do desenho e está ligada a uma coluna; se nenhuma, a primeira
+// coluna ligada em ordem alfabética. A escolha é a mesma em todas as linhas.
+func sheetNameVar(d designer.Design, mapping map[string]string) string {
+	for _, e := range d.Elements {
+		if e.Type != "texto" {
+			continue
+		}
+		for _, m := range sheetVarRe.FindAllStringSubmatch(e.Text, -1) {
+			if v := strings.ToLower(strings.TrimSpace(m[1])); mapping[v] != "" {
+				return v
+			}
+		}
+	}
+	vars := slices.Collect(maps.Keys(mapping))
+	slices.SortFunc(vars, func(x, y string) int {
+		if c := strings.Compare(mapping[x], mapping[y]); c != 0 {
+			return c
+		}
+		return strings.Compare(x, y)
+	})
+	if len(vars) == 0 {
+		return ""
+	}
+	return vars[0]
+}
+
+// sheetLinha é uma linha da planilha que sai impressa: o número dela e os valores das variáveis.
+type sheetLinha struct {
+	line int
+	vals designer.Values
+}
+
+// sheetClipped avisa, para cada texto, código ou QR code com variável, que o valor de algumas
+// linhas não cabe na etiqueta. Mede os valores mais compridos (até 12; se algum passa da borda,
+// mede mais até achar 12 seguidos que cabem, ou 60 no total), porque medir todas as 5.000 linhas
+// seria lento. O aviso não leva mm: ele junta as linhas que têm o mesmo problema.
+func (a *App) sheetClipped(d designer.Design, linhas []sheetLinha, warn *sheetWarnings) {
+	const primeiros, seguidos, total = 12, 12, 60
+	size := d.UnitSize()
+	adj := zpl.Adjust{Size: &size}
+	for _, e := range d.Elements {
+		if (e.Type != "texto" && e.Type != "codigo" && e.Type != "qr") || !designer.TemVariavel(e.Text) {
+			continue
+		}
+		// texto já com os valores -> linhas que o têm
+		porValor := map[string][]int{}
+		for _, l := range linhas {
+			t, _ := l.vals.Apply(e.Text)
+			porValor[t] = append(porValor[t], l.line)
+		}
+		valores := make([]string, 0, len(porValor))
+		for v := range porValor {
+			valores = append(valores, v)
+		}
+		slices.SortFunc(valores, func(x, y string) int {
+			if n, m := utf8.RuneCountInString(x), utf8.RuneCountInString(y); n != m {
+				return m - n // mais compridos primeiro
+			}
+			return strings.Compare(x, y)
+		})
+		msg := d.ElementLabel(e.ID) + " não cabe na etiqueta e vai sair cortado"
+		medidos, cabem := 0, 0
+		for _, v := range valores {
+			if medidos >= total || (medidos >= primeiros && cabem >= seguidos) {
+				break
+			}
+			medidos++
+			// o mesmo elemento, com o texto que a linha vai imprimir (sem variáveis)
+			e2 := e
+			e2.Text = v
+			one := d
+			one.Elements = []designer.Element{e2}
+			m := medeElemento(one, designer.Values{}, e2, adj)
+			if len(bordaProblemas(one, e2, m)) == 0 {
+				cabem++
+				continue
+			}
+			cabem = 0
+			for _, line := range porValor[v] {
+				warn.add(line, msg)
+			}
+		}
+	}
+}
+
+// sheetWarnings junta os avisos iguais: cada texto aparece uma vez, com as linhas em que aconteceu.
+type sheetWarnings struct {
+	order []string
+	lines map[string][]int
+}
+
+func (w *sheetWarnings) add(line int, msg string) {
+	if w.lines == nil {
+		w.lines = map[string][]int{}
+	}
+	if _, seen := w.lines[msg]; !seen {
+		w.order = append(w.order, msg)
+	}
+	w.lines[msg] = append(w.lines[msg], line)
+}
+
+// list devolve até 5 avisos, cada um com as linhas da planilha.
+func (w *sheetWarnings) list() []string {
+	const maxWarn = 5
+	out := []string{}
+	for i, msg := range w.order {
+		if i == maxWarn {
+			out = append(out, fmt.Sprintf("e mais %d aviso%s", len(w.order)-maxWarn, pluralS(len(w.order)-maxWarn)))
+			break
+		}
+		lines := w.lines[msg]
+		if len(lines) == 1 {
+			out = append(out, fmt.Sprintf("linha %d da planilha: %s", lines[0], msg))
+			continue
+		}
+		const maxLines = 8
+		var nums []string
+		for _, n := range lines[:min(len(lines), maxLines)] {
+			nums = append(nums, strconv.Itoa(n))
+		}
+		list := strings.Join(nums, ", ")
+		if more := len(lines) - maxLines; more > 0 {
+			list += fmt.Sprintf(" e mais %d", more)
+		}
+		out = append(out, fmt.Sprintf("linhas %s da planilha: %s", list, msg))
+	}
+	return out
 }

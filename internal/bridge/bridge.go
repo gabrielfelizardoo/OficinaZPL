@@ -15,15 +15,18 @@
 package bridge
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -47,6 +50,18 @@ const (
 	// MaxLabels é o máximo de etiquetas que um pedido faz a impressora soltar, somando o
 	// ^PQ do próprio ZPL e as cópias. Um site autorizado não esvazia o rolo de uma vez.
 	MaxLabels = 10_000
+)
+
+// Mensagens do 403 para um site que não pode imprimir (a ponte e o Browser Print usam as mesmas).
+const (
+	// MsgCooling: o site foi recusado há pouco e ainda está de castigo (não foi perguntado).
+	MsgCooling = "Este site foi recusado há pouco. No OficinaZPL, em Configurações → Integração com sites, clique em “Perguntar de novo”, ou tente daqui a 2 minutos."
+	// MsgDenied: quem está no computador recusou agora.
+	MsgDenied = "Este site foi recusado agora. Se foi sem querer, no OficinaZPL, em Configurações → Integração com sites, clique em “Perguntar de novo”, ou tente daqui a 2 minutos."
+	// MsgNoAnswer: não houve recusa; a pergunta expirou ou a fila de sites estava cheia.
+	MsgNoAnswer = "Este site não foi autorizado agora: ninguém respondeu a tempo ou há muitos sites esperando. Tente de novo em instantes; se precisar, peça para liberar no OficinaZPL (Configurações → Integração com sites)."
+	// MsgClosing: a integração está sendo desligada.
+	MsgClosing = "A integração com sites está sendo desligada. Tente de novo quando o OficinaZPL estiver aberto."
 )
 
 // Tempos-limite dos servidores locais (ponte e Browser Print). O de escrita cobre a espera
@@ -86,6 +101,26 @@ func WebPageWithoutOrigin(r *http.Request) bool {
 	return site != "" && site != "none"
 }
 
+// KeepBody lê o corpo antes de esperar a resposta de quem está no computador. O Go só
+// percebe que o site desistiu (a conexão caiu) depois de ler o corpo. O corpo volta para
+// o handler, com o mesmo erro se a leitura falhou (corpo grande demais, por exemplo).
+func KeepBody(r *http.Request) {
+	if r.Body == nil {
+		return
+	}
+	data, err := io.ReadAll(r.Body)
+	var rest io.Reader = bytes.NewReader(data)
+	if err != nil {
+		rest = io.MultiReader(rest, errReader{err})
+	}
+	r.Body = io.NopCloser(rest)
+}
+
+// errReader devolve sempre o mesmo erro (a leitura que falhou, guardada por KeepBody).
+type errReader struct{ err error }
+
+func (e errReader) Read([]byte) (int, error) { return 0, e.err }
+
 // AllowCORS deixa o site (o Origin do pedido, como veio) ler a resposta.
 func AllowCORS(w http.ResponseWriter, rawOrigin string) {
 	w.Header().Set("Access-Control-Allow-Origin", rawOrigin)
@@ -102,8 +137,11 @@ type Backend interface {
 	PrintLibrary(origin, code string, quantity int, printer string, vars map[string]string) (string, error)
 	// Allowed diz se o site já foi autorizado.
 	Allowed(origin string) bool
-	// Approve pergunta a quem está no computador se o site pode imprimir (bloqueia até a resposta).
-	Approve(origin string) bool
+	// Approve pergunta a quem está no computador se o site pode imprimir (bloqueia até a
+	// resposta, ou até ctx ser cancelado pelo site que desistiu).
+	Approve(ctx context.Context, origin string) bool
+	// Cooling diz se o site foi recusado há pouco e não pode perguntar de novo ainda.
+	Cooling(origin string) bool
 }
 
 // ErrNotFound é devolvido pelo Backend quando a etiqueta pedida não existe na biblioteca.
@@ -114,8 +152,9 @@ type Server struct {
 	b    Backend
 	port int
 
-	mu  sync.Mutex
-	srv *http.Server
+	closing atomic.Bool // desligando: nenhum pedido novo é atendido
+	mu      sync.Mutex
+	srv     *http.Server
 }
 
 func New(b Backend) *Server { return &Server{b: b, port: DefaultPort} }
@@ -132,12 +171,19 @@ func (s *Server) Start(port int) error {
 	srv := NewHTTPServer(s.Handler(port))
 	s.mu.Lock()
 	s.port, s.srv = port, srv
+	s.closing.Store(false)
 	s.mu.Unlock()
 	go func() { _ = srv.Serve(ln) }()
 	return nil
 }
 
-// Stop desliga a ponte.
+// Refuse para de aceitar pedidos novos, sem fechar os que estão em andamento. Ao desligar:
+// Refuse, cancelar as perguntas abertas (Approvals.CancelAll) e Stop. Nessa ordem nenhum
+// pedido entra na fila de perguntas depois do cancelamento.
+func (s *Server) Refuse() { s.closing.Store(true) }
+
+// Stop desliga a ponte. Quem ainda estiver ligado depois de 3 s perde a conexão.
+// Antes de chamar, ver Refuse.
 func (s *Server) Stop() error {
 	s.mu.Lock()
 	srv := s.srv
@@ -146,9 +192,14 @@ func (s *Server) Stop() error {
 	if srv == nil {
 		return nil
 	}
+	s.closing.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	return srv.Shutdown(ctx)
+	err := srv.Shutdown(ctx)
+	if err != nil {
+		_ = srv.Close()
+	}
+	return err
 }
 
 // Running diz se a ponte está ligada.
@@ -261,6 +312,10 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			fail(w, http.StatusForbidden, "origem_invalida", "Origem não reconhecida.")
 			return
 		}
+		if s.closing.Load() {
+			fail(w, http.StatusServiceUnavailable, "integracao_desligada", MsgClosing)
+			return
+		}
 		if raw == "" {
 			next(w, r, "")
 			return
@@ -270,18 +325,32 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			fail(w, http.StatusForbidden, "origem_invalida", "Origem não reconhecida.")
 			return
 		}
+		// O site lê a recusa (código nao_autorizado), como diz a documentação.
+		AllowCORS(w, raw)
 		if !s.b.Allowed(origin) {
-			allowed := s.b.Approve(origin)
+			if s.b.Cooling(origin) {
+				fail(w, http.StatusForbidden, "nao_autorizado", MsgCooling)
+				return
+			}
+			KeepBody(r)
+			allowed := s.b.Approve(r.Context(), origin)
 			AfterApproval(w)
-			// O site lê a recusa (código nao_autorizado), como diz a documentação.
-			AllowCORS(w, raw)
+			if r.Context().Err() != nil {
+				return // o site desistiu enquanto esperava: nada é impresso
+			}
+			if s.closing.Load() {
+				fail(w, http.StatusServiceUnavailable, "integracao_desligada", MsgClosing)
+				return
+			}
 			if !allowed {
-				fail(w, http.StatusForbidden, "nao_autorizado",
-					"Este site não foi autorizado a imprimir. Peça para liberar no OficinaZPL (Configurações → Integração com sites).")
+				msg := MsgNoAnswer
+				if s.b.Cooling(origin) {
+					msg = MsgDenied
+				}
+				fail(w, http.StatusForbidden, "nao_autorizado", msg)
 				return
 			}
 		}
-		AllowCORS(w, raw)
 		next(w, r, origin)
 	}
 }
@@ -343,8 +412,16 @@ func (s *Server) checkPrinter(w http.ResponseWriter, p string) bool {
 type printBody struct {
 	ZPL     string `json:"zpl"`
 	Printer string `json:"printer"`
-	Copies  int    `json:"copies"`
+	Copies  *int   `json:"copies"` // ausente = 1; 0 ou negativo é erro
 	Title   string `json:"title"`
+}
+
+// quantidade lê o campo opcional: ausente vale 1; 0 ou negativo é recusado pela rota.
+func quantidade(p *int) int {
+	if p == nil {
+		return 1
+	}
+	return *p
 }
 
 func (s *Server) print(w http.ResponseWriter, r *http.Request, origin string) {
@@ -357,14 +434,16 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request, origin string) {
 		fail(w, http.StatusBadRequest, "zpl_vazio", "O campo \"zpl\" precisa ter pelo menos uma etiqueta (^XA ... ^XZ).")
 		return
 	}
-	if body.Copies < 1 {
-		body.Copies = 1
+	copies := quantidade(body.Copies)
+	if copies < 1 {
+		fail(w, http.StatusBadRequest, "quantidade_invalida", "As cópias precisam ser de 1 ou mais. Sem o campo \"copies\", sai 1 etiqueta.")
+		return
 	}
-	if body.Copies > MaxCopies {
+	if copies > MaxCopies {
 		fail(w, http.StatusBadRequest, "copias_demais", fmt.Sprintf("No máximo %d cópias por pedido.", MaxCopies))
 		return
 	}
-	if int64(len(body.ZPL))*int64(body.Copies) > MaxJobBytes {
+	if int64(len(body.ZPL))*int64(copies) > MaxJobBytes {
 		fail(w, http.StatusBadRequest, "copias_demais",
 			fmt.Sprintf("O ZPL vezes as cópias passa de %d MB. Mande menos cópias por pedido.", MaxJobBytes>>20))
 		return
@@ -372,7 +451,7 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request, origin string) {
 	if !s.checkPrinter(w, body.Printer) {
 		return
 	}
-	msg, err := s.b.PrintZPL(origin, strings.TrimSpace(body.Title), []byte(body.ZPL), body.Printer, body.Copies)
+	msg, err := s.b.PrintZPL(origin, strings.TrimSpace(body.Title), []byte(body.ZPL), body.Printer, copies)
 	if err != nil {
 		fail(w, http.StatusBadGateway, "falha_impressao", err.Error())
 		return
@@ -382,7 +461,7 @@ func (s *Server) print(w http.ResponseWriter, r *http.Request, origin string) {
 
 type libraryBody struct {
 	Code     string            `json:"code"`
-	Quantity int               `json:"quantity"`
+	Quantity *int              `json:"quantity"` // ausente = 1; 0 ou negativo é erro
 	Printer  string            `json:"printer"`
 	Vars     map[string]string `json:"vars"`
 }
@@ -397,10 +476,12 @@ func (s *Server) printLibrary(w http.ResponseWriter, r *http.Request, origin str
 		fail(w, http.StatusBadRequest, "codigo_vazio", "Informe o código, SKU ou nome da etiqueta em \"code\".")
 		return
 	}
-	if body.Quantity < 1 {
-		body.Quantity = 1
+	quantity := quantidade(body.Quantity)
+	if quantity < 1 {
+		fail(w, http.StatusBadRequest, "quantidade_invalida", "A quantidade precisa ser de 1 ou mais. Sem o campo \"quantity\", sai 1 etiqueta.")
+		return
 	}
-	if body.Quantity > maxQty {
+	if quantity > maxQty {
 		fail(w, http.StatusBadRequest, "quantidade_demais", fmt.Sprintf("No máximo %d etiquetas por pedido.", maxQty))
 		return
 	}
@@ -409,7 +490,7 @@ func (s *Server) printLibrary(w http.ResponseWriter, r *http.Request, origin str
 	for k, v := range body.Vars {
 		varBytes += len(k) + len(v)
 	}
-	if int64(varBytes)*int64(body.Quantity) > MaxJobBytes {
+	if int64(varBytes)*int64(quantity) > MaxJobBytes {
 		fail(w, http.StatusBadRequest, "quantidade_demais",
 			fmt.Sprintf("As variáveis vezes a quantidade passam de %d MB. Mande menos etiquetas por pedido.", MaxJobBytes>>20))
 		return
@@ -417,7 +498,7 @@ func (s *Server) printLibrary(w http.ResponseWriter, r *http.Request, origin str
 	if !s.checkPrinter(w, body.Printer) {
 		return
 	}
-	msg, err := s.b.PrintLibrary(origin, body.Code, body.Quantity, body.Printer, body.Vars)
+	msg, err := s.b.PrintLibrary(origin, body.Code, quantity, body.Printer, body.Vars)
 	if errors.Is(err, ErrNotFound) {
 		fail(w, http.StatusNotFound, "etiqueta_inexistente", err.Error())
 		return

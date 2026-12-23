@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
@@ -16,8 +17,10 @@ import (
 
 // Element é um item da etiqueta. Medidas em milímetros.
 type Element struct {
-	ID       string  `json:"id"`
-	Type     string  `json:"type"` // texto, codigo, qr, linha, caixa
+	ID   string `json:"id"`
+	Type string `json:"type"` // texto, codigo, qr, linha, caixa
+	// Locked: travado na tela (não se arrasta). Só a tela usa; não entra no ZPL.
+	Locked   bool    `json:"locked,omitempty"`
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
 	Rotation int     `json:"rotation"` // 0, 90, 180, 270
@@ -29,6 +32,8 @@ type Element struct {
 	BlockMM float64 `json:"blockMM"` // largura do bloco de texto (0 = linha única)
 	Lines   int     `json:"lines"`
 	Align   string  `json:"align"` // L, C, R
+	// Fit: diminui a letra até cada linha caber na largura (a do bloco, ou até a borda da etiqueta)
+	Fit bool `json:"fit,omitempty"`
 
 	// código de barras
 	Symbology string  `json:"symbology"` // ean13, upca, ean8, code128, code39, itf, datamatrix, pdf417
@@ -58,10 +63,12 @@ type Design struct {
 	Elements []Element `json:"elements"`
 }
 
-// Problem descreve algo que impede ou prejudica a impressão de um elemento.
+// Problem descreve algo que impede a impressão de um elemento (Warning = false) ou que só avisa
+// (Warning = true): nesse caso a etiqueta sai mesmo assim.
 type Problem struct {
 	ElementID string `json:"elementId"`
 	Message   string `json:"message"`
+	Warning   bool   `json:"warning"`
 }
 
 // Size devolve o formato do rolo (para montar linhas de 2 colunas).
@@ -115,8 +122,24 @@ func clampInt(v, lo, hi int) int {
 	return v
 }
 
-func sanitizeASCII(s string) string {
-	return strings.NewReplacer("^", "", "~", "", "\r", "", "\n", " ").Replace(s)
+// lineBreaks: quebra de linha dentro de código de barras vira espaço.
+func lineBreaks(s string) string {
+	return strings.NewReplacer("\r", "", "\n", " ").Replace(s)
+}
+
+// needsHex diz se o dado tem ^, ~ ou _: esses caracteres são controle do ZPL, então o dado
+// vai em hexadecimal (^FH, _XX) e a impressora os decodifica antes do código.
+func needsHex(s string) bool { return strings.ContainsAny(s, "^~_") }
+
+// barcodeEscape escolhe o escape do ^BX (DataMatrix): o padrão é ~, mas ~ no dado seria
+// lido como escape. Pega um caractere que não esteja no dado.
+func barcodeEscape(data string) byte {
+	for _, c := range "_|@#%&*!?" {
+		if !strings.ContainsRune(data, c) {
+			return byte(c)
+		}
+	}
+	return '`'
 }
 
 // Generate monta o ZPL de uma etiqueta com os valores das variáveis.
@@ -141,18 +164,22 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 	problems := []Problem{}
 	fmt.Fprintf(&b, "^XA^CI28^PW%d^LL%d^LH0,0\n", zpl.Dots(d.WidthMM), zpl.Dots(d.HeightMM))
 	for i, e := range elements {
-		label := fmt.Sprintf("%s %d", typeName(e.Type), i+1)
+		label := elementLabel(i, e)
 		x, y := zpl.Dots(e.X), zpl.Dots(e.Y)
 		o := orientation(e.Rotation)
 		missingProblems := func(missing []string) {
 			for _, m := range missing {
-				problems = append(problems, Problem{e.ID, fmt.Sprintf("%s: falta o valor de {{%s}}", label, m)})
+				problems = append(problems, Problem{ElementID: e.ID, Message: fmt.Sprintf("%s: falta o valor de {{%s}}", label, m)})
 			}
 		}
 		switch e.Type {
 		case "texto":
 			text, missing := v.Apply(e.Text)
 			missingProblems(missing)
+			// texto totalmente vazio (célula opcional): não gera ^FD vazio
+			if strings.Trim(text, " \r\n\t") == "" {
+				continue
+			}
 			// Letra maior que render.MaxFontDots (45 mm) não cabe na memória da pré-visualização.
 			h := clampInt(zpl.Dots(e.FontMM), 10, render.MaxFontDots)
 			if e.FontMM <= 0 {
@@ -163,13 +190,22 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			block := ""
 			blockMM := e.BlockMM
 			if blockMM <= 0 && len(parts) > 1 {
-				blockMM = d.WidthMM - e.X // sem largura escolhida: até a borda da etiqueta
-				if blockMM < 5 {
-					blockMM = 5
-				}
+				blockMM = BlockWidthMM(d, e) // sem largura escolhida: até a borda da etiqueta
+			}
+			if e.Fit {
+				h = fitFont(parts, h, zpl.Dots(fitWidthMM(d, e, blockMM)), e.Bold)
 			}
 			if blockMM > 0 {
-				lines := clampInt(max(e.Lines, len(parts)), 1, 50)
+				// lines = 0 é automático: 50 linhas. Girado, vai o número que o texto ocupa: a
+				// impressora pode posicionar o bloco pela altura dele, e 50 linhas o jogariam longe.
+				n := e.Lines
+				if n <= 0 {
+					n = 50
+					if o != "N" {
+						n = countLines(parts, zpl.Dots(blockMM), h)
+					}
+				}
+				lines := clampInt(max(n, len(parts)), 1, 50)
 				al := strings.ToUpper(e.Align)
 				if al != "C" && al != "R" && al != "J" {
 					al = "L"
@@ -189,7 +225,7 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			missingProblems(missing)
 			cmd, data, err := barcode(e, o, text)
 			if err != nil {
-				problems = append(problems, Problem{e.ID, fmt.Sprintf("%s: %v", label, err)})
+				problems = append(problems, Problem{ElementID: e.ID, Message: fmt.Sprintf("%s: %v", label, err)})
 				continue
 			}
 			module := clampInt(e.Module, 1, 10)
@@ -198,7 +234,7 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			text, missing := v.Apply(e.Text)
 			missingProblems(missing)
 			if strings.TrimSpace(text) == "" {
-				problems = append(problems, Problem{e.ID, label + ": o QR code está vazio"})
+				problems = append(problems, Problem{ElementID: e.ID, Message: label + ": o QR code está vazio"})
 				continue
 			}
 			size := clampInt(e.QRSize, 1, 10)
@@ -214,7 +250,7 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 		case "imagem":
 			img, err := decodeImage(e.Image)
 			if err != nil {
-				problems = append(problems, Problem{e.ID, fmt.Sprintf("%s: %v", label, err)})
+				problems = append(problems, Problem{ElementID: e.ID, Message: fmt.Sprintf("%s: %v", label, err)})
 				continue
 			}
 			w, h := clampInt(zpl.Dots(e.W), 8, 4000), clampInt(zpl.Dots(e.H), 8, 4000)
@@ -229,6 +265,38 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 	}
 	b.WriteString("^XZ")
 	return b.String(), problems
+}
+
+// countLines diz quantas linhas o texto ocupa num bloco de largura w, com letra h (em pontos),
+// desenhando-o sem girar.
+func countLines(parts []string, w, h int) int {
+	enc := make([]string, len(parts))
+	for i, p := range parts {
+		enc[i] = zpl.EncodeFH(p)
+	}
+	rows := clampInt(4000/h, len(parts), 50) // o quadro tem altura limitada
+	size := zpl.Size{WidthMM: float64(w+h) / zpl.DotsPerMM, HeightMM: float64((rows+1)*h) / zpl.DotsPerMM, Columns: 1}
+	raw := fmt.Sprintf("^XA^CI28^FO0,0^A0N,%d,%d^FB%d,50,0,L,0^FH^FD%s^FS^XZ", h, h, w, strings.Join(enc, "\\&"))
+	img, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Size: &size}})
+	if err != nil {
+		return len(parts)
+	}
+	_, y, _, ih, found := render.ContentBox(img)
+	if !found {
+		return len(parts)
+	}
+	return clampInt(int(math.Ceil((y+ih)*zpl.DotsPerMM/float64(h))), len(parts), 50)
+}
+
+// BlockWidthMM é a largura do bloco de um texto de várias linhas sem largura escolhida: da
+// posição do texto até a borda da etiqueta (no mínimo 5 mm).
+func BlockWidthMM(d Design, e Element) float64 {
+	return max(d.WidthMM-e.X, 5)
+}
+
+// elementLabel é o nome do elemento nas mensagens: "Texto 2", "Código de barras 1"…
+func elementLabel(i int, e Element) string {
+	return fmt.Sprintf("%s %d", typeName(e.Type), i+1)
 }
 
 func typeName(t string) string {
@@ -332,16 +400,38 @@ func barcode(e Element, o, data string) (string, string, error) {
 		}
 		return fmt.Sprintf("^B2%s,%d,%s,N,N", o, h, show), d, nil
 	case "datamatrix":
-		return fmt.Sprintf("^BX%s,%d,200", o, clampInt(e.Module*3, 3, 30)), sanitizeASCII(data), nil
+		data = lineBreaks(data)
+		mod := clampInt(e.Module*3, 3, 30)
+		cmd := fmt.Sprintf("^BX%s,%d,200", o, mod)
+		if strings.ContainsAny(data, "~_") {
+			// 7º parâmetro do ^BX é o escape (o padrão é ~ ou _, conforme o modelo da impressora);
+			// os do meio ficam vazios (padrão)
+			cmd = fmt.Sprintf("^BX%s,%d,200,,,,%c", o, mod, barcodeEscape(data))
+		}
+		if needsHex(data) {
+			return cmd + "^FH", zpl.EncodeFH(data), nil
+		}
+		return cmd, data, nil
 	case "pdf417":
-		return fmt.Sprintf("^B7%s,%d,0,0,0,N", o, clampInt(zpl.Dots(e.HeightMM)/6, 2, 40)), sanitizeASCII(data), nil
+		data = lineBreaks(data)
+		cmd := fmt.Sprintf("^B7%s,%d,0,0,0,N", o, clampInt(zpl.Dots(e.HeightMM)/6, 2, 40))
+		if needsHex(data) {
+			return cmd + "^FH", zpl.EncodeFH(data), nil
+		}
+		return cmd, data, nil
 	default: // code128
 		for _, r := range data {
 			if r > 126 {
 				return "", "", fmt.Errorf("Code 128 não aceita acentos (achei %q)", r)
 			}
 		}
-		return fmt.Sprintf("^BC%s,%d,%s,N,N", o, h, show), sanitizeASCII(data), nil
+		// > é controle do Code 128 (^BC): >0 imprime o >
+		data = strings.ReplaceAll(lineBreaks(data), ">", ">0")
+		cmd := fmt.Sprintf("^BC%s,%d,%s,N,N", o, h, show)
+		if needsHex(data) {
+			return cmd + "^FH", zpl.EncodeFH(data), nil
+		}
+		return cmd, data, nil
 	}
 }
 

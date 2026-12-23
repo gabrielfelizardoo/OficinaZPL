@@ -56,11 +56,21 @@ func SizeFor(r Request) *zpl.Size {
 func Image(r Request) (img image.Image, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			img, err = nil, fmt.Errorf("não consegui desenhar a etiqueta (%v)", p)
+			img, err = nil, &drawFailed{cause: fmt.Errorf("%v", p)}
 		}
 	}()
 	return drawLabel(r)
 }
+
+// drawFailed é o erro de um pânico do desenho. A frase é a que o usuário lê; o detalhe técnico
+// (o texto do pânico) fica só para quem usa errors.Unwrap.
+type drawFailed struct{ cause error }
+
+func (e *drawFailed) Error() string {
+	return "não consegui desenhar a etiqueta: há um conteúdo que o desenho não entende (ex.: acento num código de barras Code 128)"
+}
+
+func (e *drawFailed) Unwrap() error { return e.cause }
 
 func drawLabel(r Request) (image.Image, error) {
 	size := SizeFor(r)
@@ -70,10 +80,18 @@ func drawLabel(r Request) (image.Image, error) {
 	}
 	data := r.Adjust.Apply(r.Raw)
 	if r.Preamble != "" {
+		// O zebrash só acha o gráfico com o nome completo (R:LOGO.GRF); a impressora aceita "LOGO".
+		// Com ^XF ele troca os acentos do dado, ignora o ^LH de antes e não desenha o valor padrão do
+		// modelo: a etiqueta vai com o modelo já dentro dela.
+		data = zpl.InlineGraphics(zpl.ExpandFormats(data, r.Preamble), r.Preamble)
 		data = r.Preamble + "\n" + data
 	}
 	dx, dy := -lastInt(lsRe, data), lastInt(ltRe, data)
 	data = ltRe.ReplaceAllString(lsRe.ReplaceAllString(data, ""), "")
+	data, err := expandSymbols(data)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkLimits(data, canvasDots(w, defaultWidthMM), canvasDots(h, defaultHeightMM)); err != nil {
 		return nil, err
 	}
@@ -253,20 +271,32 @@ func ContentSizeMM(raw string) (float64, float64) {
 func ContentBox(img image.Image) (x, y, w, h float64, ok bool) {
 	b := img.Bounds()
 	minX, minY, maxX, maxY := b.Max.X, b.Max.Y, -1, -1
-	for py := b.Min.Y; py < b.Max.Y; py++ {
-		for px := b.Min.X; px < b.Max.X; px++ {
-			if color.GrayModel.Convert(img.At(px, py)).(color.Gray).Y < 200 {
-				if px < minX {
-					minX = px
+	if g, isGray := img.(*image.Gray); isGray { // o caso comum: lê os pontos direto, sem converter um a um
+		for py := b.Min.Y; py < b.Max.Y; py++ {
+			row := g.Pix[g.PixOffset(b.Min.X, py) : g.PixOffset(b.Min.X, py)+b.Dx()]
+			for i, v := range row {
+				if v < 200 {
+					px := b.Min.X + i
+					minX, maxX, minY, maxY = min(minX, px), max(maxX, px), min(minY, py), max(maxY, py)
 				}
-				if py < minY {
-					minY = py
-				}
-				if px > maxX {
-					maxX = px
-				}
-				if py > maxY {
-					maxY = py
+			}
+		}
+	} else {
+		for py := b.Min.Y; py < b.Max.Y; py++ {
+			for px := b.Min.X; px < b.Max.X; px++ {
+				if color.GrayModel.Convert(img.At(px, py)).(color.Gray).Y < 200 {
+					if px < minX {
+						minX = px
+					}
+					if py < minY {
+						minY = py
+					}
+					if px > maxX {
+						maxX = px
+					}
+					if py > maxY {
+						maxY = py
+					}
 				}
 			}
 		}

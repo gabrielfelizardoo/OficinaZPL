@@ -2,13 +2,16 @@
 package store
 
 import (
+	"bytes"
 	"encoding/json"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/backup"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/pdf"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
@@ -237,6 +240,9 @@ type HistoryItem struct {
 	Speed     int               `json:"speed,omitempty"`
 	Darkness  int               `json:"darkness,omitempty"`
 	Separator zpl.SeparatorMode `json:"separator,omitempty"`
+	// Ajuste de posição (mm) com que saiu. Nil nas impressões antigas.
+	UpMM    *float64 `json:"upMM,omitempty"`
+	RightMM *float64 `json:"rightMM,omitempty"`
 }
 
 // Store lê e grava os dados em disco.
@@ -245,7 +251,36 @@ type Store struct {
 	dir     string
 	history []HistoryItem
 	onSave  func()
+	// Recovered explica o que foi recuperado ou guardado à parte (arquivo estragado).
+	Recovered string
+	// settingsBlocked: as preferências existem mas não puderam ser lidas. Nada é gravado por cima.
+	settingsBlocked bool
+	// settingsRecoverTried: já se tentou recuperar um preferencias.json estragado (não renomear de novo).
+	settingsRecoverTried bool
 }
+
+// readFile e retryPause existem para os testes simularem leitura que falha.
+var (
+	readFile   = os.ReadFile
+	retryPause = 150 * time.Millisecond
+)
+
+// readRetry tenta ler de novo algumas vezes (antivírus ou outro programa podem segurar o arquivo).
+func readRetry(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(retryPause)
+		}
+		if data, err = readFile(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+	}
+	return nil, err
+}
+
+var errPrefsNaoLidas = errors.New("as preferências não puderam ser lidas ao abrir o app; para não apagar, nada foi gravado. Feche o app e abra de novo")
 
 // SetOnSave registra quem deve saber que as preferências foram gravadas (as cópias de segurança).
 func (s *Store) SetOnSave(fn func()) { s.onSave = fn }
@@ -282,14 +317,79 @@ func Open() *Store {
 	_ = fsx.PrivateDir(filepath.Join(dir, "historico"))
 	s := &Store{dir: dir}
 	if data, err := os.ReadFile(filepath.Join(dir, "historico.json")); err == nil {
-		_ = json.Unmarshal(data, &s.history)
+		if len(bytes.TrimSpace(data)) == 0 || !json.Valid(data) {
+			// Estragado: sai do lugar sem ser apagado, para o próximo salvar não o substituir.
+			bad := filepath.Join(dir, "historico-estragado-"+time.Now().Format("2006-01-02-150405")+".json")
+			if os.Rename(filepath.Join(dir, "historico.json"), bad) == nil {
+				s.Recovered = "o histórico de impressões estava estragado e foi guardado como " + filepath.Base(bad) + "."
+			} else {
+				s.Recovered = "o histórico de impressões está estragado e não consegui guardá-lo à parte."
+			}
+		} else {
+			_ = json.Unmarshal(data, &s.history)
+		}
 	}
 	return s
 }
 
+// recuperaPreferencias tira o preferencias.json estragado do lugar (guardado com outro nome) e, se
+// houver, põe no lugar as preferências da cópia de segurança mais nova. Devolve essas preferências
+// (nil se não achou nenhuma). Chamada só pelo LoadSettings, com s.mu travado.
+func (s *Store) recuperaPreferencias(path string) []byte {
+	bad := filepath.Join(s.dir, "preferencias-estragadas-"+time.Now().Format("2006-01-02-150405")+".json")
+	if err := os.Rename(path, bad); err != nil {
+		// Sem conseguir guardar, não dá para substituir: o arquivo estragado continua no lugar.
+		s.settingsBlocked = true
+		s.aviso("as preferências estão estragadas e não consegui guardá-las à parte (" + err.Error() + "). Elas não serão gravadas por cima.")
+		return nil
+	}
+	msg := "as preferências estavam estragadas e foram guardadas como " + filepath.Base(bad) + "."
+	data, from := backup.LatestSettings(s.dir)
+	if data == nil {
+		s.aviso(msg + " Não havia cópia com preferências: o app começou com os padrões.")
+		return nil
+	}
+	_ = writeAtomic(path, data)
+	s.aviso(msg + " As preferências foram recuperadas da cópia " + from + ".")
+	return data
+}
+
+// aviso acrescenta uma explicação em Recovered (sem apagar a que já houver, como a do histórico).
+func (s *Store) aviso(msg string) {
+	if s.Recovered == "" {
+		s.Recovered = msg
+		return
+	}
+	s.Recovered += " " + msg
+}
+
+// LoadSettings lê as preferências. Se o arquivo estiver estragado, ele é guardado à parte e as
+// preferências voltam da cópia mais nova que as tenha. Se não der para ler, não é estragado:
+// nada é gravado por cima até o app conseguir lê-lo (ver SaveSettings).
 func (s *Store) LoadSettings() Settings {
 	st := defaults()
-	if data, err := os.ReadFile(filepath.Join(s.dir, "preferencias.json")); err == nil {
+	path := filepath.Join(s.dir, "preferencias.json")
+	data, err := readRetry(path)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil && (len(bytes.TrimSpace(data)) == 0 || !json.Valid(data)):
+		if s.settingsRecoverTried {
+			data, s.settingsBlocked = nil, true
+		} else {
+			s.settingsRecoverTried = true
+			data = s.recuperaPreferencias(path)
+		}
+	case err == nil:
+		s.settingsBlocked = false
+	case errors.Is(err, os.ErrNotExist):
+		data = nil
+	default:
+		s.settingsBlocked = true
+		s.aviso("não consegui ler as preferências: " + fsx.Reason(err) + ". Elas não serão gravadas por cima até o app conseguir lê-las.")
+		data = nil
+	}
+	if data != nil {
 		_ = json.Unmarshal(data, &st)
 	}
 	if st.NetPrinters == nil {
@@ -315,8 +415,22 @@ func (s *Store) HasSettings() bool {
 }
 
 func (s *Store) SaveSettings(st Settings) error {
+	path := filepath.Join(s.dir, "preferencias.json")
+	s.mu.Lock()
+	blocked := s.settingsBlocked
+	s.mu.Unlock()
+	if blocked {
+		// As preferências em memória podem ter vindo dos padrões: gravar apagaria as do disco.
+		// Só grava se o arquivo não existe mais; se ele pode ser lido, é preciso reabrir o app.
+		if _, err := readRetry(path); !errors.Is(err, os.ErrNotExist) {
+			return errPrefsNaoLidas
+		}
+		s.mu.Lock()
+		s.settingsBlocked = false
+		s.mu.Unlock()
+	}
 	data, _ := json.MarshalIndent(st, "", "  ")
-	if err := writeAtomic(filepath.Join(s.dir, "preferencias.json"), data); err != nil {
+	if err := writeAtomic(path, data); err != nil {
 		return err
 	}
 	if s.onSave != nil {

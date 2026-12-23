@@ -24,4 +24,4 @@ O app compara cada etiqueta com a anterior. **Etiquetas iguais em sequência sã
 - **Os separadores que já vieram no arquivo são trocados** pelos do app, para não sair separador em dobro. Com "Nenhum", eles ficam como vieram.
 - **Rolo de 2 ou mais colunas:** cada produto começa numa linha nova do rolo, e o separador ocupa a linha inteira.
 
-O separador também funciona na fila da [Biblioteca](Biblioteca) e ao reimprimir pelo [Histórico](Histórico-e-reimpressão), onde dá para trocar a opção só para aquela reimpressão.
+O separador também funciona na fila da [Biblioteca](Biblioteca) e ao reimprimir pelo [Histórico](Histórico-e-reimpressão), onde dá para trocar a opção só para aquela reimpressão. Se o trabalho não tinha separador, as etiquetas que só diferem em números (como "Caixa 1" e "Caixa 2") contam como um produto só.

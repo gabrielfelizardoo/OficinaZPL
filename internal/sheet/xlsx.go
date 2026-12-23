@@ -30,42 +30,42 @@ const maxCellBytes = 4 * maxCellLen
 
 var errNotXLSX = errors.New("o arquivo não é uma planilha .xlsx válida (talvez esteja corrompido ou seja outro formato com extensão trocada)")
 
-// readXLSX lê a PRIMEIRA aba da pasta de trabalho.
-func readXLSX(data []byte) ([][]string, error) {
+// readXLSX lê a PRIMEIRA aba visível da pasta de trabalho.
+func readXLSX(data []byte) (rawSheet, error) {
 	zr, err := zip.NewReader(bytes.NewReader(data), int64(len(data)))
 	if err != nil {
-		return nil, errNotXLSX
+		return rawSheet{}, errNotXLSX
 	}
 	files := make(map[string]*zip.File, len(zr.File))
 	for _, f := range zr.File {
 		files[strings.TrimPrefix(f.Name, "/")] = f
 	}
 	if files["xl/workbook.xml"] == nil {
-		return nil, errNotXLSX
+		return rawSheet{}, errNotXLSX
 	}
 
 	sheetPath, date1904, err := firstSheetPath(files)
 	if err != nil {
-		return nil, err
+		return rawSheet{}, err
 	}
 	shared, err := readSharedStrings(files["xl/sharedStrings.xml"])
 	if err != nil {
-		return nil, err
+		return rawSheet{}, err
 	}
-	dateStyles, err := readDateStyles(files["xl/styles.xml"])
+	formats, err := readFormats(files["xl/styles.xml"])
 	if err != nil {
-		return nil, err
+		return rawSheet{}, err
 	}
 	f := files[sheetPath]
 	if f == nil {
-		return nil, fmt.Errorf("a primeira aba da planilha não foi encontrada no arquivo (%s)", sheetPath)
+		return rawSheet{}, fmt.Errorf("a primeira aba da planilha não foi encontrada no arquivo (%s)", sheetPath)
 	}
 	rc, err := openPart(f)
 	if err != nil {
-		return nil, err
+		return rawSheet{}, err
 	}
 	defer rc.Close()
-	return parseSheet(rc, shared, dateStyles, date1904)
+	return parseSheet(rc, shared, formats, date1904)
 }
 
 func openPart(f *zip.File) (io.ReadCloser, error) {
@@ -83,8 +83,8 @@ func xmlErr(part string, err error) error {
 	return fmt.Errorf("a planilha está corrompida (erro em %s): %v", part, err)
 }
 
-// firstSheetPath descobre o caminho da primeira aba usando
-// xl/workbook.xml e xl/_rels/workbook.xml.rels.
+// firstSheetPath descobre o caminho da primeira aba visível usando xl/workbook.xml e
+// xl/_rels/workbook.xml.rels. Abas escondidas (state="hidden" ou "veryHidden") são puladas.
 func firstSheetPath(files map[string]*zip.File) (string, bool, error) {
 	rc, err := openPart(files["xl/workbook.xml"])
 	if err != nil {
@@ -92,10 +92,11 @@ func firstSheetPath(files map[string]*zip.File) (string, bool, error) {
 	}
 	defer rc.Close()
 
-	var relID string
+	var visible []string // r:id das abas visíveis, na ordem
+	total := 0
 	date1904 := false
 	dec := xml.NewDecoder(rc)
-	for relID == "" {
+	for {
 		tok, err := dec.Token()
 		if errors.Is(err, io.EOF) {
 			break
@@ -115,20 +116,31 @@ func firstSheetPath(files map[string]*zip.File) (string, bool, error) {
 				}
 			}
 		case "sheet":
+			total++
+			relID, state := "", ""
 			for _, a := range se.Attr {
-				// r:id (namespace de relationships, transicional ou strict)
-				if a.Name.Local == "id" && a.Name.Space != "" {
+				switch {
+				case a.Name.Local == "id" && a.Name.Space != "": // r:id (transicional ou strict)
 					relID = a.Value
+				case a.Name.Local == "state":
+					state = a.Value
 				}
 			}
 			if relID == "" {
 				return "", false, fmt.Errorf("a planilha está corrompida: aba sem identificador em workbook.xml")
 			}
+			if state != "hidden" && state != "veryHidden" {
+				visible = append(visible, relID)
+			}
 		}
 	}
-	if relID == "" {
+	if total == 0 {
 		return "", false, fmt.Errorf("a planilha não tem nenhuma aba")
 	}
+	if len(visible) == 0 {
+		return "", false, fmt.Errorf("todas as abas da planilha estão escondidas; mostre uma aba no Excel e salve o arquivo de novo")
+	}
+	relID := visible[0]
 
 	fallback := func() (string, bool, error) {
 		// Sem rels legíveis: usa a primeira worksheet em ordem alfabética.
@@ -257,9 +269,9 @@ func truncate(s string, n int) string {
 	return s
 }
 
-// readDateStyles devolve, para cada índice de estilo de célula (atributo
-// s), se o formato numérico é de data.
-func readDateStyles(f *zip.File) ([]bool, error) {
+// readFormats devolve o código de formato numérico de cada estilo de célula (atributo s):
+// o do styles.xml, ou o embutido do Excel, ou General.
+func readFormats(f *zip.File) ([]string, error) {
 	if f == nil {
 		return nil, nil
 	}
@@ -316,51 +328,17 @@ func readDateStyles(f *zip.File) ([]bool, error) {
 			}
 		}
 	}
-	out := make([]bool, len(xfFmts))
+	out := make([]string, len(xfFmts))
 	for i, id := range xfFmts {
-		if id >= 14 && id <= 22 {
-			out[i] = true
-		} else if code, ok := custom[id]; ok {
-			out[i] = isDateFormat(code)
+		if code, ok := custom[id]; ok {
+			out[i] = code
+		} else if code, ok := builtinFormats[id]; ok {
+			out[i] = code
+		} else {
+			out[i] = "General"
 		}
 	}
 	return out, nil
-}
-
-// isDateFormat diz se um formatCode personalizado representa data:
-// ignora textos entre aspas, trechos entre colchetes ([Red], [$-416]) e
-// caracteres escapados, e procura d, m ou y (m sem h/s, para não
-// confundir com minutos em "h:mm").
-func isDateFormat(code string) bool {
-	// só a primeira seção (números positivos) interessa
-	var b strings.Builder
-	inQuote, inBracket, escape := false, false, false
-	for _, r := range strings.ToLower(code) {
-		switch {
-		case escape:
-			escape = false
-		case inQuote:
-			inQuote = r != '"'
-		case inBracket:
-			inBracket = r != ']'
-		case r == '"':
-			inQuote = true
-		case r == '[':
-			inBracket = true
-		case r == '\\' || r == '_' || r == '*':
-			escape = true
-		case r == ';':
-			goto done
-		default:
-			b.WriteRune(r)
-		}
-	}
-done:
-	s := b.String()
-	if strings.ContainsAny(s, "dy") {
-		return true
-	}
-	return strings.Contains(s, "m") && !strings.ContainsAny(s, "hs")
 }
 
 type cellState struct {
@@ -372,12 +350,15 @@ type cellState struct {
 	is    strings.Builder
 }
 
-// parseSheet lê as linhas da aba, colocando cada valor na coluna indicada
-// pela referência da célula (ex.: "C7"), mesmo com células omitidas.
-func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) ([][]string, error) {
+// parseSheet lê as linhas da aba, colocando cada valor na coluna indicada pela referência
+// da célula (ex.: "C7"), mesmo com células omitidas. Linhas escondidas ou filtradas ficam
+// de fora e são contadas. Só as células preenchidas são guardadas.
+func parseSheet(r io.Reader, shared []string, formats []string, date1904 bool) (rawSheet, error) {
 	var (
-		rows    [][]string
-		row     []string
+		out     rawSheet
+		row     []rawCell
+		rowNum  int // número da linha atual (atributo r; sem ele, a anterior + 1)
+		hidden  bool
 		lastCol = -1
 		c       cellState
 		inCell  bool
@@ -394,7 +375,7 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 			break
 		}
 		if err != nil {
-			return nil, xmlErr("aba da planilha", err)
+			return rawSheet{}, xmlErr("aba da planilha", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:
@@ -402,6 +383,18 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 			case "row":
 				row = nil
 				lastCol = -1
+				hidden = false
+				rowNum++
+				for _, a := range t.Attr {
+					switch a.Name.Local {
+					case "r":
+						if n, err := strconv.Atoi(a.Value); err == nil {
+							rowNum = n
+						}
+					case "hidden":
+						hidden = a.Value == "1" || a.Value == "true"
+					}
+				}
 			case "c":
 				inCell = true
 				c.col, c.ref, c.typ, c.style = lastCol+1, "", "", 0
@@ -445,28 +438,28 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 				if c.col >= maxCols {
 					continue // célula perdida lá à direita: ignorada
 				}
-				val := cellValue(&c, shared, dateStyles, date1904)
-				if val == "" {
-					continue
-				}
+				val := cellValue(&c, shared, formats, date1904)
 				if cellTooLong(val) {
-					return nil, errCellTooLong(c.ref)
+					return rawSheet{}, errCellTooLong(c.ref)
 				}
-				if c.col >= len(row) {
-					row = append(row, make([]string, c.col+1-len(row))...)
+				if val = strings.TrimSpace(val); val != "" {
+					row = append(row, rawCell{col: c.col, v: val})
 				}
-				row[c.col] = val
 			case "row":
-				if countNonEmpty([][]string{row}) > 0 { // linhas vazias são descartadas
-					rows = append(rows, row)
-					if len(rows) > MaxRows+1 { // +1 do cabeçalho
-						return nil, errTooManyRows()
-					}
-					if cells += len(row); cells > maxCells {
-						return nil, errTooManyCells()
-					}
+				if len(row) == 0 {
+					break // linha vazia é descartada
 				}
-				row = nil
+				if hidden {
+					out.hidden++
+					break
+				}
+				out.rows = append(out.rows, rawRow{line: rowNum, cells: row})
+				if len(out.rows) > MaxRows+1 { // +1 do cabeçalho
+					return rawSheet{}, errTooManyRows()
+				}
+				if cells += len(row); cells > maxCells {
+					return rawSheet{}, errTooManyCells()
+				}
 			}
 		case xml.CharData:
 			if inV {
@@ -475,27 +468,14 @@ func parseSheet(r io.Reader, shared []string, dateStyles []bool, date1904 bool) 
 				c.is.Write(t)
 			}
 			if c.v.Len() > maxCellBytes || c.is.Len() > maxCellBytes {
-				return nil, errCellTooLong(c.ref)
+				return rawSheet{}, errCellTooLong(c.ref)
 			}
 		}
 	}
-	return rows, nil
+	return out, nil
 }
 
-func countNonEmpty(rows [][]string) int {
-	n := 0
-	for _, r := range rows {
-		for _, v := range r {
-			if strings.TrimSpace(v) != "" {
-				n++
-				break
-			}
-		}
-	}
-	return n
-}
-
-func cellValue(c *cellState, shared []string, dateStyles []bool, date1904 bool) string {
+func cellValue(c *cellState, shared []string, formats []string, date1904 bool) string {
 	v := c.v.String()
 	switch c.typ {
 	case "s":
@@ -528,47 +508,22 @@ func cellValue(c *cellState, shared []string, dateStyles []bool, date1904 bool) 
 		}
 		return v
 	}
-	// numérico ("n" ou sem tipo)
+	// numérico ("n" ou sem tipo): o formato da célula (atributo s) decide como sai
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return ""
 	}
-	if c.style >= 0 && c.style < len(dateStyles) && dateStyles[c.style] {
-		if f, err := strconv.ParseFloat(v, 64); err == nil {
-			if d, ok := serialToDate(f, date1904); ok {
-				return d
-			}
-		}
+	code := "General"
+	if c.style >= 0 && c.style < len(formats) {
+		code = formats[c.style]
 	}
-	return formatNumber(v)
+	return formatCell(v, code, date1904)
 }
 
-// serialToDate converte o número serial do Excel em "dd/mm/aaaa".
-func serialToDate(serial float64, date1904 bool) (string, bool) {
-	if serial < 0 || serial > 2958465 { // 31/12/9999
-		return "", false
-	}
-	days := int(serial)
-	var base time.Time
-	switch {
-	case date1904:
-		base = time.Date(1904, 1, 1, 0, 0, 0, 0, time.UTC)
-	case days < 60:
-		// antes do falso 29/02/1900 do Excel
-		base = time.Date(1899, 12, 31, 0, 0, 0, 0, time.UTC)
-	default:
-		base = time.Date(1899, 12, 30, 0, 0, 0, 0, time.UTC)
-	}
-	if days == 0 && !date1904 {
-		return "", false // só hora, sem data
-	}
-	return base.AddDate(0, 0, days).Format("02/01/2006"), true
-}
-
-// formatNumber devolve o número como texto simples: expande notação
-// científica (7.891000315507E12 → 7891000315507, para EANs), arredonda
-// ruído de ponto flutuante a 15 dígitos (como o Excel exibe) e remove
-// zeros finais (12.0 → 12).
+// formatNumber devolve o número como texto no padrão brasileiro (General): expande
+// notação científica (7.891000315507E12 → 7891000315507, para EANs), arredonda ruído de
+// ponto flutuante a 15 dígitos (como o Excel exibe), tira zeros finais (12.0 → 12) e usa
+// vírgula decimal (39.9 → 39,9).
 func formatNumber(v string) string {
 	if isPlainInteger(v) {
 		return v
@@ -577,7 +532,8 @@ func formatNumber(v string) string {
 	if err != nil {
 		return v
 	}
-	return trimZeros(expandExponent(strconv.FormatFloat(f, 'g', 15, 64)))
+	s := trimZeros(expandExponent(strconv.FormatFloat(f, 'g', 15, 64)))
+	return strings.ReplaceAll(s, ".", ",")
 }
 
 func isPlainInteger(s string) bool {

@@ -26,6 +26,10 @@ func TestWatchFolder(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "a.zpl"), []byte("^XA^XZ"), 0o644)
 	os.WriteFile(filepath.Join(dir, "ruim.txt"), []byte("x"), 0o644)
 	os.WriteFile(filepath.Join(dir, "foto.jpg"), []byte("x"), 0o644)
+	// Arquivos com data de um minuto atrás: já "parados" (o teste não espera 3 s).
+	old := time.Now().Add(-time.Minute)
+	os.Chtimes(filepath.Join(dir, "a.zpl"), old, old)
+	os.Chtimes(filepath.Join(dir, "ruim.txt"), old, old)
 	time.Sleep(400 * time.Millisecond)
 	w.Stop()
 	mu.Lock()
@@ -97,6 +101,7 @@ func newTest(t *testing.T, dir string, r *recorder, h Handler) *Watcher {
 	if err != nil {
 		t.Fatal(err)
 	}
+	w.settleAge = 0 // os testes escrevem e verificam logo em seguida
 	return w
 }
 
@@ -132,9 +137,10 @@ func TestHandlerPanicDoesNotStopWatching(t *testing.T) {
 	}
 }
 
-// O arquivo vai para processando/ antes de imprimir; se não der, não imprime, avisa uma vez
-// e só tenta de novo quando o arquivo mudar.
-func TestNotPrintedWhenItCannotBeClaimed(t *testing.T) {
+// O arquivo vai para processando/ antes de imprimir. Se não der para mover, não imprime: tenta
+// de novo a cada verificação, avisa uma vez depois de um tempo e, depois disso, tenta com
+// intervalo maior. Consertada a subpasta, imprime normalmente.
+func TestBlockedFileRetriedAndWarnedOnce(t *testing.T) {
 	dir := t.TempDir()
 	r := &recorder{}
 	var inProcessing bool
@@ -142,34 +148,41 @@ func TestNotPrintedWhenItCannotBeClaimed(t *testing.T) {
 		inProcessing = filepath.Base(filepath.Dir(p)) == ProcessingDir
 		return "impresso", nil
 	})
+	w.blockWarnAfter = 40 * time.Millisecond
+	w.blockSlowRetry = 150 * time.Millisecond
 	proc := filepath.Join(dir, ProcessingDir)
 	os.Remove(proc)
 	os.WriteFile(proc, []byte("não é pasta"), 0o644)
 	file := filepath.Join(dir, "a.zpl")
 	os.WriteFile(file, []byte("^XA^XZ"), 0o644)
-	for i := 0; i < 5; i++ {
-		w.scan()
+	w.scan()
+	w.scan() // tenta e falha; ainda cedo para avisar
+	if len(r.events) != 0 {
+		t.Fatalf("não deveria avisar logo na primeira falha: %+v", r.events)
 	}
+	time.Sleep(50 * time.Millisecond)
+	w.scan() // passou do prazo de aviso: avisa
+	w.scan()
+	w.scan()
 	if len(r.calls) != 0 {
 		t.Fatalf("não deveria imprimir sem mover antes: %v", r.calls)
 	}
-	if len(r.events) != 1 || r.events[0].OK {
+	if len(r.events) != 1 || r.events[0].OK || !strings.Contains(r.events[0].Message, "continuo tentando") {
 		t.Fatalf("deveria avisar uma vez só: %+v", r.events)
 	}
 	if _, err := os.Stat(file); err != nil {
 		t.Fatal("o arquivo deveria continuar onde estava")
 	}
-	// Consertada a subpasta, o arquivo só volta a ser tentado se for alterado.
+	// Consertada a subpasta, mas ainda no intervalo maior: não tenta.
 	os.Remove(proc)
 	w.scan()
 	if len(r.calls) != 0 {
-		t.Fatal("arquivo sem mudança não deveria ser tentado de novo")
+		t.Fatal("antes do intervalo maior não deveria tentar de novo")
 	}
-	os.WriteFile(file, []byte("^XA^FDnovo^FS^XZ"), 0o644)
+	time.Sleep(160 * time.Millisecond)
 	w.scan()
-	w.scan()
-	if r.calls["a.zpl"] != 1 || !inProcessing {
-		t.Fatalf("depois de alterado deveria imprimir uma vez, de dentro de processando: %v", r.calls)
+	if r.calls["a.zpl"] != 1 || !inProcessing || count(filepath.Join(dir, DoneDir)) != 1 {
+		t.Fatalf("deveria imprimir uma vez, de dentro de processando: %v", r.calls)
 	}
 }
 

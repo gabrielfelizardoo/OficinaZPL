@@ -12,6 +12,7 @@ import (
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/backup"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/fsx"
+	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/store"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
@@ -83,7 +84,7 @@ func (a *App) BackupNow() Result {
 	if err != nil {
 		return fail("não consegui fazer a cópia: %v", err)
 	}
-	msg := fmt.Sprintf("Cópia feita: %d etiqueta(s) e as preferências.", e.Labels)
+	msg := fmt.Sprintf("Cópia feita: %d etiqueta%s e as preferências.", e.Labels, pluralS(e.Labels))
 	if st := a.bkp.Status(); st.ExtraDir != "" {
 		if st.ExtraError != "" {
 			msg += " Não foi para a segunda pasta: " + st.ExtraError + "."
@@ -116,7 +117,7 @@ func (a *App) OpenBackupFolder() Result {
 		cmd = exec.Command("xdg-open", dir)
 	}
 	if err := cmd.Start(); err != nil {
-		return fail("não consegui abrir a pasta: %v", err)
+		return fail("não consegui abrir a pasta: %s", errText(err))
 	}
 	return ok("")
 }
@@ -229,14 +230,14 @@ func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
 		if p.Library == nil {
 			return fail("esta cópia não tem etiquetas, só preferências; use \"Voltar tudo\" para trazer as preferências")
 		}
-		res, err := a.lib.ImportData(p.Library)
+		res, err := a.lib.RestoreMissing(p.Library) // as que já existem ficam; as que entram mantêm o ID
 		if err != nil {
 			return fail("%v", err)
 		}
 		if res.Added == 0 {
 			return ok("Nada faltava: todas as etiquetas dessa cópia já estão na biblioteca. As pastas dela foram conferidas.")
 		}
-		return ok("%d etiqueta(s) trazida(s) de volta. Nada foi apagado.", res.Added)
+		return ok("%d etiqueta%s trazida%s de volta. Nada foi apagado.", res.Added, pluralS(res.Added), pluralS(res.Added))
 	case "replace":
 		var parts []string
 		if p.Library != nil {
@@ -244,7 +245,7 @@ func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
 			if err != nil {
 				return fail("%v", err)
 			}
-			parts = append(parts, fmt.Sprintf("a biblioteca voltou a ter %d etiqueta(s)", n))
+			parts = append(parts, fmt.Sprintf("a biblioteca voltou a ter %d etiqueta%s", n, pluralS(n)))
 		}
 		if withSettings && p.Settings != nil {
 			if err := a.restoreSettings(p.Settings); err != nil {
@@ -258,6 +259,17 @@ func (a *App) RestoreBackup(path, mode string, withSettings bool) Result {
 		return ok("Pronto: %s. O estado de antes ficou guardado numa cópia \"antes de restaurar\".", strings.Join(parts, " e "))
 	}
 	return fail("modo de restauração desconhecido")
+}
+
+// netPrinterKnown diz se a impressora de rede (rede:nome) está cadastrada.
+func netPrinterKnown(list []store.NetPrinter, queue string) bool {
+	name := strings.TrimPrefix(queue, printer.NetPrefix)
+	for _, p := range list {
+		if p.Name == name {
+			return true
+		}
+	}
+	return false
 }
 
 // restoreSettings traz da cópia só as preferências de impressão (ver restorableSettings).
@@ -287,7 +299,11 @@ func (a *App) restoreSettings(data []byte) error {
 // Um campo novo em store.Settings fica fora daqui até alguém decidir que pode voltar.
 func restorableSettings(from, cur store.Settings) store.Settings {
 	s := cur
-	s.Printer, s.Preset = from.Printer, from.Preset
+	// impressora de rede da cópia só volta se estiver cadastrada aqui; senão fica a atual
+	if !strings.HasPrefix(from.Printer, printer.NetPrefix) || netPrinterKnown(cur.NetPrinters, from.Printer) {
+		s.Printer = from.Printer
+	}
+	s.Preset = from.Preset
 	s.Sizes, s.Calibration = from.Sizes, from.Calibration
 	s.CustomW, s.CustomH, s.CustomCol = from.CustomW, from.CustomH, from.CustomCol
 	s.UpMM, s.RightMM = from.UpMM, from.RightMM

@@ -92,8 +92,9 @@ func (l *Library) CreateFolder(parent, name string) (string, error) {
 			return "", errors.New("já existe uma pasta com esse nome aqui")
 		}
 	}
+	items, folders := l.copiaLocked()
 	l.addFolderLocked(p)
-	return p, l.saveLocked()
+	return p, l.gravaOuDesfazLocked(items, folders)
 }
 
 // RenameFolder troca o nome da pasta (a última parte do caminho); subpastas e etiquetas vão junto.
@@ -122,6 +123,7 @@ func (l *Library) RenameFolder(path, name string) (string, error) {
 		}
 	}
 	move := func(p string) string { return np + strings.TrimPrefix(p, path) }
+	items, folders := l.copiaLocked()
 	for i, f := range l.folders {
 		if inside(f, path) {
 			l.folders[i] = move(f)
@@ -133,7 +135,7 @@ func (l *Library) RenameFolder(path, name string) (string, error) {
 		}
 	}
 	l.addFolderLocked(np)
-	return np, l.saveLocked()
+	return np, l.gravaOuDesfazLocked(items, folders)
 }
 
 // DeleteFolder apaga a pasta e as subpastas. As etiquetas não são apagadas:
@@ -149,6 +151,7 @@ func (l *Library) DeleteFolder(path string) (int, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	items, folders := l.copiaLocked()
 	keep := l.folders[:0:0]
 	for _, f := range l.folders {
 		if !inside(f, path) {
@@ -163,7 +166,7 @@ func (l *Library) DeleteFolder(path string) (int, error) {
 			moved++
 		}
 	}
-	return moved, l.saveLocked()
+	return moved, l.gravaOuDesfazLocked(items, folders)
 }
 
 // MoveItems põe as etiquetas na pasta ("" = sem pasta).
@@ -178,15 +181,20 @@ func (l *Library) MoveItems(ids []string, folder string) error {
 	n := 0
 	for i := range l.items {
 		if want[l.items[i].ID] {
-			l.items[i].Folder = folder
 			n++
 		}
 	}
 	if n == 0 {
 		return errors.New("etiqueta não encontrada")
 	}
+	items, folders := l.copiaLocked()
+	for i := range l.items {
+		if want[l.items[i].ID] {
+			l.items[i].Folder = folder
+		}
+	}
 	if folder != "" {
 		l.addFolderLocked(folder)
 	}
-	return l.saveLocked()
+	return l.gravaOuDesfazLocked(items, folders)
 }

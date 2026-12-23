@@ -127,9 +127,24 @@ func (a *App) InstallUpdate() Result {
 	if err != nil {
 		return fail("%v", err)
 	}
+	// A partir daqui nenhum trabalho novo entra; quem já entrou termina antes da troca.
+	a.updating.Store(true)
+	for i := 0; a.printing.Load() > 0; i++ {
+		if i > 300 {
+			a.updating.Store(false)
+			return fail("há uma impressão em andamento; tente de novo quando ela terminar")
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	a.mu.Lock()
+	wasWatch, wasServer := a.watcher != nil, a.srv != nil
+	a.mu.Unlock()
 	a.stopWatch()
 	a.stopServer()
 	if err := update.Apply(path, rel.Files[rel.Asset].SHA256, nil); err != nil {
+		// a versão atual continua; a pasta e o servidor voltam a funcionar como estavam
+		a.updating.Store(false)
+		a.restartAfterUpdate(wasWatch, wasServer)
 		return fail("não consegui instalar a atualização: %v", err)
 	}
 	go func() {
@@ -137,6 +152,21 @@ func (a *App) InstallUpdate() Result {
 		wruntime.Quit(a.ctx)
 	}()
 	return ok("Atualizando para a versão %s…", rel.Version)
+}
+
+// restartAfterUpdate religa a pasta monitorada e o servidor que estavam ligados antes de uma
+// troca de versão que falhou.
+func (a *App) restartAfterUpdate(watchOn, serverOn bool) {
+	if watchOn {
+		if err := a.startWatch(); err != nil {
+			a.addNotice(false, err.Error())
+		}
+	}
+	if serverOn {
+		if err := a.startServer(); err != nil {
+			a.addNotice(false, err.Error())
+		}
+	}
 }
 
 // selfTestUpdate é usado pela compilação do GitHub para testar a troca de verdade, sem janela:

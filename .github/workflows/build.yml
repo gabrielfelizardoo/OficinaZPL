@@ -25,6 +25,11 @@ jobs:
           check-latest: true
       - run: go vet ./internal/...
       - run: go test ./internal/...
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 22
+      - name: Testes da interface (tradução e modo estação)
+        run: node --test tools/*.test.mjs
       - name: Falhas conhecidas no Go e nas bibliotecas
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.10.0 ./internal/...
       - name: Compila o código de impressão do Windows
@@ -110,6 +115,12 @@ jobs:
           mkdir -p pkg/OficinaZPL
           cp build/bin/OficinaZPL build/appicon.png build/linux/oficinazpl.desktop build/linux/instalar.sh pkg/OficinaZPL/
           tar -czf "OficinaZPL-${{ matrix.name }}.tar.gz" -C pkg OficinaZPL
+
+      # Os testes da raiz (impressão, fila, planilha, pasta…) precisam da interface já compilada.
+      # Eles usam um "lp" de mentira: nada é impresso.
+      - name: Testes do app
+        if: runner.os != 'Windows'
+        run: go test ${{ runner.os == 'Linux' && '-tags webkit2_41' || '' }} .
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

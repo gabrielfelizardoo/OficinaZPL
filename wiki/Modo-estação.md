@@ -33,6 +33,8 @@ Dá para usar o nome como "código": imprima uma folha com códigos de barras do
 
 Se duas etiquetas têm o mesmo código, sai a primeira que o app encontrar. Evite códigos repetidos na Biblioteca.
 
+O leitor pode ler o mesmo produto de jeitos diferentes, e o app reconhece todos: EAN-13 com ou sem o último número (verificador), UPC-A com ou sem o zero da frente, e também letras minúsculas e o prefixo que alguns leitores mandam (`]C1`, `]E0`). Um código com verificador errado não casa com nada.
+
 ## Quantidade por leitura
 
 **Quantidade por leitura** define quantas etiquetas saem a cada bipe, de 1 a 9999. Use **−** e **+**, ou digite. A quantidade fica guardada para a próxima vez.
@@ -43,7 +45,9 @@ Por exemplo, para uma caixa com 12 unidades, ponha 12: um bipe na caixa imprime 
 
 **Lote, validade e outros valores que você inventou** (como `{{lote}}`): na primeira leitura de uma etiqueta que pede um valor, o app mostra um campo para preencher. Digite e aperte **Enter** ou clique em **Imprimir**. Daí em diante, ele **repete o mesmo valor** em todas as leituras, inclusive de outros produtos que usam a mesma variável.
 
-Os valores ficam guardados enquanto o app estiver aberto. Para trocar o lote, feche e abra o app de novo.
+Esse valor aparece em cima da tela, em **Valendo agora** (por exemplo, `lote = A123`), com os botões **Trocar** (pergunta de novo, já com o valor atual) e **Limpar**. Ele vale até você fechar o app, mas só por **8 horas** e só no mesmo dia: depois disso, o app pergunta de novo.
+
+Se o leitor bipar um produto enquanto o campo do lote está aberto, o app não usa esse código como lote: avisa para terminar de preencher o lote antes de ler o próximo. Leituras feitas em sequência entram na fila e saem uma de cada vez, na ordem.
 
 **Datas** (`{{data}}`, `{{data+30}}`…) usam o dia de hoje, sem perguntar.
 

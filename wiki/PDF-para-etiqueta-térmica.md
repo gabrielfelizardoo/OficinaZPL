@@ -39,7 +39,7 @@ Se o automático errar (cortar uma etiqueta ao meio, por exemplo), troque para a
 
 ## Dicas
 
-- O app lê até 200 páginas por PDF. Para PDFs maiores, divida o arquivo antes.
+- O app lê até 200 páginas por PDF. Se o arquivo tiver mais, a janela avisa e só as 200 primeiras entram. Para PDFs maiores, divida o arquivo antes.
 - Tudo acontece no computador: o PDF não é enviado para lugar nenhum.
 - Se o código de barras sair fraco, aumente a **Densidade** no painel da direita. Veja [Configurar a impressora](Configurar-a-impressora#velocidade-e-densidade).
 - A conversão gera uma imagem de cada etiqueta, em alta resolução, ajustada aos 203 dpi da térmica.

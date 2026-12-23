@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
@@ -103,20 +104,28 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 		for _, it := range p.items {
 			if it.Generated {
 				plan.Separators += copies
-			} else if n := zpl.Guard([]byte(it.Raw)).Labels; n > 1 {
-				pq += (n - 1) * copies
 			}
 		}
-		plan.Count += len(p.items) * copies
+		// Conta como a impressão conta: cada item vale o que o seu ^PQ pede.
+		n := labelsPerCopy(p.items)
+		plan.Count += n * copies
+		pq += (n - len(p.items)) * copies
 		if p.cols > 1 {
 			plan.Unit = "linha"
 		}
 		declared.add(p.declW, p.declH)
 	}
+	if names := undrawnNames(parts); len(names) > 0 {
+		plan.Warnings = append(plan.Warnings, undrawnWarning(names, a.printerLang(plan.Printer)))
+	}
 	if pq > 0 {
-		plan.Count += pq
+		verb := "saem"
+		if pq == 1 {
+			verb = "sai"
+		}
 		plan.Warnings = append(plan.Warnings, fmt.Sprintf(
-			"O próprio arquivo pede cópias de algumas etiquetas (comando ^PQ): saem %d etiquetas a mais, %d no total.", pq, plan.Count))
+			"O próprio arquivo pede cópias de algumas etiquetas (comando ^PQ): %s %s a mais, %s no total.",
+			verb, countText(pq, "etiqueta"), countText(plan.Count, "etiqueta")))
 	}
 	if adj.Size != nil {
 		plan.Roll = rollText(*adj.Size)
@@ -131,6 +140,11 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 		}
 	} else {
 		plan.Roll = sizeText(parts[0].widthMM, parts[0].heightMM)
+		// TSPL e EPL não medem a etiqueta sozinhas: sem tamanho no arquivo nem no painel, não sai.
+		if lang := a.printerLang(plan.Printer); len(noSize) > 0 && (lang == "tspl" || lang == "epl") {
+			plan.Error = sizeNeededMsg
+			return plan
+		}
 		if w := declared.mixedWarning("Os arquivos escolhidos"); w != "" {
 			plan.Warnings = append(plan.Warnings, w)
 		}
@@ -147,10 +161,42 @@ func (a *App) PlanPrint(sel []Selection, copies int) PrintPlan {
 	return plan
 }
 
+// undrawnNames junta, sem repetir, o que as etiquetas usam e o app não sabe desenhar.
+func undrawnNames(parts []part) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, p := range parts {
+		for _, it := range p.items {
+			if it.Generated {
+				continue
+			}
+			for _, n := range render.Unsupported(it.Context + it.Raw) {
+				if !seen[n] {
+					seen[n] = true
+					out = append(out, n)
+				}
+			}
+		}
+	}
+	return out
+}
+
+// undrawnWarning avisa: em impressora ZPL sai certo, mas a prévia não mostra; nas outras não sai.
+func undrawnWarning(names []string, lang string) string {
+	list := strings.Join(names, ", ")
+	switch lang {
+	case "", "zpl":
+		return "a prévia não mostra: " + list + " (na impressora sai)"
+	case "pdf":
+		return list + ": não vai imprimir pelo driver, o app não sabe desenhar. Use uma impressora ZPL."
+	}
+	return list + ": não vai imprimir nesta impressora (" + strings.ToUpper(lang) + "), o app não sabe desenhar. Use uma impressora ZPL."
+}
+
 // planQueue descreve a impressão da fila da Biblioteca.
 func (a *App) planQueue(queue []QueueItem) PrintPlan {
 	plan := PrintPlan{Printer: a.currentPrinter(), Unit: "etiqueta"}
-	_, adj, units, err := a.composeQueue(queue)
+	_, adj, units, err := a.composeQueue(queue, true)
 	if err != nil {
 		plan.Error = err.Error()
 		return plan
@@ -173,6 +219,16 @@ func (a *App) planQueue(queue []QueueItem) PrintPlan {
 	}
 	if w := sizes.mixedWarning("As etiquetas da fila"); w != "" {
 		plan.Warnings = append(plan.Warnings, w)
+	}
+	// Com o rolo escolhido no painel, cada etiqueta da fila tem de ser do tamanho de uma coluna dele.
+	if adj.Size != nil && a.adjust().Size != nil {
+		colW := adj.Size.LabelWidthMM()
+		for _, d := range sizes.dims {
+			if !sameSize(d[0], d[1], colW, adj.Size.HeightMM) {
+				plan.Warnings = append(plan.Warnings, fmt.Sprintf("Há etiqueta de %s, mas o rolo escolhido no painel é %s.", sizeText(d[0], d[1]), plan.Roll))
+				break
+			}
+		}
 	}
 	return plan
 }

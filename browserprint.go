@@ -101,6 +101,11 @@ func (a *App) stopBrowserPrint() {
 	a.bprint.srv = nil
 	a.bprint.mu.Unlock()
 	if srv != nil {
+		srv.Refuse()
+	}
+	// quem espera resposta recebe recusa (e a pergunta sai da tela) antes de o servidor fechar
+	a.approvals().CancelAll()
+	if srv != nil {
 		srv.Stop()
 	}
 }

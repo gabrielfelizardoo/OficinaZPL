@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -107,8 +108,8 @@ func (b bridgeBackend) PrintZPL(origin, title string, data []byte, printerName s
 		return "", fmt.Errorf("o pedido faria sair mais de %d etiquetas (contando o ^PQ do ZPL e as cópias): mande em partes menores", bridge.MaxLabels)
 	}
 	n *= copies
-	job := zpl.Join(doc.Preamble, items, adj, copies)
-	if err := a.sendJobTo(printerName, siteName(origin, title), []byte(job), len(items), copies, zpl.SeparatorNone); err != nil {
+	job := zpl.Join(items, adj, copies)
+	if err := a.sendJobTo(printerName, siteName(origin, title), []byte(job), labelsPerCopy(items), copies, zpl.SeparatorNone); err != nil {
 		return "", err
 	}
 	if printerName == "" {
@@ -185,13 +186,19 @@ func (a *App) approvals() *bridge.Approvals {
 	return a.bridge.asks
 }
 
-// Approve mostra a pergunta no app e espera a resposta (ou o tempo acabar). Pedidos de
-// outros sites esperam a vez numa fila; um site recusado fica um tempo sem poder perguntar.
-func (b bridgeBackend) Approve(origin string) bool {
+// Approve mostra a pergunta no app e espera a resposta (ou o tempo acabar, ou o site
+// desistir: ctx). Pedidos de outros sites esperam a vez numa fila; um site recusado fica um
+// tempo sem poder perguntar.
+func (b bridgeBackend) Approve(ctx context.Context, origin string) bool {
 	if b.a.uiContext() == nil {
 		return false // sem janela, não há a quem perguntar
 	}
-	return b.a.approvals().Ask(origin)
+	return b.a.approvals().AskContext(ctx, origin)
+}
+
+// Cooling diz se o site foi recusado há pouco (de castigo, sem poder perguntar de novo).
+func (b bridgeBackend) Cooling(origin string) bool {
+	return b.a.approvals().Cooling(origin)
 }
 
 // BridgeDecide é a resposta de quem está no computador: liberar ou não o site.
@@ -204,12 +211,23 @@ func (a *App) BridgeDecide(origin string, allow bool) {
 			found = found || o == origin
 		}
 		if !found {
-			a.settings.BridgeOrigins = append(a.settings.BridgeOrigins, origin)
+			origins := slices.Clone(a.settings.BridgeOrigins) // lista nova (ver AddNetPrinter)
+			a.settings.BridgeOrigins = append(origins, origin)
 		}
 		st := a.settings
 		a.mu.Unlock()
 		_ = a.store.SaveSettings(st)
 	})
+}
+
+// ForgiveBridgeOrigin tira o castigo de um site recusado: ele pode perguntar de novo já
+// (é o botão "Perguntar de novo" das Configurações). Vale para a ponte e o Browser Print.
+func (a *App) ForgiveBridgeOrigin(origin string) Result {
+	name := strings.TrimPrefix(strings.TrimPrefix(origin, "https://"), "http://")
+	if !a.approvals().Forgive(origin) {
+		return fail("%s não estava de castigo.", name)
+	}
+	return ok("%s pode perguntar de novo.", name)
 }
 
 // BridgeStatus é o que a tela de Configurações mostra.
@@ -218,6 +236,7 @@ type BridgeStatus struct {
 	Running bool     `json:"running"`
 	URL     string   `json:"url"`
 	Origins []string `json:"origins"`
+	Denied  []string `json:"denied"` // sites recusados há pouco (de castigo); nunca nil
 	Error   string   `json:"error"`
 }
 
@@ -225,6 +244,7 @@ func (a *App) GetBridgeStatus() BridgeStatus {
 	a.mu.Lock()
 	st := BridgeStatus{Enabled: a.settings.BridgeEnabled, Origins: append([]string{}, a.settings.BridgeOrigins...)}
 	a.mu.Unlock()
+	st.Denied = a.approvals().Denied()
 	a.bridge.mu.Lock()
 	if a.bridge.srv != nil && a.bridge.srv.Running() {
 		st.Running = true
@@ -287,6 +307,9 @@ func (a *App) stopBridge() {
 	srv := a.bridge.srv
 	a.bridge.srv = nil
 	a.bridge.mu.Unlock()
+	if srv != nil {
+		srv.Refuse()
+	}
 	// quem estava esperando resposta recebe recusa, e a pergunta sai da tela
 	a.approvals().CancelAll()
 	if srv != nil {

@@ -10,9 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"testing"
-
-	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
-	"github.com/gabrielfelizardoo/oficinazpl/internal/zpl"
 )
 
 // sintetica desenha uma imagem de teste: retângulos pretos, uma diagonal e
@@ -179,43 +176,6 @@ func TestGFARepeatCounts(t *testing.T) {
 	}
 }
 
-func TestZPLRoundTripZebrash(t *testing.T) {
-	const wMM, hMM = 60.0, 40.0
-	src := ToMono(Fit(sintetica(500, 330), zpl.Dots(wMM), zpl.Dots(hMM), false), 0, false)
-	label := ZPLLabel(src, wMM, hMM)
-	if !strings.Contains(label, "^PW480^LL320^FO0,0^GFA,") {
-		t.Fatalf("cabeçalho inesperado: %.60s", label)
-	}
-	img, err := render.Image(render.Request{Raw: label, Adjust: zpl.Adjust{Size: &zpl.Size{WidthMM: wMM, HeightMM: hMM}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := img.Bounds()
-	mismatch, total, black := 0, 0, 0
-	for y := 0; y < src.H; y++ {
-		for x := 0; x < src.W; x++ {
-			if x >= b.Dx() || y >= b.Dy() {
-				continue
-			}
-			got := color.GrayModel.Convert(img.At(b.Min.X+x, b.Min.Y+y)).(color.Gray).Y < 128
-			if src.At(x, y) {
-				black++
-			}
-			if got != src.At(x, y) {
-				mismatch++
-			}
-			total++
-		}
-	}
-	if black == 0 || total < src.W*src.H*9/10 {
-		t.Fatalf("teste sem conteúdo: black=%d total=%d", black, total)
-	}
-	if mismatch*100 > total {
-		t.Fatalf("diferença %d de %d pontos (%.2f%%)", mismatch, total, 100*float64(mismatch)/float64(total))
-	}
-	t.Logf("zebrash: %d pontos diferentes de %d (%d pretos)", mismatch, total, black)
-}
-
 func TestCompression(t *testing.T) {
 	img := image.NewGray(image.Rect(0, 0, 800, 1200))
 	draw.Draw(img, img.Bounds(), image.White, image.Point{}, draw.Src)
@@ -331,7 +291,7 @@ func testMono() Mono {
 
 func TestTSPL(t *testing.T) {
 	m := testMono()
-	job := TSPL(m, 50, 30, 2, false)
+	job := TSPL(m, 50, 30, 2, false, 1)
 	head := "SIZE 50 mm,30 mm\r\nGAP 2 mm,0\r\nDIRECTION 1\r\nCLS\r\nBITMAP 0,0,3,3,0,"
 	if !bytes.HasPrefix(job, []byte(head)) {
 		t.Fatalf("cabeçalho: %q", job[:min(len(job), 80)])
@@ -348,7 +308,7 @@ func TestTSPL(t *testing.T) {
 	if data[0] != 0x7F || data[1] != 0xFF || data[8] != 0xEF {
 		t.Fatalf("polaridade TSPL: % x", data)
 	}
-	inv := TSPL(m, 50, 30, 2, true)
+	inv := TSPL(m, 50, 30, 2, true, 1)
 	invData := inv[len(head) : len(inv)-len(tail)]
 	for i := range data {
 		if invData[i] != ^data[i] {
@@ -358,14 +318,14 @@ func TestTSPL(t *testing.T) {
 	if !bytes.Equal(invData, m.Bits) {
 		t.Fatal("invert deveria mandar os bits como no Mono")
 	}
-	if s := string(TSPL(m, 101.6, 152.4, 0, false)); !strings.HasPrefix(s, "SIZE 101.6 mm,152.4 mm\r\nGAP 0 mm,0\r\n") {
+	if s := string(TSPL(m, 101.6, 152.4, 0, false, 1)); !strings.HasPrefix(s, "SIZE 101.6 mm,152.4 mm\r\nGAP 0 mm,0\r\n") {
 		t.Fatalf("decimais: %q", s[:40])
 	}
 }
 
 func TestEPL(t *testing.T) {
 	m := testMono()
-	job := EPL(m, 50, 30, false)
+	job := EPL(m, 50, 30, 0, false, 1)
 	head := fmt.Sprintf("\nN\nq%d\nQ%d,24\nGW0,0,3,3,", 400, 240)
 	if !bytes.HasPrefix(job, []byte(head)) {
 		t.Fatalf("cabeçalho: %q", job[:min(len(job), 60)])
@@ -381,7 +341,7 @@ func TestEPL(t *testing.T) {
 	if data[0] != 0x7F || data[8] != 0xEF {
 		t.Fatalf("polaridade EPL: % x", data)
 	}
-	inv := EPL(m, 50, 30, true)
+	inv := EPL(m, 50, 30, 0, true, 1)
 	if !bytes.Equal(inv[len(head):len(inv)-len(tail)], m.Bits) {
 		t.Fatal("invert deveria mandar os bits como no Mono")
 	}

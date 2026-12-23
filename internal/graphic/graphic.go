@@ -303,14 +303,14 @@ func rawBits(m Mono, invert bool) []byte {
 func mm(v float64) string { return strconv.FormatFloat(v, 'f', -1, 64) }
 
 // TSPL monta um trabalho para impressoras TSC (linguagem TSPL/TSPL2) com o
-// bitmap no canto superior esquerdo.
+// bitmap no canto superior esquerdo. copies é o número de cópias (mínimo 1).
 //
 // Polaridade: no BITMAP do TSPL um bit 0 imprime PRETO e um bit 1 fica BRANCO
 // (o contrário do ZPL), conforme o manual da TSC e as bibliotecas conhecidas.
 // Por isso os bits do Mono são invertidos. invert=true envia os bits como
 // estão (1 = preto), para impressoras/clones que se comportam ao contrário.
 // Os bits de sobra no fim de cada linha seguem a mesma regra (ficam brancos).
-func TSPL(m Mono, wMM, hMM, gapMM float64, invert bool) []byte {
+func TSPL(m Mono, wMM, hMM, gapMM float64, invert bool, copies int) []byte {
 	var b []byte
 	b = append(b, "SIZE "+mm(wMM)+" mm,"+mm(hMM)+" mm\r\n"...)
 	b = append(b, "GAP "+mm(gapMM)+" mm,0\r\n"...)
@@ -319,21 +319,27 @@ func TSPL(m Mono, wMM, hMM, gapMM float64, invert bool) []byte {
 	b = append(b, fmt.Sprintf("BITMAP 0,0,%d,%d,0,", m.BytesPerRow(), m.H)...)
 	b = append(b, rawBits(m, invert)...)
 	b = append(b, "\r\n"...)
-	b = append(b, "PRINT 1,1\r\n"...)
+	b = append(b, fmt.Sprintf("PRINT 1,%d\r\n", max(copies, 1))...)
 	return b
 }
 
 // EPL monta um trabalho EPL2 (Zebra antigas, ex.: LP/TLP 2844) com o bitmap no
-// canto superior esquerdo.
+// canto superior esquerdo. gapMM é o vão entre etiquetas (0 = 24 pontos); a
+// Zebra aceita de 16 a 240 pontos. copies é o número de cópias (mínimo 1).
 //
 // Polaridade: no comando GW do EPL2 um bit 0 imprime PRETO e um bit 1 fica
 // BRANCO, então os bits do Mono são invertidos. invert=true envia os bits como
 // estão (1 = preto), para impressoras que se comportam ao contrário.
-func EPL(m Mono, wMM, hMM float64, invert bool) []byte {
+func EPL(m Mono, wMM, hMM, gapMM float64, invert bool, copies int) []byte {
+	gap := zpl.Dots(gapMM)
+	if gapMM <= 0 {
+		gap = 24
+	}
+	gap = min(max(gap, 16), 240)
 	var b []byte
-	b = append(b, fmt.Sprintf("\nN\nq%d\nQ%d,24\nGW0,0,%d,%d,", zpl.Dots(wMM), zpl.Dots(hMM), m.BytesPerRow(), m.H)...)
+	b = append(b, fmt.Sprintf("\nN\nq%d\nQ%d,%d\nGW0,0,%d,%d,", zpl.Dots(wMM), zpl.Dots(hMM), gap, m.BytesPerRow(), m.H)...)
 	b = append(b, rawBits(m, invert)...)
-	b = append(b, "\nP1\n"...)
+	b = append(b, fmt.Sprintf("\nP%d\n", max(copies, 1))...)
 	return b
 }
 

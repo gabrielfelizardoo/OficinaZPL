@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -55,7 +57,7 @@ func TestBridgeDecideOnlyAnswersThePendingSite(t *testing.T) {
 		t.Fatalf("lista gravada errada: %v", saved)
 	}
 	// sem janela não há a quem perguntar
-	if b.Approve("https://outra.exemplo") {
+	if b.Approve(context.Background(), "https://outra.exemplo") {
 		t.Fatal("sem janela o pedido deveria ser recusado")
 	}
 }
@@ -146,5 +148,72 @@ func TestBridgePrintZPLGuardsCommands(t *testing.T) {
 	}
 	if n := len(waitJobs(p, 2)); n != 1 {
 		t.Fatalf("pedido recusado não pode imprimir: %d trabalhos", n)
+	}
+}
+
+// Recusado há pouco: a tela vê o castigo, e "Perguntar de novo" tira ele na hora.
+func TestBridgeForgiveClearsTheDenyCooldown(t *testing.T) {
+	a := bridgeTestApp(t)
+	if st := a.GetBridgeStatus(); st.Denied == nil || len(st.Denied) != 0 {
+		t.Fatalf("sem recusas a lista deveria ser vazia e não nil: %#v", st.Denied)
+	}
+	got := make(chan bool, 1)
+	go func() { got <- a.approvals().Ask("https://loja.exemplo") }()
+	deadline := time.Now().Add(2 * time.Second)
+	for !a.approvals().Pending("https://loja.exemplo") {
+		if time.Now().After(deadline) {
+			t.Fatal("o pedido não chegou")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	a.BridgeDecide("https://loja.exemplo", false)
+	<-got
+	st := a.GetBridgeStatus()
+	if len(st.Denied) != 1 || st.Denied[0] != "https://loja.exemplo" {
+		t.Fatalf("o site recusado deveria aparecer no status: %v", st.Denied)
+	}
+	raw, _ := json.Marshal(st)
+	if !strings.Contains(string(raw), `"denied":["https://loja.exemplo"]`) {
+		t.Fatalf("o campo denied vai para a tela em JSON: %s", raw)
+	}
+	if r := a.ForgiveBridgeOrigin("https://loja.exemplo"); !r.OK {
+		t.Fatalf("deveria tirar o castigo: %+v", r)
+	}
+	if r := a.ForgiveBridgeOrigin("https://loja.exemplo"); r.OK {
+		t.Fatal("sem castigo não há o que tirar")
+	}
+	if st := a.GetBridgeStatus(); len(st.Denied) != 0 {
+		t.Fatalf("depois de perdoar a lista deveria esvaziar: %v", st.Denied)
+	}
+}
+
+// Desligar a integração ou o Browser Print recusa quem espera antes de fechar o servidor.
+func TestStopCancelsPendingQuestionsFirst(t *testing.T) {
+	for name, stop := range map[string]func(*App){
+		"ponte":         func(a *App) { a.stopBridge() },
+		"browser print": func(a *App) { a.stopBrowserPrint() },
+	} {
+		a := bridgeTestApp(t)
+		got := make(chan bool, 1)
+		go func() { got <- a.approvals().Ask("https://loja.exemplo") }()
+		deadline := time.Now().Add(2 * time.Second)
+		for !a.approvals().Pending("https://loja.exemplo") {
+			if time.Now().After(deadline) {
+				t.Fatalf("%s: o pedido não chegou", name)
+			}
+			time.Sleep(time.Millisecond)
+		}
+		stop(a)
+		select {
+		case allowed := <-got:
+			if allowed {
+				t.Fatalf("%s: quem espera não pode ser liberado ao desligar", name)
+			}
+		case <-time.After(time.Second):
+			t.Fatalf("%s: a pergunta ficou aberta depois de desligar", name)
+		}
+		if a.approvals().Pending("https://loja.exemplo") {
+			t.Fatalf("%s: a pergunta deveria sair da tela", name)
+		}
 	}
 }

@@ -101,23 +101,34 @@ const zpl = '^XA^CI28'
       <tbody>
         <tr><td><code>GET /v1/status</code></td><td>Tells whether the app is open. Needs no permission.</td><td>Reply: <code>{ app, version, api, printer, authorized }</code>. <code>authorized</code> says whether your site is already allowed; <code>version</code> and <code>printer</code> only come for allowed sites.</td></tr>
         <tr><td><code>GET /v1/printers</code></td><td>Lists the computer's printers.</td><td>Reply: <code>{ printers: [...], default }</code>.</td></tr>
-        <tr><td><code>POST /v1/print</code></td><td>Prints ZPL, with the app's adjustments (position, speed, darkness) and, for TSPL or EPL printers, the conversion.</td><td>Body: <code>{ zpl, printer?, copies?, title? }</code>. Without <code>printer</code>, uses the one chosen in the app. <code>copies</code> 1 to 999. <code>title</code> shows in the History.</td></tr>
-        <tr><td><code>POST /v1/print/library</code></td><td>Prints a label saved in the Library, found by barcode, SKU or name.</td><td>Body: <code>{ code, quantity?, printer?, vars? }</code>. <code>quantity</code> 1 to 9999. <code>vars</code> fills Designer label variables, e.g. <code>{"lote": "A12"}</code>.</td></tr>
+        <tr><td><code>POST /v1/print</code></td><td>Prints ZPL, with the app's adjustments (position, speed, darkness) and, for TSPL or EPL printers, the conversion.</td><td>Body: <code>{ zpl, printer?, copies?, title? }</code>. Without <code>printer</code>, uses the one chosen in the app. <code>copies</code> goes from 1 to 999; without it, 1, and 0 or a negative number gives <code>quantidade_invalida</code>. <code>title</code> shows in the History.</td></tr>
+        <tr><td><code>POST /v1/print/library</code></td><td>Prints a label saved in the Library, found by barcode, SKU or name.</td><td>Body: <code>{ code, quantity?, printer?, vars? }</code>. <code>quantity</code> goes from 1 to 9999; without it, 1, and 0 or a negative number gives <code>quantidade_invalida</code>. <code>vars</code> fills Designer label variables, e.g. <code>{"lote": "A12"}</code>.</td></tr>
       </tbody>
     </table>
+    <p>Limits: the request body can be up to 20 MB. Each website request waits up to 2 minutes for the person at the computer to answer; up to 5 websites can be waiting at the same time.</p>
   </article>
   <article class="etq"><h3>Errors</h3>
     <table class="tabela">
       <thead><tr><th>error</th><th>HTTP</th><th>When</th></tr></thead>
       <tbody>
-        <tr><td><code>nao_autorizado</code></td><td>403</td><td>The site was not allowed yet, was denied, or nobody answered within 2 minutes. Ask for it to be allowed in the app.</td></tr>
+        <tr><td><code>nao_autorizado</code></td><td>403</td><td>The site was not allowed yet, was denied, nobody answered within 2 minutes, or 5 sites were already waiting. The <code>message</code> says whether it was denied now or a moment ago. Ask for it to be allowed in the app.</td></tr>
+        <tr><td><code>integracao_desligada</code></td><td>503</td><td>The app is turning the integration off. Try again when it is open.</td></tr>
+        <tr><td><code>origem_invalida</code></td><td>403</td><td>The request came from a web page without the <code>Origin</code> header (an <code>&lt;img&gt;</code>, for example), or the origin is not a valid address.</td></tr>
+        <tr><td><code>host_invalido</code></td><td>403</td><td>The request address is not the integration's. Use <code>http://127.0.0.1:9180</code>.</td></tr>
+        <tr><td><code>rota_inexistente</code></td><td>404</td><td>The route doesn't exist. Check the address in the routes table.</td></tr>
         <tr><td><code>sem_impressora</code></td><td>409</td><td>No printer chosen in the app.</td></tr>
         <tr><td><code>impressora_inexistente</code></td><td>404</td><td>The name in <code>printer</code> doesn't exist. Use <code>GET /v1/printers</code>.</td></tr>
         <tr><td><code>etiqueta_inexistente</code></td><td>404</td><td>No Library label has that code.</td></tr>
-        <tr><td><code>zpl_vazio</code>, <code>json_invalido</code>, <code>codigo_vazio</code></td><td>400</td><td>Missing content or malformed JSON.</td></tr>
+        <tr><td><code>zpl_vazio</code>, <code>json_invalido</code>, <code>codigo_vazio</code></td><td>400</td><td>Missing content or malformed JSON. A body over 20 MB also gives <code>json_invalido</code>.</td></tr>
+        <tr><td><code>quantidade_invalida</code></td><td>400</td><td><code>copies</code> or <code>quantity</code> is 0 or negative. When the field is missing, it is 1.</td></tr>
         <tr><td><code>copias_demais</code>, <code>quantidade_demais</code></td><td>400</td><td>More than 999 copies or 9999 labels in one request, or the ZPL times the copies (the vars times the quantity) is over 20 MB.</td></tr>
-        <tr><td><code>falha_impressao</code></td><td>502</td><td>The printer refused the job; <code>message</code> says why.</td></tr>
-        <tr><td><code>app_fechado</code></td><td>—</td><td>Only in <code>oficinazpl.js</code>: the app is closed or the integration is off.</td></tr>
+        <tr><td><code>falha_impressao</code></td><td>502</td><td>The printer refused the job, or the request would print more than 10,000 labels (counting the ZPL's <code>^PQ</code> and the copies). <code>message</code> says why.</td></tr>
+        <tr><td colspan="3"><b>Only in <code>oficinazpl.js</code></b> (the app doesn't return these codes; the library creates the error):</td></tr>
+        <tr><td><code>app_fechado</code></td><td>—</td><td>The app is closed or the integration is off. While the browser is still asking whether the site may reach the computer, the message asks the person to answer Allow.</td></tr>
+        <tr><td><code>bloqueado_pelo_navegador</code></td><td>—</td><td>The browser blocked the site from reaching the computer (local network permission). Allow it in the site settings and try again.</td></tr>
+        <tr><td><code>tempo_esgotado</code></td><td>—</td><td>The app did not answer in time: 3 s for the status (60 s while the browser is asking), 2.5 min to print.</td></tr>
+        <tr><td><code>resposta_invalida</code></td><td>—</td><td>The app answered, but the reply was cut or is not JSON. It does not count as success: check whether the labels came out before sending again.</td></tr>
+        <tr><td><code>erro_http</code></td><td>the reply's</td><td>The app answered with an error and no known code.</td></tr>
       </tbody>
     </table>
   </article>
@@ -135,6 +146,7 @@ const zpl = '^XA^CI28'
     </ul></article>
     <article class="etq"><h3>Browsers</h3><ul class="lista">
       <li><b>Chrome, Edge and Firefox:</b> work with <code>https://</code> sites.</li>
+      <li><b>Chrome:</b> may ask permission for the site to talk to the computer (“local network” or “apps on device”). If the person blocked it, <code>oficinazpl.js</code> returns <code>bloqueado_pelo_navegador</code>: allow it in the site settings and try again.</li>
       <li><b>Safari:</b> usually blocks an <code>https://</code> site calling <code>http://127.0.0.1</code>. Use Chrome or Edge on the shipping desk computer.</li>
       <li>The integration only works on the computer where OficinaZPL is open and connected to the printer.</li>
     </ul></article>

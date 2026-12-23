@@ -11,7 +11,7 @@ import (
 func TestLabelMonoAppliesPositionAdjust(t *testing.T) {
 	first := func(raw string) (int, int) {
 		doc := zpl.Parse(raw)
-		m, err := labelMono(doc.Preamble, doc.Labels[0])
+		m, err := labelMono(doc.Labels[0])
 		if err != nil {
 			t.Fatal(err)
 		}

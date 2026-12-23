@@ -8,6 +8,7 @@ pdfjs.GlobalWorkerOptions.workerSrc = workerUrl;
 
 const PREVIEW_DPI = 100; // para mostrar e detectar
 const OUTPUT_DPI = 300; // para gerar a etiqueta (depois reduzida a 203 dpi)
+const MAX_PAGES = 200; // páginas por PDF; o resto não entra (o aviso mostra isso)
 
 const SIZES = [
   ['100x150', 'Envio 100 x 150 mm (10 x 15)'],
@@ -141,11 +142,23 @@ export async function importPDF(path, h) {
     toast(`${t('Não consegui abrir')} ${name}: ${err?.message || err}`, 'error');
     return false;
   }
-  const pageCount = Math.min(doc.numPages, 200);
+  const pageCount = Math.min(doc.numPages, MAX_PAGES);
+
+  // Esc, clique fora ou outro modal por cima: a espera termina com false e nada é criado.
+  // O doc só é liberado quando nenhum trabalho está usando ele.
+  let resolver;
+  const resultado = new Promise((r) => { resolver = r; });
+  let fechado = false, ocupado = false, liberado = false;
+  const liberar = () => {
+    if (liberado) return;
+    liberado = true;
+    try { doc.destroy(); } catch { /* já estava liberado */ }
+  };
   const box = openModal(`
     <div class="modal-head"><h2>${t('Converter PDF para etiqueta térmica')}</h2>
-      <p>${esc(name)} · ${doc.numPages} ${t('página(s). Confira os recortes (numerados) antes de converter.')}</p></div>
+      <p>${esc(name)} · ${doc.numPages} ${t(doc.numPages === 1 ? 'página. Confira os recortes (numerados) antes de converter.' : 'páginas. Confira os recortes (numerados) antes de converter.')}</p></div>
     <div class="modal-body">
+      ${doc.numPages > MAX_PAGES ? `<p class="dup small">⚠ ${esc(t(`Este PDF tem ${doc.numPages} páginas; só as ${pageCount} primeiras entram. Divida o arquivo para converter o resto.`))}</p>` : ''}
       <div class="pdf-opts">
         <label>${t('Tamanho da etiqueta')}<select id="pdf-size">${SIZES.map(([v, s]) => `<option value="${v}">${esc(t(s))}</option>`).join('')}</select></label>
         <label id="pdf-custom-wrap" class="hidden">${t('Largura x altura (mm)')}
@@ -154,20 +167,40 @@ export async function importPDF(path, h) {
         <label class="check-row"><input type="checkbox" id="pdf-rotate" checked> ${t('Girar para caber melhor')}</label>
         <label class="check-row"><input type="checkbox" id="pdf-dither"> ${t('Pontilhar fotos/logos (deixe desligado para códigos de barras)')}</label>
       </div>
-      <div id="pdf-pages" class="pdf-pages"><div class="muted">${t('desenhando páginas…')}</div></div>
+      <div id="pdf-pages" class="pdf-pages"><div class="muted" id="pdf-progresso"></div></div>
     </div>
     <div class="modal-foot">
       <span id="pdf-count" class="muted small grow"></span>
       <button data-a="c">${t('Cancelar')}</button>
-      <button data-a="ok" class="primary">${t('Converter')}</button>
-    </div>`);
+      <button data-a="ok" class="primary" disabled>${t('Converter')}</button>
+    </div>`, '', () => {
+    fechado = true;
+    resolver(false);
+    if (!ocupado) liberar();
+  });
+  const escreve = (sel, texto) => { const el = box.querySelector(sel); if (el) el.textContent = texto; };
 
+  // desenha as páginas; para se a janela for fechada no meio
+  ocupado = true;
   const pages = [];
-  for (let i = 1; i <= pageCount; i++) {
-    const page = await doc.getPage(i);
-    const canvas = await renderPage(page, PREVIEW_DPI);
-    pages.push({ page, canvas });
+  try {
+    for (let i = 1; i <= pageCount && !fechado; i++) {
+      escreve('#pdf-progresso', t(`desenhando página ${i} de ${pageCount}…`));
+      const page = await doc.getPage(i);
+      const canvas = await renderPage(page, PREVIEW_DPI);
+      if (!fechado) pages.push({ page, canvas });
+    }
+  } catch (err) {
+    if (!fechado) {
+      toast(t('Erro ao converter:') + ' ' + (err?.message || err), 'error');
+      closeModal();
+    }
+  } finally {
+    ocupado = false;
   }
+  if (fechado) { liberar(); return resultado; }
+  box.querySelector('[data-a=ok]').disabled = false;
+
   const ratio = () => {
     const sz = box.querySelector('#pdf-size').value;
     if (sz === 'custom') return (parseFloat(box.querySelector('#pdf-ch').value) || 150) / (parseFloat(box.querySelector('#pdf-cw').value) || 100);
@@ -189,25 +222,29 @@ export async function importPDF(path, h) {
     pages.forEach((p, i) => {
       const wrap = document.createElement('div');
       wrap.className = 'pdf-page';
+      // imagem e retângulos ficam num quadro só deles: a % é da imagem, não da legenda
+      const quadro = document.createElement('div');
+      quadro.className = 'pdf-quadro';
       const img = document.createElement('img');
       img.src = p.canvas.toDataURL('image/png');
       img.alt = '';
-      wrap.appendChild(img);
+      quadro.appendChild(img);
       regionsFor(p).forEach(([x0, y0, x1, y1]) => {
         n++;
         const r = document.createElement('div');
         r.className = 'pdf-region';
         Object.assign(r.style, { left: x0 * 100 + '%', top: y0 * 100 + '%', width: (x1 - x0) * 100 + '%', height: (y1 - y0) * 100 + '%' });
         r.textContent = n;
-        wrap.appendChild(r);
+        quadro.appendChild(r);
       });
+      wrap.appendChild(quadro);
       const cap = document.createElement('div');
       cap.className = 'muted small';
       cap.textContent = `${t('Página')} ${i + 1}`;
       wrap.appendChild(cap);
       host.appendChild(wrap);
     });
-    box.querySelector('#pdf-count').textContent = `${n} ${t('etiqueta(s) serão criadas')}`;
+    box.querySelector('#pdf-count').textContent = `${n} ${t(n === 1 ? 'etiqueta será criada' : 'etiquetas serão criadas')}`;
   }
   draw();
   box.querySelector('#pdf-layout').onchange = draw;
@@ -217,44 +254,53 @@ export async function importPDF(path, h) {
   };
   box.querySelector('#pdf-cw').onchange = draw;
   box.querySelector('#pdf-ch').onchange = draw;
-
-  return new Promise((resolve) => {
-    box.querySelector('[data-a=c]').onclick = () => { closeModal(); resolve(false); };
-    box.querySelector('[data-a=ok]').onclick = async (ev) => {
-      const btn = ev.target;
-      btn.disabled = true;
-      btn.textContent = t('Convertendo…');
-      let w, hmm;
-      const sz = box.querySelector('#pdf-size').value;
-      if (sz === 'custom') { w = parseFloat(box.querySelector('#pdf-cw').value); hmm = parseFloat(box.querySelector('#pdf-ch').value); }
-      else [w, hmm] = sz.split('x').map(Number);
-      const images = [];
-      try {
-        for (const p of pages) {
-          const regions = regionsFor(p);
-          if (!regions.length) continue;
-          const hi = await renderPage(p.page, OUTPUT_DPI);
-          for (const [x0, y0, x1, y1] of regions) {
-            const c = document.createElement('canvas');
-            c.width = Math.max(1, Math.round((x1 - x0) * hi.width));
-            c.height = Math.max(1, Math.round((y1 - y0) * hi.height));
-            c.getContext('2d').drawImage(hi, x0 * hi.width, y0 * hi.height, c.width, c.height, 0, 0, c.width, c.height);
-            images.push(c.toDataURL('image/png'));
-          }
-          hi.width = hi.height = 0; // libera memória
+  box.querySelector('[data-a=c]').onclick = () => closeModal(); // o fechamento resolve com false
+  box.querySelector('[data-a=ok]').onclick = async (ev) => {
+    const btn = ev.target;
+    btn.disabled = true;
+    btn.textContent = t('Convertendo…');
+    let w, hmm;
+    const sz = box.querySelector('#pdf-size').value;
+    if (sz === 'custom') { w = parseFloat(box.querySelector('#pdf-cw').value); hmm = parseFloat(box.querySelector('#pdf-ch').value); }
+    else [w, hmm] = sz.split('x').map(Number);
+    const images = [];
+    ocupado = true;
+    try {
+      for (let k = 0; k < pages.length && !fechado; k++) {
+        escreve('#pdf-count', t(`convertendo ${k + 1} de ${pages.length}…`));
+        const p = pages[k];
+        const regions = regionsFor(p);
+        if (!regions.length) continue;
+        const hi = await renderPage(p.page, OUTPUT_DPI);
+        for (const [x0, y0, x1, y1] of regions) {
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round((x1 - x0) * hi.width));
+          c.height = Math.max(1, Math.round((y1 - y0) * hi.height));
+          c.getContext('2d').drawImage(hi, x0 * hi.width, y0 * hi.height, c.width, c.height, 0, 0, c.width, c.height);
+          images.push(c.toDataURL('image/png'));
         }
-        const r = await App.AddImageLabels({
-          name: name.replace(/\.pdf$/i, '') + ' (PDF)', images, widthMM: w, heightMM: hmm,
-          dither: box.querySelector('#pdf-dither').checked, rotate: box.querySelector('#pdf-rotate').checked,
-        });
-        showResult(r);
-        closeModal();
-        resolve(r.ok);
-      } catch (err) {
+        hi.width = hi.height = 0; // libera memória
+      }
+      // a janela foi fechada no meio: nada é criado
+      if (fechado) { liberar(); return; }
+      const r = await App.AddImageLabels({
+        name: name.replace(/\.pdf$/i, '') + ' (PDF)', images, widthMM: w, heightMM: hmm,
+        dither: box.querySelector('#pdf-dither').checked, rotate: box.querySelector('#pdf-rotate').checked,
+      });
+      resolver(r.ok); // antes de fechar: o fechamento sem resposta resolveria com false
+      showResult(r);
+      closeModal();
+      liberar();
+    } catch (err) {
+      if (!fechado) {
         toast(t('Erro ao converter:') + ' ' + (err?.message || err), 'error');
         btn.disabled = false;
         btn.textContent = t('Converter');
       }
-    };
-  });
+    } finally {
+      ocupado = false;
+      if (fechado) liberar();
+    }
+  };
+  return resultado;
 }
