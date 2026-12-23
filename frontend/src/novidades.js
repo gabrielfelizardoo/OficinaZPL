@@ -2,11 +2,46 @@
 // O app decide se abre (WhatsNew, em news.go); os textos ficam aqui, dentro do app,
 // para funcionar sem internet. Cada texto novo precisa da tradução em i18n.js.
 //
-// A cada versão, acrescente uma entrada NO TOPO da lista. Escreva como o app fala:
+// A cada versão, acrescente uma entrada NO TOPO da lista (e troque a parte "O que mudou" de
+// .github/release-notes.md, que é o texto da página da versão). Escreva como o app fala:
 // frases curtas, dizendo o que a pessoa ganha e onde encontrar.
 import * as App from '../wailsjs/go/main/App';
 
 const NEWS = [
+  {
+    version: '0.2.13',
+    items: [
+      {
+        title: 'Criador de etiquetas novo',
+        text: 'Agora você edita direto na etiqueta: dois cliques mudam o texto, os cantos mudam o tamanho e o desenho encaixa nos outros elementos. Tem zoom, copiar e colar, travar e mover vários juntos. A etiqueta que você estava montando volta sozinha quando o app abre.',
+        action: { label: 'Abrir o Criador', tab: 'criador' },
+      },
+      {
+        title: 'Nome comprido e código que o leitor lê',
+        text: 'No Criador, a opção “Diminuir a letra até caber” ajusta nomes de tamanhos diferentes, e o texto centralizado continua no centro. O app também avisa quando algo cobre o código de barras ou falta espaço em branco em volta dele.',
+      },
+      {
+        title: 'Etiquetas salvas saem completas',
+        text: 'Ao salvar uma etiqueta de um arquivo na Biblioteca, vão junto o tamanho das letras, a imagem e o modelo que ela usa. Antes, algumas saíam diferentes ou em branco.',
+      },
+      {
+        title: 'Impressoras TSPL, EPL e pelo driver',
+        text: 'As cópias pedidas no arquivo agora saem, e mais códigos de barras são desenhados. Se o app não souber desenhar algum, ele avisa em vez de imprimir sem o código.',
+      },
+      {
+        title: 'Planilha: o que mudou',
+        text: 'Linhas escondidas ou filtradas não são mais impressas. Uma quantidade como “dez” ou “2,5” para a impressão e mostra a linha. O app também avisa em quais linhas o texto não cabe na etiqueta.',
+      },
+      {
+        title: 'Pasta monitorada mais cuidadosa',
+        text: 'O app espera o arquivo terminar de ser gravado. Se um .zip tiver uma etiqueta com defeito, nada dele é impresso: o arquivo vai para a subpasta com-erro, com o motivo.',
+      },
+      {
+        title: 'Impressão pelo celular',
+        text: 'A página do celular aparece em português, inglês ou espanhol e ganhou os botões Sair e Atualizar. Com VPN ligada, o QR code aponta para a rede certa.',
+      },
+    ],
+  },
   {
     version: '0.2.12',
     items: [

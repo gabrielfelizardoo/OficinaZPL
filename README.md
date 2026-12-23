@@ -17,7 +17,7 @@ Feita para a rotina de quem vende em marketplace e para o chão de fábrica: abr
 - **Separador entre produtos**: quando o produto muda, entra uma etiqueta em branco ou com o nome do próximo produto.
 - **Rolos de 2 colunas**: detecta linhas com duas etiquetas lado a lado e mostra "74 etiquetas em 37 linhas".
 - **Biblioteca de etiquetas**: salve etiquetas fixas (produtos, avisos como "FRÁGIL") com nome e tags, sem duplicidade, organizadas em pastas e subpastas (arraste a etiqueta até a pasta). Na hora de imprimir, escolha as quantidades e a OficinaZPL monta as linhas no formato do rolo.
-- **Criador de etiquetas**: monte etiquetas do zero arrastando textos, códigos de barras, QR codes, linhas e caixas, com prévia exata. Aceita **EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF (2 de 5), DataMatrix, PDF417 e QR code**, e confere o dígito verificador de EAN/UPC.
+- **Criador de etiquetas**: monte etiquetas do zero arrastando textos, códigos de barras, QR codes, linhas e caixas, com prévia exata e edição direto na etiqueta (dois cliques no texto, cantos para mudar o tamanho, zoom, encaixe). Avisa quando algo passa da borda ou atrapalha a leitura do código. Aceita **EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF (2 de 5), DataMatrix, PDF417 e QR code**, e confere o dígito verificador de EAN/UPC.
 - **Variáveis**: `{{data}}`, `{{data+30}}` (validade), `{{dia}}`, `{{mes}}`, `{{ano}}`, `{{hora}}`, `{{seq}}` (número sequencial que continua de onde parou) e qualquer `{{nome}}` (como `{{lote}}`), pedido na hora de imprimir. Funcionam em textos, códigos de barras e QR codes.
 - **Editar etiquetas salvas**: troque os textos com prévia ao vivo. Códigos de barras e QR codes ficam travados.
 - **PDF → térmica**: abre PDFs de etiqueta (Shopee, Amazon, Magalu, Correios, Melhor Envio…), encontra sozinho as etiquetas da folha (1, 2, 4, 6… por página) e converte cada uma em 10 x 15 (ou outro tamanho) para a impressora térmica, com prévia dos recortes.
@@ -159,7 +159,7 @@ Interessado em usar o código num produto comercial fechado? Abra uma [issue](..
 - Pick which labels to print (click, Shift-click, or ranges like `1-5, 8`).
 - Insert separator labels between different products.
 - Detects 2-column label rolls and splits rows into single labels.
-- **Label designer**: build labels from scratch (text, EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF, DataMatrix, PDF417, QR, lines, boxes) with drag-and-drop and exact preview; GTIN check digits are validated.
+- **Label designer**: build labels from scratch (text, EAN-13, UPC-A, EAN-8, Code 128, Code 39, ITF, DataMatrix, PDF417, QR, lines, boxes) with drag-and-drop, on-label editing and exact preview; GTIN check digits are validated, and it warns about anything cut off or likely to stop a code from scanning.
 - **Variables**: `{{data}}` (date), `{{data+30}}`, `{{hora}}`, `{{seq}}` (auto-continuing serial number) and any `{{name}}` asked at print time, also inside barcodes and QR codes.
 - **Label library**: save recurring labels (products, warnings) with name and tags, with duplicate detection, organized in folders and subfolders. Then print any quantity, and rows are rebuilt for your roll.
 - **Sizes and calibration**: save the rolls you use (label size, columns and gaps) and align each printer once with a ruler test label. The offset is saved per printer and per roll, so switching printers never misaligns the others.
