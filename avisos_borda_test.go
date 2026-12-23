@@ -28,9 +28,10 @@ func TestRenderDesignWarnsElementPastEdge(t *testing.T) {
 	if len(warns) != 1 || warns[0].ElementID != "longo" || !strings.Contains(warns[0].Message, "passa") || !strings.Contains(warns[0].Message, "borda direita") {
 		t.Fatalf("aviso de borda: quero 1 no elemento longo, veio %+v", warns)
 	}
+	// a caixa é a área real do desenho, mesmo a parte que passa da etiqueta
 	for _, b := range p.Boxes {
-		if b.ID == "longo" && (b.X < 0 || b.X+b.W > d.WidthMM+0.01) {
-			t.Fatalf("a caixa devolvida para a tela deveria ficar dentro da etiqueta: %+v", b)
+		if b.ID == "longo" && b.X+b.W <= d.WidthMM {
+			t.Fatalf("a caixa devolvida para a tela deveria mostrar o desenho todo, inclusive o que passa da borda: %+v", b)
 		}
 	}
 }

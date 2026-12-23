@@ -36,6 +36,8 @@ export function ChooseWatchDir():Promise<string>;
 
 export function ClearBackupExtraDir():Promise<main.Result>;
 
+export function ClearDraft():Promise<void>;
+
 export function ClearFiles():Promise<void>;
 
 export function ClearHistory():Promise<void>;
@@ -95,6 +97,8 @@ export function LibraryTags():Promise<Array<string>>;
 export function LibraryThumb(arg1:string,arg2:number):Promise<string>;
 
 export function ListBackups():Promise<Array<backup.Entry>>;
+
+export function LoadDraft():Promise<main.DesignDraft>;
 
 export function MeasureRoll(arg1:string,arg2:string):Promise<main.Result>;
 
@@ -163,6 +167,8 @@ export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;
 export function SaveCandidates(arg1:Array<main.SaveRequest>):Promise<Array<main.SaveResult>>;
 
 export function SaveDesign(arg1:designer.Design,arg2:string,arg3:string,arg4:string):Promise<main.SaveDesignResult>;
+
+export function SaveDraft(arg1:main.DesignDraft):Promise<string>;
 
 export function SaveEdit(arg1:string,arg2:Record<number, string>,arg3:string,arg4:string,arg5:boolean):Promise<main.Result>;
 

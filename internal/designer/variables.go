@@ -105,6 +105,9 @@ type Info struct {
 // HasAny diz se a etiqueta muda de uma impressão para outra.
 func (i Info) HasAny() bool { return len(i.Custom) > 0 || i.UsesSeq || i.UsesDate }
 
+// TemVariavel diz se o texto tem alguma variável ({{nome}}, {{seq}}…).
+func TemVariavel(s string) bool { return varRe.MatchString(s) }
+
 // Variables lista as variáveis usadas no desenho.
 func Variables(d Design) Info {
 	info := Info{Custom: []string{}}

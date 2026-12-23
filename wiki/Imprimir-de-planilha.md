@@ -54,6 +54,10 @@ O app confere todas as linhas antes de imprimir. Se uma linha tem problema, nada
 - "nenhuma linha com quantidade para imprimir": a coluna de quantidade está vazia ou zerada.
 - "linha 7 da planilha: a coluna Preço tem o erro #N/D": uma célula de erro (#N/D, #VALOR!…) numa coluna usada para a etiqueta. Corrija a planilha e tente de novo.
 
+Estes são **avisos**: a etiqueta sai mesmo assim, e a janela os lista com as linhas certas:
+
+- "linhas 3, 4 da planilha: Texto 1 não cabe na etiqueta e vai sair cortado": o valor dessas linhas é mais comprido que a etiqueta. Encurte o texto na planilha, ou aumente a etiqueta no Criador. O app confere os valores mais compridos da coluna, não todas as linhas.
+
 Célula vazia numa coluna ligada sai como texto vazio, sem erro.
 
 Linhas com quantidade vazia ou zero são puladas. Assim, dá para usar a mesma planilha de estoque e imprimir só o que tem quantidade. Linhas escondidas ou filtradas no Excel também não saem. A quantidade aceita milhar: `1.000` vale mil. Fração, como `2,5`, dá erro.

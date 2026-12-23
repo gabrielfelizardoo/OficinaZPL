@@ -106,53 +106,65 @@
 
             <!-- CRIADOR -->
             <section id="tab-criador" class="pane" role="tabpanel">
-                <div class="toolbar">
+                <div class="toolbar dz-top">
                     <button id="dz-new">Nova etiqueta</button>
-                    <button id="dz-undo" class="ghost" title="Desfazer (Ctrl+Z / ⌘Z)" disabled>Desfazer</button>
-                    <button id="dz-redo" class="ghost" title="Refazer (Ctrl+Shift+Z / ⌘⇧Z)" disabled>Refazer</button>
+                    <button id="dz-undo" class="ghost" title="Desfazer (Ctrl+Z / ⌘Z)" aria-label="Desfazer (Ctrl+Z)" disabled>Desfazer</button>
+                    <button id="dz-redo" class="ghost" title="Refazer (Ctrl+Shift+Z / ⌘⇧Z)" aria-label="Refazer (Ctrl+Shift+Z)" disabled>Refazer</button>
                     <span class="sep"></span>
-                    <label class="inline">Tamanho <input id="dz-w" type="number" step="0.5" min="10"> x <input id="dz-h" type="number" step="0.5" min="5"> mm</label>
-                    <label class="inline">Colunas no rolo
-                        <select id="dz-cols"><option value="1">1</option><option value="2">2</option><option value="3">3</option></select>
-                    </label>
-                    <label class="inline" id="dz-pitch-wrap">Distância entre colunas <input id="dz-pitch" type="number" step="0.25" min="5"> mm</label>
+                    <div class="dz-zoom" role="group" aria-label="Zoom">
+                        <button id="dz-zoom-out" class="ghost icon-btn" title="Diminuir zoom (Ctrl/⌘ −)" aria-label="Diminuir zoom">−</button>
+                        <button id="dz-zoom-pct" class="ghost" title="Tamanho real (100%)" aria-label="Zoom: tamanho real">100%</button>
+                        <button id="dz-zoom-in" class="ghost icon-btn" title="Aumentar zoom (Ctrl/⌘ +)" aria-label="Aumentar zoom">+</button>
+                        <button id="dz-zoom-fit" class="ghost" aria-pressed="true" title="Usar toda a área livre">Ajustar</button>
+                    </div>
                     <span class="grow"></span>
                     <span id="dz-editing-wrap" class="dz-editing hidden">
                         <span id="dz-editing" class="muted small"></span>
                         <button id="dz-close" class="ghost small" title="Fecha esta etiqueta e volta para a Biblioteca">Fechar</button>
                     </span>
+                    <button id="dz-help" class="ghost icon-btn" title="Atalhos do teclado" aria-label="Atalhos do teclado">?</button>
                 </div>
                 <div class="dz-layout">
-                    <div class="dz-tools">
+                    <aside class="dz-tools" aria-label="Adicionar e elementos">
                         <h3>Adicionar</h3>
-                        <button data-add="texto" data-ico="texto">Texto</button>
-                        <button data-add="codigo" data-ico="codigo">Código de barras</button>
-                        <button data-add="qr" data-ico="qr">QR code</button>
-                        <button data-add="linha" data-ico="linha">Linha</button>
-                        <button data-add="caixa" data-ico="caixa">Caixa</button>
-                        <button data-add="imagem" data-ico="imagem">Imagem / logo</button>
-                        <h3>Lote</h3>
-                        <button id="dz-sheet" data-ico="planilha">Imprimir de planilha…</button>
-                        <h3>Variáveis</h3>
-                        <p class="hint">Use em textos e códigos:</p>
-                        <ul class="var-help">
-                            <li><code>{{data}}</code> hoje</li>
-                            <li><code>{{data+30}}</code> validade</li>
-                            <li><code>{{dia}}</code> <code>{{mes}}</code> <code>{{ano}}</code></li>
-                            <li><code>{{hora}}</code></li>
-                            <li><code>{{seq}}</code> número sequencial</li>
-                            <li><code>{{lote}}</code> ou qualquer <code>{{nome}}</code>: preenchido ao imprimir</li>
-                        </ul>
+                        <div class="dz-add-grid">
+                            <button data-add="texto" data-ico="texto">Texto</button>
+                            <button data-add="codigo" data-ico="codigo">Código de barras</button>
+                            <button data-add="qr" data-ico="qr">QR code</button>
+                            <button data-add="linha" data-ico="linha">Linha</button>
+                            <button data-add="caixa" data-ico="caixa">Caixa</button>
+                            <button data-add="imagem" data-ico="imagem">Imagem</button>
+                        </div>
+                        <h3>Elementos</h3>
+                        <div id="dz-list"></div>
+                        <details class="dz-vars">
+                            <summary>Variáveis</summary>
+                            <p class="hint">Use em textos e códigos:</p>
+                            <ul class="var-help">
+                                <li><code>{{data}}</code> hoje</li>
+                                <li><code>{{data+30}}</code> validade</li>
+                                <li><code>{{dia}}</code> <code>{{mes}}</code> <code>{{ano}}</code></li>
+                                <li><code>{{hora}}</code></li>
+                                <li><code>{{seq}}</code> número sequencial</li>
+                                <li><code>{{lote}}</code> ou qualquer <code>{{nome}}</code>: preenchido ao imprimir</li>
+                            </ul>
+                        </details>
+                    </aside>
+                    <div class="dz-center">
+                        <div id="dz-wrap" class="dz-stage-wrap">
+                            <div id="dz-stage" class="dz-stage" tabindex="0" role="application" aria-label="Área de desenho da etiqueta">
+                                <div id="dz-paper" class="dz-paper"></div>
+                                <div id="dz-overlay" class="dz-overlay"></div>
+                                <div id="dz-edit" class="dz-edit"></div>
+                            </div>
+                        </div>
+                        <div id="dz-problems" class="dz-problems"></div>
                     </div>
-                    <div class="dz-stage-wrap">
-                        <div id="dz-stage" class="dz-stage"><img id="dz-img" alt="" src="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7"><div id="dz-overlay"></div></div>
-                        <div id="dz-problems"></div>
-                        <p class="hint center">Arraste os elementos. Setas movem 0,5 mm (Shift: 5 mm, Alt: 0,1 mm). Shift+clique marca vários para alinhar. Delete apaga, Ctrl+Z desfaz.</p>
-                    </div>
-                    <div class="dz-props form" id="dz-props"></div>
+                    <aside class="dz-props form" id="dz-props" aria-label="Propriedades"></aside>
                 </div>
                 <div class="dz-actions">
-                    <span id="dz-vars-summary" class="muted small"></span>
+                    <button id="dz-sheet" data-ico="planilha">Imprimir de planilha…</button>
+                    <span id="dz-vars-summary" class="muted small" translate="no"></span>
                     <span class="grow"></span>
                     <label class="inline">Quantidade <input id="dz-qty" type="number" min="1" value="1"></label>
                     <button id="dz-save">Salvar na biblioteca…</button>

@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	wruntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
@@ -1011,6 +1012,7 @@ func (a *App) runSheet(job SheetJob) SheetResult {
 	nameVar := sheetNameVar(job.Design, job.Mapping)
 	var warn sheetWarnings
 	var items []zpl.ComposeItem
+	var linhas []sheetLinha
 	seq, units, zeroRows := job.SeqStart, 0, 0
 	for r, row := range t.Rows {
 		qty := qtys[r]
@@ -1038,6 +1040,7 @@ func (a *App) runSheet(job SheetJob) SheetResult {
 		for _, p := range designer.Warnings(job.Design, vals) {
 			warn.add(t.Line(r), p.Message)
 		}
+		linhas = append(linhas, sheetLinha{line: t.Line(r), vals: vals})
 		name := strings.TrimSpace(vars[nameVar])
 		if name == "" {
 			name = fmt.Sprintf("linha %d", t.Line(r))
@@ -1049,6 +1052,7 @@ func (a *App) runSheet(job SheetJob) SheetResult {
 	if units == 0 {
 		return SheetResult{Message: "nenhuma linha com quantidade para imprimir"}
 	}
+	a.sheetClipped(job.Design, linhas, &warn)
 	var notes []string
 	if zeroRows > 0 {
 		notes = append(notes, fmt.Sprintf("%d %s de fora por quantidade vazia ou zero", zeroRows, plural(zeroRows, "linha ficou", "linhas ficaram")))
@@ -1113,6 +1117,65 @@ func sheetNameVar(d designer.Design, mapping map[string]string) string {
 		return ""
 	}
 	return vars[0]
+}
+
+// sheetLinha é uma linha da planilha que sai impressa: o número dela e os valores das variáveis.
+type sheetLinha struct {
+	line int
+	vals designer.Values
+}
+
+// sheetClipped avisa, para cada texto, código ou QR code com variável, que o valor de algumas
+// linhas não cabe na etiqueta. Mede os valores mais compridos (até 12; se algum passa da borda,
+// mede mais até achar 12 seguidos que cabem, ou 60 no total), porque medir todas as 5.000 linhas
+// seria lento. O aviso não leva mm: ele junta as linhas que têm o mesmo problema.
+func (a *App) sheetClipped(d designer.Design, linhas []sheetLinha, warn *sheetWarnings) {
+	const primeiros, seguidos, total = 12, 12, 60
+	size := d.UnitSize()
+	adj := zpl.Adjust{Size: &size}
+	for _, e := range d.Elements {
+		if (e.Type != "texto" && e.Type != "codigo" && e.Type != "qr") || !designer.TemVariavel(e.Text) {
+			continue
+		}
+		// texto já com os valores -> linhas que o têm
+		porValor := map[string][]int{}
+		for _, l := range linhas {
+			t, _ := l.vals.Apply(e.Text)
+			porValor[t] = append(porValor[t], l.line)
+		}
+		valores := make([]string, 0, len(porValor))
+		for v := range porValor {
+			valores = append(valores, v)
+		}
+		slices.SortFunc(valores, func(x, y string) int {
+			if n, m := utf8.RuneCountInString(x), utf8.RuneCountInString(y); n != m {
+				return m - n // mais compridos primeiro
+			}
+			return strings.Compare(x, y)
+		})
+		msg := d.ElementLabel(e.ID) + " não cabe na etiqueta e vai sair cortado"
+		medidos, cabem := 0, 0
+		for _, v := range valores {
+			if medidos >= total || (medidos >= primeiros && cabem >= seguidos) {
+				break
+			}
+			medidos++
+			// o mesmo elemento, com o texto que a linha vai imprimir (sem variáveis)
+			e2 := e
+			e2.Text = v
+			one := d
+			one.Elements = []designer.Element{e2}
+			m := medeElemento(one, designer.Values{}, e2, adj)
+			if len(bordaProblemas(one, e2, m)) == 0 {
+				cabem++
+				continue
+			}
+			cabem = 0
+			for _, line := range porValor[v] {
+				warn.add(line, msg)
+			}
+		}
+	}
 }
 
 // sheetWarnings junta os avisos iguais: cada texto aparece uma vez, com as linhas em que aconteceu.

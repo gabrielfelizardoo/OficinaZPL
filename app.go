@@ -1730,16 +1730,20 @@ func (a *App) rememberSeq(queue []QueueItem) {
 
 // ---------- criador de etiquetas ----------
 
+// Box é a área real de um elemento na etiqueta (x e y podem ser negativos: a parte fora da
+// etiqueta existe, só não sai na impressão). Img é o desenho só desse elemento (PNG preto sobre
+// transparente, recortado na área; vazio se ele não desenha nada) e Clipped diz se passa da borda.
 type Box struct {
-	ID string  `json:"id"`
-	X  float64 `json:"x"`
-	Y  float64 `json:"y"`
-	W  float64 `json:"w"`
-	H  float64 `json:"h"`
+	ID      string  `json:"id"`
+	X       float64 `json:"x"`
+	Y       float64 `json:"y"`
+	W       float64 `json:"w"`
+	H       float64 `json:"h"`
+	Img     string  `json:"img"`
+	Clipped bool    `json:"clipped"`
 }
 
 type DesignPreview struct {
-	Image    string             `json:"image"`
 	Boxes    []Box              `json:"boxes"`
 	Problems []designer.Problem `json:"problems"`
 	Vars     designer.Info      `json:"vars"`
@@ -1752,22 +1756,18 @@ func (a *App) RenderDesign(d designer.Design, v designer.Values) (DesignPreview,
 		return out, errors.New("tamanho da etiqueta inválido")
 	}
 	sample := designer.Sample(d, v)
-	raw, probs := designer.Generate(d, sample)
+	_, probs := designer.Generate(d, sample)
 	out.Problems = append(probs, designer.Warnings(d, sample)...)
 	size := d.UnitSize()
 	adj := zpl.Adjust{Size: &size}
-	img, err := a.renderOne(render.Request{Raw: raw, Adjust: adj})
-	if err != nil {
+	// a tela monta a etiqueta com a camada de cada elemento; aqui só se confere se o tamanho é possível
+	if _, err := render.Image(render.Request{Raw: "^XA^XZ", Adjust: adj}); err != nil {
 		return out, err
 	}
-	data, err := render.PNG(img)
-	if err != nil {
-		return out, err
-	}
-	out.Image = "data:image/png;base64," + base64.StdEncoding.EncodeToString(data)
 
 	boxes := make([]Box, len(d.Elements))
 	bounds := make([][]designer.Problem, len(d.Elements))
+	medidos := make([]medida, len(d.Elements))
 	var wg sync.WaitGroup
 	for i, e := range d.Elements {
 		wg.Add(1)
@@ -1775,70 +1775,30 @@ func (a *App) RenderDesign(d designer.Design, v designer.Values) (DesignPreview,
 			defer wg.Done()
 			a.sem <- struct{}{}
 			defer func() { <-a.sem }()
-			box := Box{ID: e.ID, X: e.X, Y: e.Y, W: 6, H: 4}
-			one := designer.GenerateOnly(d, sample, e.ID)
-			if im, err := render.Image(render.Request{Raw: one, Adjust: adj}); err == nil {
-				if x, y, w, h, found := render.ContentBox(im); found {
-					box = Box{ID: e.ID, X: x, Y: y, W: w, H: h}
-				}
+			m := medeElemento(d, sample, e, adj)
+			medidos[i] = m
+			boxes[i] = Box{ID: e.ID, X: m.x, Y: m.y, W: m.w, H: m.h, Clipped: passaDaBorda(d, m)}
+			if m.png != nil {
+				boxes[i].Img = "data:image/png;base64," + base64.StdEncoding.EncodeToString(m.png)
 			}
-			// só o que encosta na borda (ou começa antes dela) é medido de novo num quadro maior
-			if e.X < 0 || e.Y < 0 || box.X+box.W >= d.WidthMM-0.5 || box.Y+box.H >= d.HeightMM-0.5 {
-				bounds[i], box = edgeCheck(d, sample, e, box)
-			}
-			boxes[i] = box
+			bounds[i] = bordaProblemas(d, e, m)
 		}(i, e)
 	}
 	wg.Wait()
 	out.Boxes = boxes
-	for _, ps := range bounds {
+	comProblema := map[string]bool{}
+	for _, p := range probs {
+		comProblema[p.ElementID] = true
+	}
+	for i, ps := range bounds {
+		e := d.Elements[i]
+		if medidos[i].falha != "" && !comProblema[e.ID] {
+			out.Problems = append(out.Problems, designer.Problem{ElementID: e.ID, Message: d.ElementLabel(e.ID) + ": " + medidos[i].falha})
+		}
 		out.Problems = append(out.Problems, ps...)
 	}
+	out.Problems = append(out.Problems, leituraProblemas(d, medidos)...)
 	return out, nil
-}
-
-// edgeCheck mede o elemento num quadro 60 mm maior que a etiqueta, para achar o que passa da
-// borda. Devolve os avisos (Warning = true) e a caixa que a tela recebe: só a parte dentro da
-// etiqueta, ou uma caixa mínima na borda se o elemento está todo fora.
-func edgeCheck(d designer.Design, sample designer.Values, e designer.Element, box Box) ([]designer.Problem, Box) {
-	const extra = 60 // mm a mais de cada lado
-	big := zpl.Size{WidthMM: d.WidthMM + extra, HeightMM: d.HeightMM + extra, Columns: 1}
-	// O elemento é o mesmo (um texto que quebra na borda continua quebrando lá): só o quadro cresce.
-	raw := strings.Replace(designer.GenerateOnly(d, sample, e.ID),
-		fmt.Sprintf("^PW%d^LL%d", zpl.Dots(d.WidthMM), zpl.Dots(d.HeightMM)),
-		fmt.Sprintf("^PW%d^LL%d", zpl.Dots(big.WidthMM), zpl.Dots(big.HeightMM)), 1)
-	im, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Size: &big}})
-	if err != nil {
-		return nil, box
-	}
-	x, y, w, h, found := render.ContentBox(im)
-	if !found {
-		return nil, box
-	}
-	label := d.ElementLabel(e.ID)
-	var out []designer.Problem
-	warn := func(msg string) {
-		out = append(out, designer.Problem{ElementID: e.ID, Warning: true, Message: label + " " + msg + ": vai sair cortado"})
-	}
-	if right := x + w - d.WidthMM; right > 0.5 {
-		warn("passa " + zpl.FormatMM(right) + " mm da borda direita")
-	}
-	if below := y + h - d.HeightMM; below > 0.5 {
-		warn("passa " + zpl.FormatMM(below) + " mm da borda de baixo")
-	}
-	if e.X < 0 {
-		warn("começa " + zpl.FormatMM(-e.X) + " mm antes da borda esquerda")
-	}
-	if e.Y < 0 {
-		warn("começa " + zpl.FormatMM(-e.Y) + " mm antes da borda de cima")
-	}
-	// a parte dentro da etiqueta; se não sobra nada, uma caixa mínima encostada na borda
-	x0, y0 := max(x, 0), max(y, 0)
-	x1, y1 := min(x+w, d.WidthMM), min(y+h, d.HeightMM)
-	if x1 > x0 && y1 > y0 {
-		return out, Box{ID: e.ID, X: x0, Y: y0, W: x1 - x0, H: y1 - y0}
-	}
-	return out, Box{ID: e.ID, X: min(max(x0, 0), max(d.WidthMM-6, 0)), Y: min(max(y0, 0), max(d.HeightMM-4, 0)), W: 6, H: 4}
 }
 
 type SaveDesignResult struct {

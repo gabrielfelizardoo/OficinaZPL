@@ -62,6 +62,10 @@ export function ClearBackupExtraDir() {
   return window['go']['main']['App']['ClearBackupExtraDir']();
 }
 
+export function ClearDraft() {
+  return window['go']['main']['App']['ClearDraft']();
+}
+
 export function ClearFiles() {
   return window['go']['main']['App']['ClearFiles']();
 }
@@ -180,6 +184,10 @@ export function LibraryThumb(arg1, arg2) {
 
 export function ListBackups() {
   return window['go']['main']['App']['ListBackups']();
+}
+
+export function LoadDraft() {
+  return window['go']['main']['App']['LoadDraft']();
 }
 
 export function MeasureRoll(arg1, arg2) {
@@ -316,6 +324,10 @@ export function SaveCandidates(arg1) {
 
 export function SaveDesign(arg1, arg2, arg3, arg4) {
   return window['go']['main']['App']['SaveDesign'](arg1, arg2, arg3, arg4);
+}
+
+export function SaveDraft(arg1) {
+  return window['go']['main']['App']['SaveDraft'](arg1);
 }
 
 export function SaveEdit(arg1, arg2, arg3, arg4, arg5) {

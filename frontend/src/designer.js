@@ -1,108 +1,106 @@
-// Criador de etiquetas: elementos arrastáveis, propriedades e variáveis.
+// Criador de etiquetas: liga a tela (barras, painel e área de desenho) ao motor (Go).
+// A área de desenho fica em editor/area.js, o painel em editor/painel.js, o desfazer em editor/historico.js.
 import * as App from '../wailsjs/go/main/App';
+import { criarArea } from './editor/area.js';
+import { criarHistorico } from './editor/historico.js';
+import * as G from './editor/geometria.js';
+import * as P from './editor/painel.js';
+import { icon } from './icons.js';
 
-const SYMBOLOGIES = [
-  ['ean13', 'EAN-13 (produto / GTIN)'],
-  ['upca', 'UPC-A (produto importado)'],
-  ['ean8', 'EAN-8 (código curto)'],
-  ['code128', 'Code 128 (SKU, lote, logística)'],
-  ['code39', 'Code 39 (indústria)'],
-  ['itf', 'ITF / 2 de 5 (caixa, ITF-14)'],
-  ['datamatrix', 'DataMatrix (peças pequenas)'],
-  ['pdf417', 'PDF417 (documentos)'],
-];
-const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa', imagem: 'Imagem' };
+const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
 // Número de campo: 0 é válido; vazio ou inválido usa o padrão.
 const numero = (v, padrao) => { const n = parseInt(v); return Number.isFinite(n) ? n : padrao; };
-const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
-
-import { icon } from './icons.js';
+const r1 = (v) => Math.round(v * 10) / 10;
 
 export function initDesigner(h) {
   const { $, esc, t, toast, showResult, openModal, closeModal, busy, confirmPrint, paintPrintButton, printerName, settingsSaved } = h;
 
-  const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
+  P.usarTraducao(t);
   let design = blank();
-  let selectedId = null;
-  // outros elementos marcados com Shift+clique (para alinhar entre si)
-  let extra = new Set();
   let editing = { id: '', name: '', tags: '', lastSeq: 0 };
   let test = { vars: {}, seqStart: 1, seqDigits: 3 };
-  let boxes = [];
   let problems = []; // problemas da última prévia: impedimentos e avisos
   let info = { custom: [], usesSeq: false, usesDate: false };
-  let scale = 8;
+  let cfg = { sizes: [], preset: 'auto' }; // rolos cadastrados e o escolhido no painel de impressão
+  let savedSnap = '';
   let nextId = 1;
+  let clip = null; // o que foi copiado; cada colagem desloca 2 mm
+  let listSig = '';
+  const hist = criarHistorico();
+  // mudanças que se repetem enquanto a pessoa digita, puxa ou segura a seta contam como um passo
+  const GRUPO = { redim: 'puxar', fim: 'puxar', digitar: 'texto', texto: 'texto', setas: 'setas', campo: 'campo', medida: 'medida' };
+  let passos = 0;
+  const newId = () => 'e' + Date.now().toString(36) + (nextId++);
+  const snap = () => JSON.stringify(design);
+  const isDirty = () => design.elements.length > 0 && snap() !== savedSnap;
+  const el = (id) => design.elements.find((e) => e.id === id);
+  const selIds = () => area.selecao().filter((id) => el(id));
+  const cur = () => { const ids = selIds(); return ids.length === 1 ? el(ids[0]) : null; };
+  const boxDe = (id) => area.boxes().find((b) => b.id === id);
+  const blockers = () => problems.filter((p) => !p.warning);
+  const W = () => design.widthMM, H = () => design.heightMM;
+
+  // ---------- área de desenho ----------
+  const area = criarArea({
+    $,
+    getDesign: () => design,
+    aoSelecionar: () => { renderProps(); renderList(); },
+    aoMudar: (motivo, atraso) => mudar(motivo, atraso),
+    aoZoom: (pct, modo) => {
+      $('#dz-zoom-pct').textContent = pct + '%';
+      $('#dz-zoom-fit').setAttribute('aria-pressed', modo === 'ajustar' ? 'true' : 'false');
+    },
+    aoDuplo: (e) => {
+      if (e.type === 'codigo' || e.type === 'qr') P.focarConteudo($('#dz-props'));
+      else if (e.type === 'imagem') pickImage(e);
+    },
+  });
 
   // ---------- desfazer / refazer ----------
-  // Guarda fotos da etiqueta depois de cada mudança (agrupando arrastos e digitação).
-  const undo = { past: [], future: [], last: null, timer: null };
-  const snap = () => JSON.stringify(design);
-  let savedSnap = snap(); // como a etiqueta estava na última vez que foi salva, aberta ou criada
-  const isDirty = () => design.elements.length > 0 && snap() !== savedSnap;
-  function commitUndo() {
-    clearTimeout(undo.timer);
-    undo.timer = null;
-    const now = snap();
-    if (now === undo.last) { paintUndo(); return; }
-    if (undo.last !== null) {
-      undo.past.push(undo.last);
-      if (undo.past.length > 100) undo.past.shift();
-      undo.future = [];
-    }
-    undo.last = now;
+  function resetHist() {
+    hist.iniciar(snap());
+    savedSnap = snap();
     paintUndo();
   }
-  function recordChange() {
-    clearTimeout(undo.timer);
-    undo.timer = setTimeout(commitUndo, 350);
-  }
-  function resetUndo() {
-    clearTimeout(undo.timer);
-    undo.timer = null;
-    undo.past = [];
-    undo.future = [];
-    undo.last = snap();
-    savedSnap = undo.last;
-    paintUndo();
+  function paintUndo() {
+    $('#dz-undo').disabled = !hist.podeDesfazer();
+    $('#dz-redo').disabled = !hist.podeRefazer();
   }
   function restore(json) {
     design = JSON.parse(json);
-    selectedId = null;
-    extra.clear();
-    fillSize();
+    area.setSelecao(area.selecao().filter((id) => el(id)));
     renderProps();
-    scheduleRender(0);
+    renderList();
+    area.layout();
+    agendarRender(0);
+    agendarRascunho(); // o rascunho acompanha o desfazer e o refazer
     paintUndo();
   }
-  function stepUndo(back) {
-    if (undo.timer) commitUndo();
-    const from = back ? undo.past : undo.future, to = back ? undo.future : undo.past;
-    if (!from.length) return;
-    to.push(undo.last);
-    undo.last = from.pop();
-    restore(undo.last);
-  }
-  function paintUndo() {
-    const u = $('#dz-undo'), r = $('#dz-redo');
-    if (u) u.disabled = !undo.past.length && !undo.timer;
-    if (r) r.disabled = !undo.future.length;
-  }
+  function desfazer() { const s = hist.desfazer(); if (s !== null) restore(s); }
+  function refazer() { const s = hist.refazer(); if (s !== null) restore(s); }
 
-  const newId = () => 'e' + Date.now().toString(36) + (nextId++);
-  const sel = () => design.elements.find((e) => e.id === selectedId);
-  const r1 = (v) => Math.round(v * 10) / 10; // passos de 0,1 mm
-
-  // ---------- desenho ----------
-  let renderTimer, renderSeq = 0;
-  function scheduleRender(delay = 180) {
-    recordChange();
+  // Toda mudança passa aqui: registra no desfazer, redesenha a prévia e (depois) grava o rascunho.
+  function mudar(motivo = 'campo', atraso = 0) {
+    area.pintar();
+    hist.mudou(snap(), Date.now(), GRUPO[motivo] || 'passo' + (passos++));
     paintUndo();
+    area.layout();
+    renderList();
+    // o painel mostra o que mudou: texto editado em cima, posição depois de arrastar, medidas depois de redimensionar
+    if (motivo === 'texto' || motivo === 'mover' || motivo === 'fim') renderProps();
+    else if (motivo === 'setas') syncXY();
+    agendarRender(atraso, motivo !== 'redim');
+    agendarRascunho();
+  }
+
+  // ---------- prévia (motor) ----------
+  let renderTimer = null, renderSeq = 0;
+  function agendarRender(atraso, descarta = true) {
+    if (descarta) renderSeq++; // a resposta que está a caminho já é de um desenho velho
     clearTimeout(renderTimer);
-    renderTimer = setTimeout(doRender, delay);
+    renderTimer = setTimeout(doRender, atraso);
   }
   // Impedimento: a etiqueta não sai. Aviso: sai mesmo assim (ex.: elemento cortado).
-  const blockers = () => problems.filter((p) => !p.warning);
   function designPlan(qty = Math.max(1, parseInt($('#dz-qty').value) || 1)) {
     const cols = design.columns || 1;
     const roll = `${String(design.widthMM).replace('.', ',')} x ${String(design.heightMM).replace('.', ',')} mm` + (cols > 1 ? ` (${cols} colunas)` : '');
@@ -111,9 +109,9 @@ export function initDesigner(h) {
   }
   function refreshTarget() {
     paintPrintButton($('#dz-print'), $('#dz-target'), designPlan());
-    const bloq = blockers();
-    $('#dz-print').title = bloq.map((p) => p.message).join(' · ');
+    $('#dz-print').title = blockers().map((p) => p.message).join(' · ');
   }
+  $('#dz-qty').addEventListener('input', refreshTarget);
   // Avisos em tom de atenção; impedimentos em vermelho. Clicar num problema seleciona o elemento.
   function paintProblems() {
     const box = $('#dz-problems');
@@ -125,229 +123,232 @@ export function initDesigner(h) {
         ? `<button type="button" class="dz-prob ${tom}" data-el="${esc(p.elementId)}">${rotulo} ${esc(p.message)}</button>`
         : `<div class="dz-prob ${tom}">${rotulo} ${esc(p.message)}</div>`;
     }).join('')}</div>` : '';
-    box.querySelectorAll('[data-el]').forEach((b) => {
-      b.onclick = () => { selectedId = b.dataset.el; extra.clear(); drawOverlay(); renderProps(); };
-    });
+    box.querySelectorAll('[data-el]').forEach((b) => { b.onclick = () => area.setSelecao([b.dataset.el]); });
   }
-  $('#dz-qty').addEventListener('input', refreshTarget);
-
   async function doRender() {
     const mySeq = ++renderSeq;
-    const wrap = $('.dz-stage-wrap');
-    // largura útil = a área menos o espaçamento interno real (antes sobrava uma barra de rolagem)
-    const pad = parseFloat(getComputedStyle(wrap).paddingLeft) + parseFloat(getComputedStyle(wrap).paddingRight);
-    scale = Math.max(3, Math.min((wrap.clientWidth - pad - 4) / design.widthMM, 460 / design.heightMM, 16));
-    const stage = $('#dz-stage');
     refreshTarget();
-    stage.style.width = design.widthMM * scale + 'px';
-    stage.style.height = design.heightMM * scale + 'px';
     try {
       const res = await App.RenderDesign(design, test);
-      if (mySeq !== renderSeq) return;
-      $('#dz-img').src = res.image;
-      boxes = res.boxes;
+      if (mySeq !== renderSeq) return; // resposta de um desenho antigo
+      area.aplicar(res);
+      const mudouVars = JSON.stringify(info) !== JSON.stringify(res.vars);
       info = res.vars;
-      drawOverlay();
+      if (mudouVars && !selIds().length) renderProps(); // os campos de teste seguem as variáveis
       problems = res.problems || [];
       paintProblems();
       refreshTarget();
       updateVarsSummary();
-      if (!selectedId) renderProps();
     } catch (err) {
       problems = [];
       $('#dz-problems').innerHTML = `<div class="dz-prob err">⛔ ${esc(String(err))}</div>`;
       refreshTarget();
     }
   }
-
-  function drawOverlay() {
-    const ov = $('#dz-overlay');
-    ov.innerHTML = boxes.map((b, i) => {
-      const e = design.elements.find((x) => x.id === b.id);
-      if (!e) return '';
-      return `<div class="dz-box${b.id === selectedId ? ' selected' : ''}${extra.has(b.id) ? ' also' : ''}" data-id="${esc(b.id)}"
-        style="left:${b.x * scale - 2}px;top:${b.y * scale - 2}px;width:${b.w * scale + 4}px;height:${b.h * scale + 4}px">
-        <span class="dz-tag">${i + 1}</span></div>`;
-    }).join('');
-  }
-
   function updateVarsSummary() {
     const parts = [];
-    if (info.custom.length) parts.push('variáveis: ' + info.custom.map((v) => `{{${v}}}`).join(', '));
+    if (info.custom.length) parts.push(info.custom.map((v) => `{{${v}}}`).join(', '));
     if (info.usesSeq) parts.push('numeração sequencial');
     if (info.usesDate) parts.push('data/hora');
-    $('#dz-vars-summary').textContent = parts.length ? 'Esta etiqueta usa ' + parts.join(' · ') : '';
+    $('#dz-vars-summary').textContent = parts.map((x) => t(x)).join(' · ');
+    $('#dz-vars-summary').title = parts.length ? `${t('Esta etiqueta usa:')} ${parts.map((x) => t(x)).join(' · ')}` : '';
     $('#dz-editing').textContent = editing.id ? `Editando “${editing.name}” da biblioteca` : '';
     $('#dz-editing-wrap').classList.toggle('hidden', !editing.id);
   }
 
-  // ---------- arrastar e selecionar ----------
-  let drag = null;
-  $('#dz-overlay').addEventListener('pointerdown', (ev) => {
-    const box = ev.target.closest('.dz-box');
-    if (!box) return;
-    ev.preventDefault();
-    if (ev.shiftKey && selectedId && box.dataset.id !== selectedId) {
-      // Shift+clique: junta (ou tira) o elemento da seleção, para alinhar vários
-      const id = box.dataset.id;
-      if (extra.has(id)) extra.delete(id); else extra.add(id);
-      drawOverlay();
-      renderProps();
+  // ---------- lista de elementos (esquerda) ----------
+  function renderList() {
+    const box = $('#dz-list');
+    const sel = area.selecao();
+    const sig = P.assinaturaLista(design, sel);
+    if (sig === listSig) return;
+    listSig = sig;
+    // quem estava com o foco na lista continua com ele depois de redesenhar
+    const foco = document.activeElement;
+    const chave = foco && foco.closest && foco.closest('#dz-list') ? (foco.dataset.pick ? 'p:' + foco.dataset.pick : foco.dataset.lock ? 'l:' + foco.dataset.lock : foco.dataset.ordem ? 'o:' + foco.dataset.ordem : '') : '';
+    box.innerHTML = P.htmlLista(design, sel);
+    box.querySelectorAll('[data-pick]').forEach((b) => {
+      b.onclick = (ev) => {
+        const id = b.dataset.pick;
+        if (ev.shiftKey) area.setSelecao(sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id]);
+        else area.setSelecao([id]);
+      };
+    });
+    box.querySelectorAll('[data-lock]').forEach((b) => { b.onclick = () => travar(b.dataset.lock); });
+    box.querySelectorAll('[data-ordem]').forEach((b) => { b.onclick = () => ordem(b.dataset.ordem); });
+    if (chave) {
+      const [tipo, id] = [chave.slice(0, 1), chave.slice(2)];
+      const alvo = tipo === 'p' ? box.querySelector(`[data-pick="${CSS.escape(id)}"]`)
+        : tipo === 'l' ? box.querySelector(`[data-lock="${CSS.escape(id)}"]`)
+          : box.querySelector(`[data-ordem="${CSS.escape(id)}"]`);
+      alvo?.focus({ preventScroll: true });
+    }
+  }
+  // Trava ou destrava: se todos estão travados, destrava; senão, trava todos. Vale para a seleção.
+  function travarIds(ids) {
+    const els = ids.map(el).filter(Boolean);
+    if (!els.length) return;
+    const todos = els.every((e) => e.locked);
+    for (const e of els) { if (todos) delete e.locked; else e.locked = true; }
+    mudar('travar', 0);
+    renderProps();
+  }
+  const travar = (id) => travarIds([id]);
+  // Para frente / para trás: cada selecionado anda uma posição (o de cima é o último).
+  function ordem(dir) {
+    const ids = new Set(selIds());
+    if (!ids.size) return;
+    const els = design.elements;
+    if (dir === 'frente') {
+      for (let i = els.length - 2; i >= 0; i--) if (ids.has(els[i].id) && !ids.has(els[i + 1].id)) [els[i], els[i + 1]] = [els[i + 1], els[i]];
+    } else {
+      for (let i = 1; i < els.length; i++) if (ids.has(els[i].id) && !ids.has(els[i - 1].id)) [els[i], els[i - 1]] = [els[i - 1], els[i]];
+    }
+    mudar('ordem', 0);
+  }
+
+  // ---------- painel (direita) ----------
+  function renderProps() {
+    const p = $('#dz-props');
+    const ids = selIds();
+    if (!ids.length) {
+      p.innerHTML = P.htmlEtiqueta(design, cfg.sizes || []) + P.htmlTeste(info, test);
+      P.ligaEtiqueta(p, acoesEtiqueta);
       return;
     }
-    if (box.dataset.id !== selectedId && !extra.has(box.dataset.id)) extra.clear();
-    extra.delete(box.dataset.id);
-    selectedId = box.dataset.id;
-    const e = sel();
-    const b = boxes.find((x) => x.id === e.id) || { x: e.x, y: e.y, w: 0, h: 0 };
-    drag = { id: e.id, sx: ev.clientX, sy: ev.clientY, ex: e.x, ey: e.y, el: box, bl: parseFloat(box.style.left), bt: parseFloat(box.style.top), moved: false,
-      ox: b.x - e.x, oy: b.y - e.y, bw: b.w, bh: b.h };
-    box.setPointerCapture(ev.pointerId);
-    drawOverlay();
-    drag.el = document.querySelector(`.dz-box[data-id="${CSS.escape(e.id)}"]`);
-    drag.el.setPointerCapture(ev.pointerId);
-    renderProps();
-  });
-  // Ímã: perto da borda ou do centro da etiqueta, o elemento encaixa e aparece uma guia.
-  // Alt solta o ímã para posicionar livremente.
-  function snapTo(pos, size, total) {
-    const tol = 6 / scale; // 6 px na tela, em mm
-    const spots = [[0, pos], [total / 2, pos + size / 2], [total, pos + size]];
-    for (const [line, at] of spots) if (Math.abs(at - line) <= tol) return { pos: pos + (line - at), line };
-    return { pos, line: null };
-  }
-  function drawGuides(gx, gy) {
-    const ov = $('#dz-overlay');
-    ov.querySelectorAll('.dz-guide').forEach((g) => g.remove());
-    if (gx !== null) ov.insertAdjacentHTML('beforeend', `<div class="dz-guide v" style="left:${gx * scale}px"></div>`);
-    if (gy !== null) ov.insertAdjacentHTML('beforeend', `<div class="dz-guide h" style="top:${gy * scale}px"></div>`);
-  }
-  $('#dz-overlay').addEventListener('pointermove', (ev) => {
-    if (!drag) return;
-    const dx = (ev.clientX - drag.sx) / scale, dy = (ev.clientY - drag.sy) / scale;
-    const e = sel();
-    let bx = drag.ex + dx + drag.ox, by = drag.ey + dy + drag.oy;
-    let gx = null, gy = null;
-    if (!ev.altKey && drag.bw > 0) {
-      const sx = snapTo(bx, drag.bw, design.widthMM), sy = snapTo(by, drag.bh, design.heightMM);
-      bx = sx.pos; gx = sx.line; by = sy.pos; gy = sy.line;
+    if (ids.length === 1) {
+      const e = el(ids[0]);
+      p.innerHTML = P.htmlElemento(e, design.elements.indexOf(e) + 1);
+      P.ligaElemento(p, e, acoesEl);
+      return;
     }
-    e.x = Math.max(0, r1(bx - drag.ox));
-    e.y = Math.max(0, r1(by - drag.oy));
-    drag.el.style.left = drag.bl + (e.x - drag.ex) * scale + 'px';
-    drag.el.style.top = drag.bt + (e.y - drag.ey) * scale + 'px';
-    drag.moved = true;
-    drawGuides(gx, gy);
-    syncXY();
-  });
-  // Fim do arrasto, inclusive quando o sistema cancela o gesto ou a janela perde o foco.
-  function endDrag() {
-    if (drag && drag.moved) scheduleRender(0);
-    drag = null;
-    drawGuides(null, null);
+    p.innerHTML = P.htmlVarios(ids, design);
+    P.ligaVarios(p, acoesVarios);
   }
-  $('#dz-overlay').addEventListener('pointerup', endDrag);
-  $('#dz-overlay').addEventListener('pointercancel', endDrag);
-  $('#dz-overlay').addEventListener('lostpointercapture', () => { if (drag) endDrag(); });
-  window.addEventListener('blur', () => { if (drag) endDrag(); });
-  $('#dz-stage').addEventListener('pointerdown', (ev) => {
-    if (ev.target.closest('.dz-box')) return;
-    selectedId = null;
-    extra.clear();
-    drawOverlay();
-    renderProps();
-  });
-
-  document.addEventListener('keydown', (ev) => {
-    if (!$('#tab-criador').classList.contains('active')) return;
-    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
-    if (!$('#modal').classList.contains('hidden')) return;
-    const mod = ev.metaKey || ev.ctrlKey;
-    if (mod && (ev.key === 'z' || ev.key === 'Z')) { ev.preventDefault(); stepUndo(!ev.shiftKey); return; }
-    if (mod && (ev.key === 'y' || ev.key === 'Y')) { ev.preventDefault(); stepUndo(false); return; }
-    if (!selectedId) return;
-    if (ev.key === 'Escape') { selectedId = null; extra.clear(); drawOverlay(); renderProps(); return; }
-    if (mod && (ev.key === 'd' || ev.key === 'D')) { ev.preventDefault(); duplicateSelected(); return; }
-    const e = sel();
-    const step = ev.shiftKey ? 5 : ev.altKey ? 0.1 : 0.5;
-    const moves = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
-    if (moves[ev.key]) {
-      ev.preventDefault();
-      e.x = Math.max(0, r1(e.x + moves[ev.key][0]));
-      e.y = Math.max(0, r1(e.y + moves[ev.key][1]));
-      syncXY();
-      scheduleRender(120);
-    } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
-      ev.preventDefault();
-      removeSelected();
-    }
-  });
-
+  // Campos de posição (X, Y) e medidas: atualizados depois de mover com o mouse ou com as setas.
   function syncXY() {
-    const e = sel();
+    const e = cur();
     if (!e) return;
-    const x = $('#dz-props [data-k=x]'), y = $('#dz-props [data-k=y]');
-    if (x) x.value = e.x;
-    if (y) y.value = e.y;
+    const x = $('#dz-props [data-num=x]'), y = $('#dz-props [data-num=y]');
+    if (x && document.activeElement !== x) x.value = String(e.x).replace('.', ',');
+    if (y && document.activeElement !== y) y.value = String(e.y).replace('.', ',');
   }
 
-  // ---------- adicionar / remover ----------
-  function add(type) {
-    const W = design.widthMM, H = design.heightMM;
-    // O elemento novo vai para o espaço livre abaixo dos que já existem; se não couber,
-    // desce 3 mm em relação ao anterior. Assim não nasce escondido em cima de outro.
-    const tall = { texto: 4, codigo: Math.min(10, H / 3) + 3, qr: 12, imagem: Math.min(20, H - 4) }[type] || 4;
-    const bottom = boxes.filter((b) => design.elements.some((e) => e.id === b.id))
-      .reduce((m, b) => Math.max(m, b.y + b.h), 0);
-    const step = (design.elements.length % 6) * 3;
-    const free = design.elements.length && bottom + 1 + tall <= H;
-    const base = {
-      id: newId(), type, rotation: 0,
-      x: free ? 2 : Math.min(2 + step, Math.max(0, W - 6)),
-      y: free ? r1(bottom + 1) : Math.min(2 + step, Math.max(0, H - 4)),
-    };
-    const defaults = {
-      texto: { text: 'Texto', fontMM: 3, bold: false, blockMM: 0, lines: 1, align: 'L' },
-      codigo: { symbology: 'code128', text: '123456', heightMM: Math.min(10, H / 3), module: 2, showText: true },
-      qr: { text: 'https://', qrSize: 3 },
-      linha: { w: Math.max(5, W - 4), thickness: 0.3, y: H / 2 },
-      caixa: { x: 1, y: 1, w: W - 2, h: H - 2, thickness: 0.3 },
-      imagem: { w: Math.min(20, W - 4), h: Math.min(20, H - 4), image: '', dither: false },
-    };
-    const e = { ...base, ...defaults[type] };
-    design.elements.push(e);
-    selectedId = e.id;
-    renderProps();
-    scheduleRender(0);
-  }
-  document.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => add(b.dataset.add); });
-
-  function removeSelected() {
-    design.elements = design.elements.filter((e) => e.id !== selectedId);
-    selectedId = null;
-    extra.clear();
-    renderProps();
-    scheduleRender(0);
+  const acoesEtiqueta = {
+    rolo(id) {
+      if (id === 'outro') { const w = $('#dz-props [data-num=widthMM]'); w?.focus(); w?.select(); return; }
+      const r = (cfg.sizes || []).find((x) => x.id === id);
+      if (!r) return;
+      design.widthMM = r.widthMM;
+      design.heightMM = r.heightMM;
+      design.columns = r.columns || 1;
+      design.pitchMM = design.columns > 1 ? r.widthMM + (r.colGapMM || 0) : 0;
+      mudar('rolo', 0);
+      renderProps();
+    },
+    medida(k, v) {
+      if (k === 'seqStart' || k === 'seqDigits') { test[k] = Math.max(0, Math.round(v)); agendarRender(180); return; }
+      if (k === 'widthMM') design.widthMM = Math.max(10, v);
+      else if (k === 'heightMM') design.heightMM = Math.max(5, v);
+      else if (k === 'columns') design.columns = Math.max(1, Math.min(3, Math.round(v)));
+      else if (k === 'pitchMM') design.pitchMM = Math.max(5, v);
+      if ((design.columns || 1) > 1 && !design.pitchMM) design.pitchMM = design.widthMM + 2;
+      if ((design.columns || 1) < 2) design.pitchMM = 0;
+      $('#dz-pitch-wrap')?.classList.toggle('hidden', (design.columns || 1) < 2);
+      atualizaRoloUI();
+      mudar('medida', 180);
+    },
+    valorTeste: (k) => test.vars[k] || '',
+    valorTesteSet(k, v) { test.vars[k] = v; agendarRender(180); },
+  };
+  // A lista de rolos mostra o rolo que bate com as medidas (ou "Outro tamanho").
+  function atualizaRoloUI() {
+    const sel = $('#dz-roll');
+    if (!sel) return;
+    const rolo = P.casaRolo(design, cfg.sizes || []);
+    sel.value = rolo ? rolo.id : 'outro';
   }
 
-  // ---------- alinhar ----------
-  const ALIGNS = [
-    ['left', icon('al-left'), 'Alinhar à esquerda'], ['hcenter', icon('al-hcenter'), 'Centralizar na horizontal'], ['right', icon('al-right'), 'Alinhar à direita'],
-    ['top', icon('al-top'), 'Alinhar em cima'], ['vcenter', icon('al-vcenter'), 'Centralizar na vertical'], ['bottom', icon('al-bottom'), 'Alinhar embaixo'],
-  ];
-  // Usa a área desenhada de cada elemento (o que aparece na prévia), não só o ponto X/Y.
-  // Um elemento: alinha na etiqueta. Vários: alinha entre eles.
-  function align(kind) {
-    const ids = [selectedId, ...extra];
-    const items = ids.map((id) => ({ e: design.elements.find((x) => x.id === id), b: boxes.find((x) => x.id === id) })).filter((i) => i.e && i.b);
-    if (!items.length) return;
-    let ref = { x: 0, y: 0, w: design.widthMM, h: design.heightMM };
-    if (items.length > 1) {
-      const x0 = Math.min(...items.map((i) => i.b.x)), y0 = Math.min(...items.map((i) => i.b.y));
-      const x1 = Math.max(...items.map((i) => i.b.x + i.b.w)), y1 = Math.max(...items.map((i) => i.b.y + i.b.h));
+  // Ações de um elemento (painel de um só). Quem altera é sempre a seleção atual.
+  const acoesEl = {
+    mudar(fn, motivo = 'campo') {
+      const e = cur();
+      if (!e) return;
+      const antes = e.symbology;
+      fn(e);
+      // ao virar EAN-13 ou UPC-A, o código sai da borda: o primeiro número fica à esquerda das barras
+      if (e.type === 'codigo' && e.symbology !== antes && ['ean13', 'upca'].includes(e.symbology) && !e.rotation && !e.locked && e.x < 3) { e.x = 3; syncXY(); }
+      mudar(motivo, motivo === 'campo' || motivo === 'digitar' ? 180 : 0);
+    },
+    campo(k, v) {
+      const e = cur();
+      if (!e) return;
+      if ((k === 'x' || k === 'y') && e.locked) return; // travado não se move
+      if (k === 'x' || k === 'y') e[k] = Math.max(0, r1(v));
+      else e[k] = v;
+      mudar('campo', 180);
+    },
+    letra(d) {
+      const e = cur();
+      if (!e) return;
+      e.fontMM = Math.max(0.5, r1(e.fontMM + d));
+      mudar('campo', 0);
+      renderProps();
+    },
+    talign(m) {
+      const e = cur();
+      if (!e) return;
+      if (e.blockMM > 0) e.align = m;
+      else Object.assign(e, G.alinharTexto(e, boxDe(e.id), m, W()));
+      mudar('campo', 0);
+      renderProps();
+    },
+    largura(v) {
+      const e = cur();
+      if (!e) return;
+      if (v === 'fixa') e.blockMM = Math.max(1, r1(boxDe(e.id)?.w || 20));
+      else e.blockMM = 0;
+      mudar('campo', 0);
+      renderProps();
+    },
+    alinhar: (kind) => alinhar(kind),
+    centralizar() {
+      const e = cur();
+      if (!e || e.locked) return;
+      Object.assign(e, G.centralizar(e, boxDe(e.id), W()));
+      mudar('alinhar', 0);
+      renderProps();
+    },
+    repintar: () => renderProps(),
+    imagem() { const e = cur(); if (e) pickImage(e); },
+    duplicar: () => duplicar(),
+    apagar: () => apagarSel(),
+    travar: () => travarIds(selIds()),
+  };
+  const acoesVarios = {
+    alinhar: (kind) => alinhar(kind),
+    distribuir: (eixo) => distribuir(eixo),
+    duplicar: () => duplicar(),
+    apagar: () => apagarSel(),
+    travar: () => travarIds(selIds()),
+  };
+
+  // ---------- alinhar, distribuir, duplicar, apagar, copiar ----------
+  // Um elemento: alinha na etiqueta. Vários: alinha entre eles. Travados ficam parados.
+  function alinhar(kind) {
+    const um = cur();
+    // um texto centralizado continua no centro com qualquer valor de {{nome}}
+    if (um && kind === 'hcenter' && um.type === 'texto' && !(um.rotation % 180) && boxDe(um.id)) { acoesEl.centralizar(); return; }
+    const itens = selIds().map((id) => ({ e: el(id), b: boxDe(id) })).filter((i) => i.e && i.b);
+    if (!itens.length) return;
+    let ref = { x: 0, y: 0, w: W(), h: H() };
+    if (itens.length > 1) {
+      const x0 = Math.min(...itens.map((i) => i.b.x)), y0 = Math.min(...itens.map((i) => i.b.y));
+      const x1 = Math.max(...itens.map((i) => i.b.x + i.b.w)), y1 = Math.max(...itens.map((i) => i.b.y + i.b.h));
       ref = { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
     }
-    for (const { e, b } of items) {
+    for (const { e, b } of itens) {
+      if (e.locked) continue;
       let dx = 0, dy = 0;
       if (kind === 'left') dx = ref.x - b.x;
       if (kind === 'right') dx = ref.x + ref.w - (b.x + b.w);
@@ -355,137 +356,107 @@ export function initDesigner(h) {
       if (kind === 'top') dy = ref.y - b.y;
       if (kind === 'bottom') dy = ref.y + ref.h - (b.y + b.h);
       if (kind === 'vcenter') dy = ref.y + ref.h / 2 - (b.y + b.h / 2);
-      e.x = Math.max(0, r1(e.x + dx));
-      e.y = Math.max(0, r1(e.y + dy));
-      b.x += dx; b.y += dy;
+      const nx = Math.max(0, r1(e.x + dx)), ny = Math.max(0, r1(e.y + dy));
+      b.x += nx - e.x; b.y += ny - e.y;
+      e.x = nx; e.y = ny;
     }
-    syncXY();
-    drawOverlay();
-    scheduleRender(0);
-  }
-
-  // ---------- painel de propriedades ----------
-  const num = (k, label, v, step = 0.1, min = 0) => `<label>${label}<input type="number" data-k="${k}" value="${v ?? 0}" step="${step}" min="${min}"></label>`;
-  const chk = (k, label, v) => `<label class="check-row"><input type="checkbox" data-k="${k}" ${v ? 'checked' : ''}> ${label}</label>`;
-  const selOpt = (k, label, v, opts) => `<label>${label}<select data-k="${k}">${opts.map(([val, txt]) => `<option value="${val}" ${String(v) === String(val) ? 'selected' : ''}>${esc(txt)}</option>`).join('')}</select></label>`;
-  const textIn = (label, multi = false) => `<label>${label}${multi
-    ? '<textarea data-k="text" rows="3" placeholder="Enter quebra a linha"></textarea>'
-    : '<input type="text" data-k="text">'}</label>
-    <div class="var-chips">${VAR_SNIPPETS.map(([s, t]) => `<button class="chip" data-ins="${esc(s)}" title="Inserir ${esc(s)}">+ ${esc(t)}</button>`).join('')}</div>`;
-
-  function renderProps() {
-    const p = $('#dz-props');
-    const e = sel();
-    if (!e) {
-      p.innerHTML = `<h4>Elementos</h4>${elementList()}
-        <h4>Valores de teste</h4>
-        <p class="hint">A prévia usa estes valores. Na hora de imprimir você confirma ou troca.</p>
-        ${info.custom.length ? info.custom.map((v) => `<label translate="no">{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
-        ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
-        `;
-      p.querySelectorAll('[data-pick]').forEach((b) => {
-        b.onclick = () => { selectedId = b.dataset.pick; extra.clear(); drawOverlay(); renderProps(); };
-      });
-      p.querySelectorAll('[data-var]').forEach((i) => {
-        i.value = test.vars[i.dataset.var] || '';
-        i.oninput = () => { test.vars[i.dataset.var] = i.value; scheduleRender(); };
-      });
-      p.querySelectorAll('[data-k=seqStart],[data-k=seqDigits]').forEach((i) => {
-        i.oninput = () => { test[i.dataset.k] = parseInt(i.value) || 0; scheduleRender(); };
-      });
-      return;
-    }
-    const idx = design.elements.indexOf(e) + 1;
-    const rot = selOpt('rotation', 'Rotação', e.rotation, [[0, '0°'], [90, '90°'], [180, '180°'], [270, '270°']]);
-    let body = '';
-    if (e.type === 'texto') {
-      body = textIn('Texto', true) + num('fontMM', 'Altura da letra (mm)', e.fontMM, 0.1, 0.5) + chk('bold', 'Negrito', e.bold) +
-        `<div class="row2">${num('blockMM', 'Largura do bloco (mm, 0 = livre)', e.blockMM)}${num('lines', 'Linhas', e.lines || 1, 1, 1)}</div>` +
-        selOpt('align', 'Alinhamento (com bloco)', e.align || 'L', [['L', 'Esquerda'], ['C', 'Centro'], ['R', 'Direita']]) + rot;
-    } else if (e.type === 'codigo') {
-      body = selOpt('symbology', 'Tipo', e.symbology, SYMBOLOGIES) + textIn('Conteúdo') +
-        `<div class="row2">${num('heightMM', 'Altura (mm)', e.heightMM, 0.1, 2)}${num('module', 'Largura da barra', e.module, 1, 1)}</div>` +
-        chk('showText', 'Mostrar número embaixo', e.showText) + rot;
-    } else if (e.type === 'qr') {
-      body = textIn('Conteúdo (link, texto…)') + num('qrSize', 'Tamanho (1 a 10)', e.qrSize, 1, 1);
-    } else if (e.type === 'linha') {
-      body = num('w', 'Comprimento (mm)', e.w) + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1) +
-        selOpt('rotation', 'Direção', e.rotation, [[0, 'Horizontal'], [90, 'Vertical']]);
-    } else if (e.type === 'imagem') {
-      body = `<button data-act="img" class="primary">${e.image ? 'Trocar imagem…' : 'Escolher imagem…'}</button>
-        <p class="hint">PNG ou JPG. A imagem é ajustada à área abaixo, mantendo a proporção.</p>
-        <div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` +
-        chk('dither', 'Pontilhar (para fotos e degradês)', e.dither);
-    } else if (e.type === 'caixa') {
-      body = `<div class="row2">${num('w', 'Largura (mm)', e.w)}${num('h', 'Altura (mm)', e.h)}</div>` + num('thickness', 'Espessura (mm)', e.thickness, 0.1, 0.1);
-    }
-    const n = 1 + extra.size;
-    p.innerHTML = `<h4>${idx}. ${TYPE_NAMES[e.type]}</h4>
-      <div class="align-bar" role="group" aria-label="Alinhar">
-        <span class="muted small">${n > 1 ? 'Alinhar os selecionados:' : 'Alinhar na etiqueta:'}</span>
-        <div class="align-btns">
-          ${ALIGNS.map(([k, icon, title]) => `<button type="button" class="ghost icon-btn" data-align="${k}" title="${title}" aria-label="${title}">${icon}</button>`).join('')}
-        </div>
-        ${n > 1 ? '' : '<span class="muted small">Shift+clique em outro elemento para alinhar entre eles.</span>'}
-      </div>
-      <div class="row2">${num('x', 'X (mm)', e.x)}${num('y', 'Y (mm)', e.y)}</div>
-      ${body}
-      <div class="row2 actions">
-        <button data-act="dup">Duplicar</button>
-        <button data-act="del" class="danger">Apagar</button>
-      </div>`;
-    const txt = p.querySelector('[data-k=text]');
-    if (txt) txt.value = e.text || '';
-    p.querySelectorAll('[data-k]').forEach((input) => {
-      const k = input.dataset.k;
-      const ev = input.tagName === 'SELECT' || input.type === 'checkbox' ? 'change' : 'input';
-      input.addEventListener(ev, () => {
-        if (input.type === 'checkbox') e[k] = input.checked;
-        else if (input.type === 'number') e[k] = parseFloat(input.value) || 0;
-        else if (k === 'rotation') e[k] = parseInt(input.value) || 0;
-        else e[k] = input.value;
-        scheduleRender();
-      });
-    });
-    p.querySelectorAll('[data-ins]').forEach((b) => {
-      b.onclick = () => {
-        const i = p.querySelector('[data-k=text]');
-        const s = i.selectionStart ?? i.value.length;
-        i.value = i.value.slice(0, s) + b.dataset.ins + i.value.slice(i.selectionEnd ?? s);
-        e.text = i.value;
-        i.focus();
-        scheduleRender();
-      };
-    });
-    p.querySelectorAll('[data-align]').forEach((b) => { b.onclick = () => align(b.dataset.align); });
-    const imgBtn = p.querySelector('[data-act=img]');
-    if (imgBtn) imgBtn.onclick = () => pickImage(e);
-    p.querySelector('[data-act=del]').onclick = removeSelected;
-    p.querySelector('[data-act=dup]').onclick = duplicateSelected;
-  }
-  function duplicateSelected() {
-    const e = sel();
-    if (!e) return;
-    const c = { ...e, id: newId(), x: r1(e.x + 2), y: r1(e.y + 2) };
-    design.elements.push(c);
-    selectedId = c.id;
-    extra.clear();
+    mudar('alinhar', 0);
     renderProps();
-    scheduleRender(0);
+  }
+  function distribuir(eixo) {
+    const itens = selIds().map((id) => ({ e: el(id), b: boxDe(id) })).filter((i) => i.e && i.b);
+    if (itens.length < 3) return;
+    const res = G.distribuir(itens.map((i) => ({ id: i.e.id, x: i.b.x, y: i.b.y, w: i.b.w, h: i.b.h })), eixo);
+    itens.forEach(({ e, b }, n) => {
+      if (e.locked) return;
+      const r = res[n];
+      const nx = Math.max(0, r1(e.x + r.dx)), ny = Math.max(0, r1(e.y + r.dy));
+      b.x += nx - e.x; b.y += ny - e.y;
+      e.x = nx; e.y = ny;
+    });
+    mudar('alinhar', 0);
+    renderProps();
+  }
+  // Cópia com id novo, 2 mm para o lado (sem o travado, que é de quem copiou)
+  function copiasDe(ids, desl) {
+    return ids.map((id) => {
+      const e = el(id);
+      const c = { ...JSON.parse(JSON.stringify(e)), id: newId(), x: r1(e.x + desl), y: r1(e.y + desl) };
+      delete c.locked;
+      return c;
+    });
+  }
+  function duplicar() {
+    const ids = selIds();
+    if (!ids.length) return;
+    const novos = copiasDe(ids, 2);
+    design.elements.push(...novos);
+    area.setSelecao(novos.map((c) => c.id));
+    mudar('duplicar', 0);
+  }
+  function copiar() {
+    const ids = selIds();
+    if (!ids.length) return false;
+    clip = { items: ids.map((id) => JSON.parse(JSON.stringify(el(id)))), vezes: 0 };
+    return true;
+  }
+  function colar() {
+    if (!clip) return;
+    clip.vezes++;
+    const novos = clip.items.map((e) => {
+      const c = { ...JSON.parse(JSON.stringify(e)), id: newId(), x: r1(e.x + 2 * clip.vezes), y: r1(e.y + 2 * clip.vezes) };
+      delete c.locked;
+      return c;
+    });
+    design.elements.push(...novos);
+    area.setSelecao(novos.map((c) => c.id));
+    mudar('colar', 0);
+  }
+  // Apaga os selecionados que não estão travados
+  function apagarSel() {
+    const ids = selIds().filter((id) => !el(id).locked);
+    if (!ids.length) return;
+    design.elements = design.elements.filter((e) => !ids.includes(e.id));
+    area.setSelecao(selIds());
+    mudar('apagar', 0);
+    renderProps();
   }
 
-  // Lista dos elementos: escolher pelo nome, inclusive os que estão por baixo de outros,
-  // e pelo teclado (Tab até a lista, Enter escolhe, setas movem).
-  function elementList() {
-    if (!design.elements.length) return '<p class="muted small">A etiqueta está vazia. Use “Adicionar”, ao lado.</p>';
-    const label = (e) => {
-      const t = (e.text || '').replace(/\s+/g, ' ').trim();
-      return t && ['texto', 'codigo', 'qr'].includes(e.type) ? `${TYPE_NAMES[e.type]}: ${t.length > 22 ? t.slice(0, 21) + '…' : t}` : TYPE_NAMES[e.type];
+  // ---------- adicionar ----------
+  function adicionar(type) {
+    const H0 = H();
+    // o elemento novo vai para o espaço livre abaixo dos que já existem; se não couber,
+    // desce 3 mm em relação ao anterior. Assim não nasce escondido em cima de outro.
+    const tall = { texto: 4, codigo: Math.min(10, H0 / 3) + 3, qr: 12, imagem: Math.min(20, H0 - 4) }[type] || 4;
+    const bottom = area.boxes().filter((b) => design.elements.some((e) => e.id === b.id))
+      .reduce((m, b) => Math.max(m, b.y + b.h), 0);
+    const step = (design.elements.length % 6) * 3;
+    const free = design.elements.length && bottom + 1 + tall <= H0;
+    const base = {
+      id: newId(), type, rotation: 0,
+      x: free ? 2 : Math.min(2 + step, Math.max(0, W() - 6)),
+      y: free ? r1(bottom + 1) : Math.min(2 + step, Math.max(0, H0 - 4)),
     };
-    return `<ol class="dz-layers">${design.elements.map((e, i) =>
-      `<li><button type="button" translate="no" data-pick="${esc(e.id)}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
+    const defaults = {
+      texto: { text: 'Texto', fontMM: 3, bold: false, blockMM: 0, lines: 0, align: 'L' },
+      codigo: { symbology: 'code128', text: '123456', heightMM: Math.min(10, H0 / 3), module: 2, showText: true },
+      qr: { text: 'https://', qrSize: 3 },
+      linha: { w: Math.max(5, W() - 4), thickness: 0.3, y: H0 / 2 },
+      caixa: { x: 1, y: 1, w: W() - 2, h: H0 - 2, thickness: 0.3 },
+      imagem: { w: Math.min(20, W() - 4), h: Math.min(20, H0 - 4), image: '', dither: false },
+    };
+    const e = { ...base, ...defaults[type] };
+    if (type === 'imagem') { e.x = r1(Math.max(0, Math.min(e.x, W() - e.w))); e.y = r1(Math.max(0, Math.min(e.y, H0 - e.h))); }
+    if (type === 'codigo') e.x = 4; // código novo nasce com x = 4
+    design.elements.push(e);
+    area.setSelecao([e.id]);
+    mudar('adicionar', 0);
+    if (type === 'texto') area.editarTexto(e.id, true);
+    else if (type === 'codigo' || type === 'qr') P.focarConteudo($('#dz-props'));
   }
+  document.querySelectorAll('[data-add]').forEach((b) => { b.onclick = () => adicionar(b.dataset.add); });
 
+  // ---------- imagem ----------
   // Lê a imagem escolhida e reduz para no máximo 1000 px (o desenho fica leve).
   function pickImage(e) {
     const input = document.createElement('input');
@@ -509,7 +480,7 @@ export function initDesigner(h) {
         e.h = Math.round((e.w * c.height / c.width) * 2) / 2;
         URL.revokeObjectURL(img.src);
         renderProps();
-        scheduleRender(0);
+        mudar('imagem', 0);
       };
       img.onerror = () => toast('Não consegui abrir essa imagem.', 'error');
       img.src = URL.createObjectURL(f);
@@ -537,7 +508,6 @@ export function initDesigner(h) {
           : '<p class="dup small">⚠ A etiqueta não tem variáveis. Use, por exemplo, {{sku}}, {{nome}} e {{ean}} nos textos e no código de barras.</p>'}
         <label>Quantidade de cada linha (coluna)<select id="sh-qty">${opts(qtyGuess)}</select></label>
         <p class="hint">Sem coluna de quantidade, sai 1 etiqueta por linha.</p>
-        ${info.custom === undefined && design.elements.some((x) => (x.text || '').includes('{{seq')) ? '' : ''}
         <div class="row2"><label>Nº sequencial começa em<input id="sh-seq" type="number" value="${inicioSeq}"></label>
           <label>Dígitos<input id="sh-dig" type="number" value="${test.seqDigits}"></label></div>
         <div class="sheet-preview"><table><tr><th>${t('Linha na planilha')}</th>${info.headers.map((hd) => `<th translate="no">${esc(hd)}</th>`).join('')}</tr>
@@ -596,43 +566,37 @@ export function initDesigner(h) {
     });
   };
 
-  // ---------- tamanho da etiqueta ----------
-  function fillSize() {
-    $('#dz-w').value = design.widthMM;
-    $('#dz-h').value = design.heightMM;
-    $('#dz-cols').value = String(design.columns || 1);
-    $('#dz-pitch').value = design.pitchMM || r1(design.widthMM + 2);
-    $('#dz-pitch-wrap').classList.toggle('hidden', (design.columns || 1) < 2);
-  }
-  ['dz-w', 'dz-h', 'dz-cols', 'dz-pitch'].forEach((id) => {
-    $('#' + id).addEventListener('change', () => {
-      design.widthMM = Math.max(10, parseFloat($('#dz-w').value) || 50);
-      design.heightMM = Math.max(5, parseFloat($('#dz-h').value) || 30);
-      design.columns = parseInt($('#dz-cols').value) || 1;
-      design.pitchMM = design.columns > 1 ? (parseFloat($('#dz-pitch').value) || design.widthMM + 2) : 0;
-      fillSize();
-      scheduleRender(0);
-    });
-  });
-
-  function startBlank() {
-    design = blank();
-    selectedId = null;
+  // ---------- nova etiqueta, fechar ----------
+  // Etiqueta nova começa com o rolo escolhido no painel de impressão, se houver.
+  async function startBlank() {
+    await carregaCfg();
+    const b = blank();
+    const r = (cfg.sizes || []).find((x) => x.id === cfg.preset);
+    if (r) {
+      b.widthMM = r.widthMM;
+      b.heightMM = r.heightMM;
+      b.columns = r.columns || 1;
+      b.pitchMM = b.columns > 1 ? r.widthMM + (r.colGapMM || 0) : 0;
+    }
+    design = b;
     editing = { id: '', name: '', tags: '', lastSeq: 0 };
     test = { vars: {}, seqStart: 1, seqDigits: 3 };
-    fillSize();
+    area.limpar();
     renderProps();
-    resetUndo();
-    scheduleRender(0);
+    renderList();
+    resetHist();
+    area.layout();
+    agendarRender(0);
+    apagarRascunho();
   }
   $('#dz-new').onclick = async () => {
     if (isDirty() && !(await h.confirmDialog('Nova etiqueta', 'Descartar a etiqueta atual? O que não foi salvo na biblioteca será perdido.', 'Descartar', true))) return;
-    startBlank();
+    await startBlank();
   };
   // Fechar a etiqueta aberta da biblioteca: volta para a Biblioteca (pergunta se há mudança não salva).
   $('#dz-close').onclick = async () => {
     if (isDirty() && !(await h.confirmDialog('Fechar etiqueta', `“${editing.name}” tem mudanças que não foram salvas na biblioteca. Fechar e perder essas mudanças?`, 'Fechar sem salvar', true))) return;
-    startBlank();
+    await startBlank();
     h.switchTab('biblioteca');
   };
 
@@ -698,6 +662,7 @@ export function initDesigner(h) {
         };
         $('#dz-qty').value = out.qty;
         refreshTarget();
+        if (!selIds().length) renderProps(); // os valores de teste mostram o que acabou de ser digitado
         resolve(out);
         closeModal();
       };
@@ -746,6 +711,7 @@ export function initDesigner(h) {
         savedSnap = snap();
         closeModal();
         updateVarsSummary();
+        apagarRascunho();
       }
     };
     box.querySelector('[data-a=c]').onclick = closeModal;
@@ -768,34 +734,179 @@ export function initDesigner(h) {
       const d = await App.LibraryDesign(item.id);
       design = JSON.parse(JSON.stringify(d));
       design.elements = design.elements || [];
-      selectedId = null;
       editing = { id: item.id, name: item.name, tags: item.tags.join(', '), lastSeq: item.lastSeq || 0 };
       test = { vars: {}, seqStart: (item.lastSeq || 0) + 1, seqDigits: 3 };
-      fillSize();
+      area.limpar();
       h.switchTab('criador');
       renderProps();
-      resetUndo();
-      scheduleRender(0);
+      renderList();
+      resetHist();
+      area.layout();
+      agendarRender(0);
+      agendarRascunho();
     } catch (err) {
       toast(String(err), 'error');
     }
   }
 
-  window.addEventListener('resize', () => { if ($('#tab-criador').classList.contains('active')) scheduleRender(); });
-  $('#dz-undo').onclick = () => stepUndo(true);
-  $('#dz-redo').onclick = () => stepUndo(false);
-  fillSize();
-  renderProps();
-  resetUndo();
+  // ---------- rascunho (a última etiqueta, para voltar ao abrir o app) ----------
+  // Grava 400 ms depois da última mudança. As gravações saem em fila, na ordem: a última é sempre a que fica.
+  // Nada é gravado antes de ler o rascunho do disco (senão a abertura apagaria o que estava guardado).
+  let rascunhoTimer = null, rascunhoFila = Promise.resolve(), rascunhoPronto = false, avisoRascunho = false;
+  const rascunho = () => ({ design, itemId: editing.id, name: editing.name, tags: editing.tags, lastSeq: editing.lastSeq, savedAt: new Date().toISOString(), has: true });
+  function agendarRascunho() {
+    if (!rascunhoPronto) return;
+    clearTimeout(rascunhoTimer);
+    rascunhoTimer = setTimeout(() => {
+      // etiqueta vazia e sem vínculo não é rascunho: limpa o que havia
+      rascunhoFila = rascunhoFila.then(() => (design.elements.length || editing.id ? App.SaveDraft(rascunho()) : App.ClearDraft())).catch(() => {});
+    }, 400);
+  }
+  // Nova etiqueta, Fechar e Salvar na biblioteca: cancela a gravação pendente e apaga o rascunho
+  function apagarRascunho() {
+    clearTimeout(rascunhoTimer);
+    if (!rascunhoPronto) return;
+    rascunhoFila = rascunhoFila.then(() => App.ClearDraft()).catch(() => {});
+  }
+  // Ao abrir o app: se há rascunho, a etiqueta volta com o vínculo da biblioteca e o "não salvo" certo.
+  async function restaurarRascunho() {
+    let d = null;
+    try { d = await App.LoadDraft(); } catch { d = null; }
+    await carregaCfg(); // os rolos cadastrados, para a lista de tamanhos
+    rascunhoPronto = true;
+    if (design.elements.length || editing.id) return; // a pessoa já abriu ou começou outra etiqueta
+    if (!d || !d.has || !d.design) { await startBlank(); return; }
+    design = d.design;
+    design.elements = design.elements || [];
+    editing = { id: d.itemId || '', name: d.name || '', tags: d.tags || '', lastSeq: d.lastSeq || 0 };
+    test = { vars: {}, seqStart: editing.lastSeq + 1, seqDigits: 3 };
+    // com vínculo, "não salvo" compara com a versão da biblioteca; se ela sumiu, a etiqueta vira nova
+    let salvo = '';
+    if (editing.id) {
+      try { salvo = JSON.stringify(normaliza(await App.LibraryDesign(editing.id))); }
+      catch { editing = { ...editing, id: '' }; }
+    }
+    area.limpar();
+    resetHist();
+    savedSnap = salvo;
+    paintUndo();
+    renderProps();
+    renderList();
+    area.layout();
+    agendarRender(0);
+    avisoRascunho = design.elements.length > 0;
+  }
+  const normaliza = (d) => { const c = JSON.parse(JSON.stringify(d)); c.elements = c.elements || []; return c; };
+
+  // ---------- configurações (rolos) ----------
+  async function carregaCfg() {
+    try {
+      const s = await App.GetSettings();
+      cfg = { sizes: s.sizes || [], preset: s.preset || 'auto' };
+    } catch { /* sem preferências: a etiqueta começa do tamanho padrão */ }
+  }
+  window.addEventListener('oficina:rolos', async () => {
+    await carregaCfg();
+    if (!selIds().length) renderProps();
+  });
+
+  // ---------- teclado (sem campo em foco e sem janela aberta) ----------
+  const passo = (ev) => (ev.shiftKey ? 5 : ev.altKey ? 0.1 : 0.5);
+  document.addEventListener('keydown', (ev) => {
+    if (!$('#tab-criador').classList.contains('active')) return;
+    if (!$('#modal').classList.contains('hidden')) return;
+    const mod = ev.metaKey || ev.ctrlKey;
+    if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); $('#dz-save').click(); return; } // vale também dentro de um campo
+    if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+    const k = ev.key.length === 1 ? ev.key.toLowerCase() : ev.key;
+    if (mod) {
+      const feito = (fn) => { ev.preventDefault(); fn(); };
+      if (k === 'z') return feito(() => (ev.shiftKey ? refazer() : desfazer()));
+      if (k === 'y') return feito(refazer);
+      if (k === 'd') return feito(duplicar);
+      if (k === 'c' && copiar()) return feito(() => {});
+      if (k === 'x' && selIds().length) return feito(() => { copiar(); apagarSel(); });
+      if (k === 'v' && clip) return feito(colar);
+      if (k === 'a') return feito(() => area.setSelecao(design.elements.map((e) => e.id)));
+      if (k === '=' || k === '+') return feito(() => area.zoomPasso(1.25));
+      if (k === '-') return feito(() => area.zoomPasso(0.8));
+      if (k === '0') return feito(() => area.ajustar());
+      return;
+    }
+    if (k === '?') { ev.preventDefault(); ajuda(); return; }
+    if (k === 'Escape') { if (selIds().length) { ev.preventDefault(); area.setSelecao([]); } return; }
+    const ids = selIds();
+    // Enter num botão é do botão; só com a área em foco ele edita o elemento
+    if (k === 'Enter' && ids.length === 1 && document.activeElement?.tagName !== 'BUTTON' && document.activeElement?.tagName !== 'SUMMARY') {
+      ev.preventDefault();
+      const e = el(ids[0]);
+      if (e.type === 'texto') area.editarTexto(e.id, true);
+      else if (e.type === 'codigo' || e.type === 'qr') P.focarConteudo($('#dz-props'));
+      return;
+    }
+    if (!ids.length) return;
+    if (k === '[' || k === ']') { ev.preventDefault(); ordem(k === ']' ? 'frente' : 'tras'); return; }
+    if (k === 'Delete' || k === 'Backspace') { ev.preventDefault(); apagarSel(); return; }
+    const s = passo(ev);
+    const setas = { ArrowLeft: [-s, 0], ArrowRight: [s, 0], ArrowUp: [0, -s], ArrowDown: [0, s] };
+    if (setas[k]) {
+      ev.preventDefault();
+      if (area.moverSelecao(...setas[k])) { syncXY(); mudar('setas', 120); }
+    }
+  });
+
+  // Janela com os atalhos (o botão "?" da barra de cima)
+  function ajuda() {
+    const linhas = [
+      ['Setas', 'Mover 0,5 mm (Shift: 5 mm; Alt: 0,1 mm)'],
+      ['Clique', 'Escolher um elemento; Shift+clique soma ou tira'],
+      ['Arrastar no vazio', 'Selecionar vários com um retângulo'],
+      ['Duplo clique', 'Editar o texto ou o conteúdo do código'],
+      ['Enter', 'Editar o texto selecionado (Ctrl/⌘+Enter confirma; Esc cancela)'],
+      ['Delete', 'Apagar o selecionado (travados ficam)'],
+      ['Ctrl/⌘ + Z, Shift+Z, Y', 'Desfazer e refazer'],
+      ['Ctrl/⌘ + C, X, V, D', 'Copiar, recortar, colar e duplicar'],
+      ['Ctrl/⌘ + A', 'Selecionar tudo'],
+      ['[ e ]', 'Para trás e para frente'],
+      ['Ctrl/⌘ + + , − , 0', 'Zoom; 0 ajusta à área'],
+      ['Ctrl/⌘ + roda do mouse', 'Zoom no ponto do cursor'],
+      ['Alt (ao arrastar)', 'Solta o ímã'],
+      ['Ctrl/⌘ + S', 'Salvar na biblioteca'],
+    ];
+    openModal(`<div class="modal-head"><h2>Atalhos do Criador</h2></div>
+      <div class="modal-body"><table class="keys">${linhas.map(([a, b]) => `<tr><th><kbd>${esc(a)}</kbd></th><td>${esc(b)}</td></tr>`).join('')}</table></div>
+      <div class="modal-foot"><button data-a="c" class="primary">Fechar</button></div>`, 'small').querySelector('[data-a=c]').onclick = closeModal;
+  }
+  $('#dz-help').onclick = ajuda;
+
+  // ---------- barra de cima: desfazer, refazer, zoom ----------
+  $('#dz-undo').onclick = desfazer;
+  $('#dz-redo').onclick = refazer;
+  $('#dz-zoom-out').onclick = () => area.zoomPasso(0.8);
+  $('#dz-zoom-in').onclick = () => area.zoomPasso(1.25);
+  $('#dz-zoom-fit').onclick = () => area.ajustar();
+  $('#dz-zoom-pct').onclick = () => area.zoomReal();
+  window.addEventListener('resize', () => { if ($('#tab-criador').classList.contains('active')) area.layout(); });
+
+  $('#dz-undo').insertAdjacentHTML('afterbegin', icon('desfazer'));
+  $('#dz-redo').insertAdjacentHTML('afterbegin', icon('refazer'));
+
+  // Início: volta a última etiqueta (rascunho), ou começa uma nova com o rolo escolhido
+  restaurarRascunho();
 
   return {
-    show() { scheduleRender(0); },
+    show() {
+      area.layout();
+      agendarRender(0);
+      if (avisoRascunho) { avisoRascunho = false; toast(t('Sua última etiqueta continua aqui.')); }
+    },
     load,
     // Nome/tags mudaram pela Biblioteca: a etiqueta aberta aqui acompanha.
     renamed(id, name, tags) {
       if (editing.id !== id) return;
       editing = { ...editing, name, tags };
       updateVarsSummary();
+      agendarRascunho();
     },
     refreshTarget,
   };

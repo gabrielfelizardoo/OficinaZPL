@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"image"
+	"math"
 	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
@@ -16,8 +17,10 @@ import (
 
 // Element é um item da etiqueta. Medidas em milímetros.
 type Element struct {
-	ID       string  `json:"id"`
-	Type     string  `json:"type"` // texto, codigo, qr, linha, caixa
+	ID   string `json:"id"`
+	Type string `json:"type"` // texto, codigo, qr, linha, caixa
+	// Locked: travado na tela (não se arrasta). Só a tela usa; não entra no ZPL.
+	Locked   bool    `json:"locked,omitempty"`
 	X        float64 `json:"x"`
 	Y        float64 `json:"y"`
 	Rotation int     `json:"rotation"` // 0, 90, 180, 270
@@ -29,6 +32,8 @@ type Element struct {
 	BlockMM float64 `json:"blockMM"` // largura do bloco de texto (0 = linha única)
 	Lines   int     `json:"lines"`
 	Align   string  `json:"align"` // L, C, R
+	// Fit: diminui a letra até cada linha caber na largura (a do bloco, ou até a borda da etiqueta)
+	Fit bool `json:"fit,omitempty"`
 
 	// código de barras
 	Symbology string  `json:"symbology"` // ean13, upca, ean8, code128, code39, itf, datamatrix, pdf417
@@ -185,13 +190,22 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 			block := ""
 			blockMM := e.BlockMM
 			if blockMM <= 0 && len(parts) > 1 {
-				blockMM = d.WidthMM - e.X // sem largura escolhida: até a borda da etiqueta
-				if blockMM < 5 {
-					blockMM = 5
-				}
+				blockMM = BlockWidthMM(d, e) // sem largura escolhida: até a borda da etiqueta
+			}
+			if e.Fit {
+				h = fitFont(parts, h, zpl.Dots(fitWidthMM(d, e, blockMM)), e.Bold)
 			}
 			if blockMM > 0 {
-				lines := clampInt(max(e.Lines, len(parts)), 1, 50)
+				// lines = 0 é automático: 50 linhas. Girado, vai o número que o texto ocupa: a
+				// impressora pode posicionar o bloco pela altura dele, e 50 linhas o jogariam longe.
+				n := e.Lines
+				if n <= 0 {
+					n = 50
+					if o != "N" {
+						n = countLines(parts, zpl.Dots(blockMM), h)
+					}
+				}
+				lines := clampInt(max(n, len(parts)), 1, 50)
 				al := strings.ToUpper(e.Align)
 				if al != "C" && al != "R" && al != "J" {
 					al = "L"
@@ -251,6 +265,33 @@ func generate(d Design, v Values, elements []Element) (string, []Problem) {
 	}
 	b.WriteString("^XZ")
 	return b.String(), problems
+}
+
+// countLines diz quantas linhas o texto ocupa num bloco de largura w, com letra h (em pontos),
+// desenhando-o sem girar.
+func countLines(parts []string, w, h int) int {
+	enc := make([]string, len(parts))
+	for i, p := range parts {
+		enc[i] = zpl.EncodeFH(p)
+	}
+	rows := clampInt(4000/h, len(parts), 50) // o quadro tem altura limitada
+	size := zpl.Size{WidthMM: float64(w+h) / zpl.DotsPerMM, HeightMM: float64((rows+1)*h) / zpl.DotsPerMM, Columns: 1}
+	raw := fmt.Sprintf("^XA^CI28^FO0,0^A0N,%d,%d^FB%d,50,0,L,0^FH^FD%s^FS^XZ", h, h, w, strings.Join(enc, "\\&"))
+	img, err := render.Image(render.Request{Raw: raw, Adjust: zpl.Adjust{Size: &size}})
+	if err != nil {
+		return len(parts)
+	}
+	_, y, _, ih, found := render.ContentBox(img)
+	if !found {
+		return len(parts)
+	}
+	return clampInt(int(math.Ceil((y+ih)*zpl.DotsPerMM/float64(h))), len(parts), 50)
+}
+
+// BlockWidthMM é a largura do bloco de um texto de várias linhas sem largura escolhida: da
+// posição do texto até a borda da etiqueta (no mínimo 5 mm).
+func BlockWidthMM(d Design, e Element) float64 {
+	return max(d.WidthMM-e.X, 5)
 }
 
 // elementLabel é o nome do elemento nas mensagens: "Texto 2", "Código de barras 1"…
