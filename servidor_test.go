@@ -204,9 +204,9 @@ func TestPhoneSeqLimit(t *testing.T) {
 	if rec := send("/api/print", server.PrintRequest{ID: id, Quantity: 1}); rec.Code != 200 {
 		t.Fatalf("o último número cabe: %d %s", rec.Code, rec.Body)
 	}
-	a.lib.SetLastSeq(id, -9223372036854775807)
+	_ = a.lib.ResetSeq(id, 0) // recomeçar: a próxima é 1
 	if rec := send("/api/print", server.PrintRequest{ID: id, Quantity: 1}); rec.Code != 200 {
-		t.Fatalf("LastSeq negativo: %d %s", rec.Code, rec.Body)
+		t.Fatalf("numeração recomeçada: %d %s", rec.Code, rec.Body)
 	}
 	if got := serials(waitJobs(p, 2)); !equalInts(got, []int{1, server.MaxSeq}) {
 		t.Fatalf("números impressos: %v", got)
@@ -230,7 +230,7 @@ func TestPrintRawCountsPQ(t *testing.T) {
 		t.Fatal("arquivo acima do limite chegou à impressora")
 	}
 	msg, n, err := b.PrintRaw("y.zpl", []byte("^XA^FDa^FS^XZ\n^xa^fdb^fs^pq 3,0,0,N^xz"), 2000)
-	if err != nil || n != 4 || !strings.Contains(msg, "4 etiqueta(s)") {
+	if err != nil || n != 4 || !strings.Contains(msg, "4 etiquetas") {
 		t.Fatalf("1 + ^PQ3: n=%d msg=%q err=%v", n, msg, err)
 	}
 	if len(waitJobs(p, 1)) != 1 {
@@ -362,7 +362,7 @@ func TestSeqNotRepeatedAcrossChannels(t *testing.T) {
 		wg.Add(2)
 		go func() {
 			defer wg.Done()
-			if _, err := b.Print(server.PrintRequest{ID: id, Quantity: 2}); err != nil {
+			if _, err := b.Print(server.PrintRequest{ID: id, Quantity: 2, SeqAuto: true}); err != nil {
 				t.Error(err)
 			}
 		}()
@@ -390,5 +390,23 @@ func TestSeqNotRepeatedAcrossChannels(t *testing.T) {
 	}
 	if it, _ := a.lib.Get(id); it.LastSeq != 4*rounds {
 		t.Fatalf("último número gravado %d, esperava %d", it.LastSeq, 4*rounds)
+	}
+}
+
+// 0 digitado no celular é o número 0, não "continuar de onde parou".
+func TestPhoneSeqZeroTyped(t *testing.T) {
+	a, p := newServerApp(t)
+	id := addSerialLabel(t, a)
+	_, send := phone(t, a)
+	a.lib.SetLastSeq(id, 120)
+	rec := send("/api/print", map[string]any{"id": id, "quantity": 2, "seqStart": 0, "seqSet": true, "seqDigits": 3})
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "0 a 1") {
+		t.Fatalf("resposta: %d %s", rec.Code, rec.Body)
+	}
+	if rec := send("/api/print", map[string]any{"id": id, "quantity": 1, "seqStart": nil}); rec.Code != 200 {
+		t.Fatalf("continuar: %d %s", rec.Code, rec.Body)
+	}
+	if got := serials(waitJobs(p, 2)); !equalInts(got, []int{0, 1, 121}) {
+		t.Fatalf("números impressos: %v", got)
 	}
 }

@@ -52,7 +52,7 @@ export function initSizes(h) {
       const box = `<i style="width:${Math.max(4, l.widthMM * k)}px;height:${Math.max(4, l.heightMM * k)}px"></i>`;
       return `<button class="sz-item" role="option" data-id="${esc(l.id)}" aria-selected="${l.id === sel}">
         <span class="sz-ico">${box.repeat(c)}</span>
-        <span><span class="n">${esc(l.name)}</span><span class="d">${esc(sizeLabel(l))}</span></span></button>`;
+        <span><span class="n" translate="no">${esc(l.name)}</span><span class="d">${esc(sizeLabel(l))}</span></span></button>`;
     }).join('') || `<p class="muted small">${t('Nenhum rolo cadastrado.')}</p>`;
     $('#sz-title').textContent = sel === '' ? t('Rolo novo') : draft.name;
     $('#sz-name').value = draft.name;
@@ -106,7 +106,7 @@ export function initSizes(h) {
       const c = calibText(cal(p), t);
       const lang = langName[(s.languages || {})[p]?.lang || 'zpl'] || 'ZPL';
       return `<tr data-p="${esc(p)}" aria-selected="${p === printer}" tabindex="0">
-        <td>${esc(p)} <span class="pill">${lang}</span></td>
+        <td translate="no">${esc(p)} <span class="pill">${lang}</span></td>
         <td class="${(cal(p).rightMM || 0) === 0 ? 'zero' : ''}">${esc(c.side)}</td>
         <td class="${(cal(p).upMM || 0) === 0 ? 'zero' : ''}">${esc(c.height)}</td></tr>`;
     }).join('') || `<tr><td colspan="3" class="zero">${t('Nenhuma impressora encontrada')}</td></tr>`;
@@ -188,8 +188,8 @@ export function initSizes(h) {
     };
   });
   $('#sz-zero').onclick = () => setCal({ upMM: 0, rightMM: 0 });
-  $('#sz-test').onclick = async () => showResult(await App.PrintSizeTest(printer, sel));
-  $('#sz-measure').onclick = async () => showResult(await App.MeasureRoll(printer, sel));
+  $('#sz-test').onclick = async () => { await h.settingsSaved(); showResult(await App.PrintSizeTest(printer, sel)); };
+  $('#sz-measure').onclick = async () => { await h.settingsSaved(); showResult(await App.MeasureRoll(printer, sel)); };
 
   return { show };
 }

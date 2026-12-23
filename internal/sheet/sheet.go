@@ -57,6 +57,36 @@ func cellTooLong(s string) bool {
 type Table struct {
 	Headers []string
 	Rows    [][]string
+	// Lines é o número da linha na planilha de cada Rows[i] (use Line).
+	Lines []int
+	// Hidden é quantas linhas com conteúdo estavam escondidas ou filtradas no Excel (não entraram).
+	Hidden int
+}
+
+// rawCell é uma célula preenchida: a coluna (a partir de 0) e o texto sem espaços das pontas.
+type rawCell struct {
+	col int
+	v   string
+}
+
+// rawRow é uma linha preenchida e o número dela na planilha.
+type rawRow struct {
+	line  int
+	cells []rawCell
+}
+
+// rawSheet são as linhas lidas de um arquivo, antes de virarem Table.
+type rawSheet struct {
+	rows   []rawRow
+	hidden int
+}
+
+// Line devolve o número da linha na planilha de Rows[i] (a do cabeçalho é a 1).
+func (t *Table) Line(i int) int {
+	if i >= 0 && i < len(t.Lines) {
+		return t.Lines[i]
+	}
+	return i + 2
 }
 
 // Read abre o arquivo em path e o interpreta conforme a extensão.
@@ -86,14 +116,14 @@ func Parse(data []byte, filename string) (*Table, error) {
 	}
 	ext := strings.ToLower(filepath.Ext(filename))
 	var (
-		raw [][]string
+		rs  rawSheet
 		err error
 	)
 	switch ext {
 	case ".csv", ".txt", ".tsv":
-		raw, err = readCSV(data)
+		rs, err = readCSV(data)
 	case ".xlsx", ".xlsm":
-		raw, err = readXLSX(data)
+		rs, err = readXLSX(data)
 	case ".xls":
 		return nil, fmt.Errorf("o formato .xls (Excel 97-2003) não é suportado; abra no Excel e use \"Salvar como\" .xlsx ou .csv")
 	case ".ods":
@@ -106,7 +136,7 @@ func Parse(data []byte, filename string) (*Table, error) {
 	if err != nil {
 		return nil, err
 	}
-	return buildTable(raw)
+	return buildTable(rs)
 }
 
 func errTooBig(size int64) error {
@@ -117,45 +147,66 @@ func errTooManyRows() error {
 	return fmt.Errorf("a planilha tem mais de %d linhas; divida o arquivo em partes menores", MaxRows)
 }
 
-// buildTable separa o cabeçalho, descarta linhas vazias, normaliza a
-// largura das linhas e trata cabeçalhos vazios ou repetidos.
-func buildTable(raw [][]string) (*Table, error) {
-	var rows [][]string
-	width := 0
-	for _, r := range raw {
-		last := -1
-		for i := range r {
-			r[i] = strings.TrimSpace(r[i])
-			if r[i] != "" {
-				last = i
-			}
-		}
-		if last < 0 {
-			continue // linha totalmente vazia
-		}
-		r = r[:last+1]
-		if len(r) > width {
-			width = len(r)
-		}
-		rows = append(rows, r)
-	}
+// buildTable monta a Table: a primeira linha com conteúdo é o cabeçalho. Se a tabela passar
+// do limite, colunas depois do último cabeçalho com no máximo 1 célula preenchida são
+// descartadas: costuma ser uma célula perdida lá no canto da planilha.
+func buildTable(rs rawSheet) (*Table, error) {
+	rows := rs.rows
 	if len(rows) == 0 {
 		return nil, fmt.Errorf("a planilha está vazia")
 	}
 	if len(rows)-1 > MaxRows {
 		return nil, errTooManyRows()
 	}
+	hdr := rows[0].cells
+	hdrCols := 0
+	for _, c := range hdr {
+		if c.col+1 > hdrCols {
+			hdrCols = c.col + 1
+		}
+	}
+	// quantas células cada coluna sem cabeçalho tem nas linhas de dados
+	count := map[int]int{}
+	for _, r := range rows[1:] {
+		for _, c := range r.cells {
+			if c.col >= hdrCols {
+				count[c.col]++
+			}
+		}
+	}
+	least := 1 // células que uma coluna sem cabeçalho precisa ter para entrar
+	keep := func(col int) bool { return col < hdrCols || count[col] >= least }
+	widthNow := func() int {
+		w := hdrCols
+		for col := range count {
+			if keep(col) && col+1 > w {
+				w = col + 1
+			}
+		}
+		return w
+	}
+	width := widthNow()
+	if width*(len(rows)-1) > maxCells {
+		least = 2
+		width = widthNow()
+	}
 	if width*(len(rows)-1) > maxCells {
 		return nil, errTooManyCells()
 	}
 
-	t := &Table{Headers: make([]string, width), Rows: make([][]string, 0, len(rows)-1)}
+	names := make([]string, width)
+	for _, c := range hdr {
+		names[c.col] = c.v
+	}
+	t := &Table{
+		Headers: make([]string, width),
+		Rows:    make([][]string, 0, len(rows)-1),
+		Lines:   make([]int, 0, len(rows)-1),
+		Hidden:  rs.hidden,
+	}
 	used := make(map[string]bool, width)
 	for i := 0; i < width; i++ {
-		h := ""
-		if i < len(rows[0]) {
-			h = rows[0][i]
-		}
+		h := names[i]
 		if h == "" {
 			h = "Coluna " + strconv.Itoa(i+1)
 		}
@@ -167,34 +218,114 @@ func buildTable(raw [][]string) (*Table, error) {
 		t.Headers[i] = name
 	}
 	for _, r := range rows[1:] {
-		if len(r) < width {
-			r = append(r, make([]string, width-len(r))...)
+		row := make([]string, width)
+		for _, c := range r.cells {
+			if c.col < width && keep(c.col) {
+				row[c.col] = c.v
+			}
 		}
-		t.Rows = append(t.Rows, r[:width:width])
+		t.Rows = append(t.Rows, row)
+		t.Lines = append(t.Lines, r.line)
 	}
 	return t, nil
 }
 
-// Quantity lê a quantidade de uma célula ("3", " 12 ", "3,0", "2 un"): só os algarismos
-// do começo contam. Vazio, texto ou número negativo valem 0 (a linha não é impressa).
-// Acima de MaxQuantity devolve erro.
+// Quantity lê a quantidade de uma célula: "3", " 12 ", "+3", "2 un", "3,0" e "3,00" valem
+// o número; "1.000", "1.000,00" e "1 000" valem mil (ponto e espaço são milhar). Vazio, 0 e
+// negativo valem 0 (a linha não é impressa). Fração diferente de zero, texto que não
+// começa com número, datas ("12/05/2026") e valores acima de MaxQuantity devolvem erro.
+// "1,000" também: pode ser mil (em inglês) ou um, e adivinhar imprimiria errado.
 func Quantity(cell string) (int, error) {
-	s := strings.TrimSpace(cell)
-	s = strings.TrimPrefix(s, "+")
-	if strings.HasPrefix(s, "-") {
+	orig := strings.TrimSpace(cell)
+	s := strings.TrimSpace(strings.ReplaceAll(cell, "\u202f", " "))
+	if s == "" || s == "-" { // o "-" é como o Excel mostra zero em algumas planilhas
 		return 0, nil
 	}
-	n := 0
-	for _, r := range s {
-		if r < '0' || r > '9' {
-			break
-		}
-		n = n*10 + int(r-'0')
-		if n > MaxQuantity {
-			return 0, fmt.Errorf("a quantidade %q passa do máximo de %d etiquetas por linha", strings.TrimSpace(cell), MaxQuantity)
+	neg := false
+	switch s[0] {
+	case '+':
+		s = s[1:]
+	case '-':
+		neg, s = true, s[1:]
+	}
+	rs := []rune(s)
+	if len(rs) == 0 || !isDigit(rs[0]) {
+		return 0, fmt.Errorf("não entendi a quantidade %q; escreva só o número", orig)
+	}
+	var digits strings.Builder
+	i := 0
+	for ; i < len(rs) && isDigit(rs[i]); i++ {
+		digits.WriteRune(rs[i])
+	}
+	// grupos de milhar: só depois de um primeiro grupo de até 3 algarismos
+	if digits.Len() <= 3 {
+		for i < len(rs) && isThousandSep(rs[i]) && groupAt(rs, i) {
+			digits.WriteString(string(rs[i+1 : i+4]))
+			i += 4
 		}
 	}
+	// parte decimal: só conta se tiver algarismo diferente de zero
+	fraction, ambiguous := false, false
+	if i+1 < len(rs) && (rs[i] == ',' || rs[i] == '.') && isDigit(rs[i+1]) {
+		ambiguous = rs[i] == ',' && groupAt(rs, i)
+		for i++; i < len(rs) && isDigit(rs[i]); i++ {
+			if rs[i] != '0' {
+				fraction = true
+			}
+		}
+	}
+	n := 0
+	for _, d := range digits.String() {
+		if n <= MaxQuantity { // para de crescer quando já passou do máximo
+			n = n*10 + int(d-'0')
+		}
+	}
+	if i < len(rs) && !unicode.IsLetter(rs[i]) && !unicode.IsSpace(rs[i]) { // "2 un" e "3x" valem
+		return 0, fmt.Errorf("não entendi a quantidade %q; escreva só o número", orig)
+	}
+	if neg {
+		return 0, nil
+	}
+	if ambiguous && !fraction {
+		return 0, fmt.Errorf("não sei se a quantidade %q é mil ou um; escreva sem vírgula", orig)
+	}
+	if n > MaxQuantity {
+		return 0, fmt.Errorf("a quantidade %q passa do máximo de %d etiquetas por linha", orig, MaxQuantity)
+	}
+	if fraction {
+		return 0, fmt.Errorf("a quantidade %q não é um número inteiro", orig)
+	}
 	return n, nil
+}
+
+func isDigit(r rune) bool { return r >= '0' && r <= '9' }
+
+// isThousandSep diz se o caractere pode separar milhar: ponto, espaço ou espaço sem quebra.
+func isThousandSep(r rune) bool {
+	return r == '.' || r == ' ' || r == '\u00a0' || r == '\u202f'
+}
+
+// groupAt diz se rs[i] separa milhar e vem seguido de exatamente 3 algarismos.
+func groupAt(rs []rune, i int) bool {
+	if i+3 >= len(rs) {
+		return false
+	}
+	for _, r := range rs[i+1 : i+4] {
+		if !isDigit(r) {
+			return false
+		}
+	}
+	return i+4 == len(rs) || !isDigit(rs[i+4])
+}
+
+// IsErrorValue diz se o texto é um erro de fórmula do Excel (#N/A, #DIV/0!, #VALOR! etc.).
+func IsErrorValue(s string) bool {
+	return errorValues[strings.ToUpper(strings.TrimSpace(s))]
+}
+
+var errorValues = map[string]bool{
+	"#N/A": true, "#N/D": true, "#REF!": true, "#VALUE!": true, "#VALOR!": true,
+	"#DIV/0!": true, "#NAME?": true, "#NOME?": true, "#NULL!": true, "#NUM!": true, "#NÚM!": true,
 }
 
 // Quantities devolve quantas etiquetas cada linha pede, pela coluna de quantidade
@@ -211,7 +342,7 @@ func (t *Table) Quantities(column string) ([]int, error) {
 		if col >= 0 {
 			n, err := Quantity(row[col])
 			if err != nil {
-				return nil, fmt.Errorf("linha %d da planilha: %v", r+2, err)
+				return nil, fmt.Errorf("linha %d da planilha: %v", t.Line(r), err)
 			}
 			out[r] = n
 		}

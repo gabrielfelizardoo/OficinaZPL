@@ -18,16 +18,18 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf16"
 	"unicode/utf8"
 )
 
-//go:embed static/index.html static/login.html static/app.js static/style.css
+//go:embed static/index.html static/login.html static/i18n.js static/app.js static/style.css
 var staticFS embed.FS
 
 var loginTmpl = template.Must(template.ParseFS(staticFS, "static/login.html"))
 
 // Apenas estes arquivos podem ser servidos em /static/ (sem listagem de diretório).
 var staticFiles = map[string]string{
+	"i18n.js":   "text/javascript; charset=utf-8",
 	"app.js":    "text/javascript; charset=utf-8",
 	"style.css": "text/css; charset=utf-8",
 }
@@ -338,7 +340,15 @@ func (s *Server) handleThumb(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(png)
 }
 
+// noWriteDeadline tira o prazo de escrita da resposta. Imprimir pode demorar mais
+// que o prazo do servidor (2 min); sem isto a etiqueta sai, mas a resposta não
+// chega ao celular.
+func noWriteDeadline(w http.ResponseWriter) {
+	_ = http.NewResponseController(w).SetWriteDeadline(time.Time{}) // ignorado se o servidor não suportar
+}
+
 func (s *Server) handlePrint(w http.ResponseWriter, r *http.Request) {
+	noWriteDeadline(w)
 	if ct := r.Header.Get("Content-Type"); !strings.HasPrefix(strings.ToLower(ct), "application/json") {
 		writeJSON(w, http.StatusUnsupportedMediaType, result{false, "Envie o pedido em JSON."})
 		return
@@ -433,19 +443,28 @@ func (s *Server) writeLabelLimit(w http.ResponseWriter, n int) {
 var allowedUploadExt = map[string]bool{".zpl": true, ".txt": true, ".prn": true}
 
 func (s *Server) handleUpload(w http.ResponseWriter, r *http.Request) {
-	// A vez de imprimir vem antes de ler o arquivo: assim só um envio por vez
-	// fica na memória.
+	noWriteDeadline(w)
+	// O arquivo é lido antes da vez de imprimir, para um envio lento não segurar a
+	// impressora. Mas só alguns são lidos ao mesmo tempo (uploadSem): quem passar
+	// disso recebe "ocupada", e a memória não cresce sem limite.
+	select {
+	case s.uploadSem <- struct{}{}:
+		defer func() { <-s.uploadSem }()
+	default:
+		writeBusy(w)
+		return
+	}
+	name, data, status, msg := readUpload(r)
+	if msg != "" {
+		writeJSON(w, status, result{false, msg})
+		return
+	}
 	release, ok := s.acquirePrint(r.Context())
 	if !ok {
 		writeBusy(w)
 		return
 	}
 	defer release()
-	name, data, status, msg := readUpload(r)
-	if msg != "" {
-		writeJSON(w, status, result{false, msg})
-		return
-	}
 	budget := s.labelBudget()
 	if n := countXA(data); n > budget {
 		s.writeLabelLimit(w, n)
@@ -503,11 +522,35 @@ func readUpload(r *http.Request) (name string, data []byte, status int, msg stri
 		if len(data) > maxUploadBytes {
 			return "", nil, http.StatusRequestEntityTooLarge, tooBig
 		}
+		data = textoZPL(data)
 		if countXA(data) == 0 {
 			return "", nil, http.StatusBadRequest, "O arquivo não parece ser ZPL (falta ^XA)."
 		}
 		return name, data, 0, ""
 	}
+}
+
+// textoZPL converte um arquivo UTF-16 com BOM (o Bloco de Notas salva assim) para
+// UTF-8, que é o que a impressora espera. Outros arquivos ficam como estão.
+func textoZPL(b []byte) []byte {
+	var bigEndian bool
+	switch {
+	case bytes.HasPrefix(b, []byte{0xFF, 0xFE}):
+	case bytes.HasPrefix(b, []byte{0xFE, 0xFF}):
+		bigEndian = true
+	default:
+		return b
+	}
+	b = b[2:]
+	u := make([]uint16, len(b)/2) // um byte sobrando no fim é ignorado
+	for i := range u {
+		if bigEndian {
+			u[i] = uint16(b[2*i])<<8 | uint16(b[2*i+1])
+		} else {
+			u[i] = uint16(b[2*i+1])<<8 | uint16(b[2*i])
+		}
+	}
+	return []byte(string(utf16.Decode(u)))
 }
 
 // countXA conta os ^XA (início de etiqueta), sem diferenciar maiúsculas.

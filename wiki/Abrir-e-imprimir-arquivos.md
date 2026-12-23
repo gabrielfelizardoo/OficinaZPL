@@ -26,7 +26,7 @@ Nada vai para a internet: as etiquetas são desenhadas no próprio computador.
 - **14 etiquetas em 7 linhas · 2 colunas:** o rolo tem duas etiquetas lado a lado. O app percebeu isso e conta cada linha do rolo como uma impressão.
 - **2 diferente(s):** quantos produtos diferentes há no arquivo.
 - **1 separador(es):** o arquivo já veio com etiquetas separadoras. Veja [Separador entre produtos](Separador-entre-produtos).
-- **sem tamanho no arquivo** (em amarelo): o arquivo não diz o tamanho da etiqueta. Escolha o rolo em **Tamanho / rolo**, no painel da direita. Sem isso, a impressora usa o último tamanho que guardou.
+- **sem tamanho no arquivo** (em amarelo): o arquivo não diz o tamanho da etiqueta. Escolha o rolo em **Tamanho / rolo**, no painel da direita. Sem isso, a impressora usa o último tamanho que guardou. Em TSPL e EPL o app não imprime sem o rolo: escolha antes.
 
 ### A faixa colorida
 

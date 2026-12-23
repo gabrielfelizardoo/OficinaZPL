@@ -61,7 +61,7 @@ func TestQueueNoSeparatorOnShippingRoll(t *testing.T) {
 	a := &App{settings: store.Settings{Preset: "envio", Separator: zpl.SeparatorText, Printer: "Elgin_teste"}, lib: library.Open(dir)}
 	x, _ := a.lib.Add("Envio A", nil, "^XA^FO20,20^A0N,30,30^FDA^FS^XZ", 100, 150, 1, 100)
 	y, _ := a.lib.Add("Envio B", nil, "^XA^FO20,20^A0N,30,30^FDB^FS^XZ", 100, 150, 1, 100)
-	rows, _, units, err := a.composeQueue([]QueueItem{{ID: x.ID, Quantity: 2}, {ID: y.ID, Quantity: 1}})
+	rows, _, units, err := a.composeQueue([]QueueItem{{ID: x.ID, Quantity: 2}, {ID: y.ID, Quantity: 1}}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,5 +141,19 @@ func TestPlanPrintCountsPQ(t *testing.T) {
 	p := a.PlanPrint(sel, 1)
 	if p.Count != 51 || len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "^PQ") {
 		t.Fatalf("deveria contar o ^PQ e avisar: %+v", p)
+	}
+}
+
+// A fila com o rolo do painel: etiqueta de outro tamanho avisa (como o PlanPrint).
+func TestPlanQueueWarnsRollMismatch(t *testing.T) {
+	a := &App{settings: store.Settings{Preset: "uma", Printer: "Elgin_teste"}, lib: library.Open(t.TempDir())}
+	x, _ := a.lib.Add("Envio", nil, "^XA^FO20,20^A0N,30,30^FDE^FS^XZ", 100, 150, 1, 100)
+	p := a.planQueue([]QueueItem{{ID: x.ID, Quantity: 2}})
+	if len(p.Warnings) != 1 || !strings.Contains(p.Warnings[0], "Há etiqueta de 100 x 150 mm, mas o rolo escolhido no painel é 40 x 25 mm.") {
+		t.Fatalf("deveria avisar etiqueta de outro tamanho: %+v", p.Warnings)
+	}
+	a.settings.Preset = "auto" // sem rolo no painel, o aviso é outro (ou nenhum)
+	if p = a.planQueue([]QueueItem{{ID: x.ID, Quantity: 2}}); len(p.Warnings) != 0 {
+		t.Fatalf("no automático não deveria avisar: %+v", p.Warnings)
 	}
 }

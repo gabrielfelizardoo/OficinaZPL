@@ -62,6 +62,8 @@ export function FeedLabel():Promise<main.Result>;
 
 export function Files():Promise<Array<main.FileView>>;
 
+export function ForgiveBridgeOrigin(arg1:string):Promise<main.Result>;
+
 export function GetBackupStatus():Promise<main.BackupStatus>;
 
 export function GetBridgeStatus():Promise<main.BridgeStatus>;
@@ -152,6 +154,8 @@ export function Reprint(arg1:string):Promise<main.Result>;
 
 export function ReprintWith(arg1:string,arg2:main.ReprintOptions):Promise<main.Result>;
 
+export function ResetSeq(arg1:string):Promise<main.Result>;
+
 export function RestoreBackup(arg1:string,arg2:string,arg3:boolean):Promise<main.Result>;
 
 export function RunSheet(arg1:main.SheetJob):Promise<main.SheetResult>;
@@ -187,6 +191,8 @@ export function SetWatch(arg1:boolean,arg2:string,arg3:string):Promise<main.Resu
 export function SetWatchPDFPrinter(arg1:string):Promise<main.Result>;
 
 export function SizeTestPreview(arg1:string,arg2:number):Promise<string>;
+
+export function StartupNotices():Promise<Array<main.Notice>>;
 
 export function StationFind(arg1:string):Promise<main.LibItem>;
 

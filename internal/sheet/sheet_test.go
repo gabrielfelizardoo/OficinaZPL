@@ -240,7 +240,7 @@ func TestXLSX(t *testing.T) {
 	tb := mustParse(t, buildXLSX(t, testXLSXParts()), "planilha.xlsx")
 	eq(t, "headers", tb.Headers, []string{"SKU", "Nome do Produto", "Código EAN", "Validade", "Qtd", "Coluna 6", "Ativo", "Preço"})
 	eq(t, "rows", tb.Rows, [][]string{
-		{"1001", "", "7891000315507", "01/01/2025", "5", "", "VERDADEIRO", "12.3"},
+		{"1001", "", "7891000315507", "01/01/2025", "5", "", "VERDADEIRO", "12,30"},
 		{"", "Caneca & Copo", "7891000100103", "01/07/2025", "", "calc", "FALSO", ""},
 	})
 	if got := tb.Column("codigo_ean"); got != 2 {
@@ -258,7 +258,7 @@ func TestXLSXWithoutRelsAndSharedStrings(t *testing.T) {
 </sheetData></worksheet>`,
 	}
 	tb := mustParse(t, buildXLSX(t, parts), "x.xlsx")
-	eq(t, "rows", tb.Rows, [][]string{{"01/01/1904", "0.0015"}})
+	eq(t, "rows", tb.Rows, [][]string{{"01/01/1904", "0,0015"}})
 }
 
 func TestFormatNumber(t *testing.T) {
@@ -266,12 +266,12 @@ func TestFormatNumber(t *testing.T) {
 		"7.891000315507E12":   "7891000315507",
 		"7.8910003155070E+12": "7891000315507",
 		"12.0":                "12",
-		"-3.50":               "-3.5",
+		"-3.50":               "-3,5",
 		"0":                   "0",
-		"1E-2":                "0.01",
-		"0.1":                 "0.1",
+		"1E-2":                "0,01",
+		"0.1":                 "0,1",
 		"78910003155071":      "78910003155071",
-		"2.5":                 "2.5",
+		"2.5":                 "2,5",
 	}
 	for in, want := range cases {
 		if got := formatNumber(in); got != want {
@@ -281,8 +281,8 @@ func TestFormatNumber(t *testing.T) {
 }
 
 func TestIsDateFormat(t *testing.T) {
-	yes := []string{"dd/mm/yyyy", "d-mmm-yy", "[$-416]dd/mm/yyyy;@", "mmm/yy", "dd/mm/yyyy hh:mm"}
-	no := []string{"0.00", "#,##0", "[Red]0.00", "h:mm", "[h]:mm:ss", `"dia" 0`, "@"}
+	yes := []string{"dd/mm/yyyy", "d-mmm-yy", "[$-416]dd/mm/yyyy;@", "mmm/yy", "dd/mm/yyyy hh:mm", "h:mm", "[h]:mm:ss"}
+	no := []string{"0.00", "#,##0", "[Red]0.00", `"dia" 0`, "@"}
 	for _, s := range yes {
 		if !isDateFormat(s) {
 			t.Errorf("isDateFormat(%q) = false", s)

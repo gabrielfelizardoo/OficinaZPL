@@ -31,7 +31,7 @@ Na hora de imprimir, o app pergunta:
 
 A janela mostra o intervalo antes de imprimir: "Vai de 001 até 050."
 
-**A numeração continua de onde parou.** Numa etiqueta da [Biblioteca](Biblioteca), o app lembra o último número impresso e sugere o próximo. Imprimiu de 001 a 050 hoje? Amanhã ele sugere começar em 051, e mostra "Última impressa: 050". Vale também para a fila da Biblioteca e para o [Modo estação](Modo-estação).
+**A numeração continua de onde parou.** Numa etiqueta da [Biblioteca](Biblioteca), o app lembra o último número impresso e sugere o próximo. Imprimiu de 001 a 050 hoje? Amanhã ele sugere começar em 051, e mostra "Última impressa: 050". Para recomeçar do 1, clique em **Recomeçar do 1**, ao lado dela. Vale também para a fila da Biblioteca e para o [Modo estação](Modo-estação).
 
 Use `{{seq}}` também dentro de um código: `LOTE-{{seq}}` num Code 128 gera um código diferente para cada etiqueta.
 
@@ -51,7 +51,7 @@ Antes de imprimir, uma janela pede o valor de cada uma. Todas precisam ser preen
 |---|---|
 | [Criador](Criador-de-etiquetas) | Janela antes de imprimir, PDF ou ZPL. Já vem com os **Valores de teste**. |
 | Fila da [Biblioteca](Biblioteca) | Janela antes de imprimir, para cada etiqueta da fila que tem variáveis. |
-| [Modo estação](Modo-estação) | Na primeira leitura do produto. Depois o app repete os mesmos valores. |
+| [Modo estação](Modo-estação) | Na primeira leitura do produto. Depois o app repete os mesmos valores por até 8 horas, no mesmo dia. |
 | [Imprimir de planilha](Imprimir-de-planilha) | Cada variável vem de uma coluna da planilha. |
 | [Celular](Imprimir-pelo-celular) | No formulário de imprimir, no próprio celular. |
 

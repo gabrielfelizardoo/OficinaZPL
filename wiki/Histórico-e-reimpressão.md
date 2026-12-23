@@ -14,7 +14,7 @@ A aba **Histórico** guarda as últimas **200 impressões**, agrupadas por dia. 
    - **Separador entre produtos**.
 4. Clique em **Reimprimir** (o botão mostra a quantidade).
 
-Se a impressora escolhida agora for outra, a janela avisa: "Da primeira vez foi para X. Agora vai para Y."
+Se a impressora escolhida agora for outra, a janela avisa: "Da primeira vez foi para X. Agora vai para Y." Nesse caso a etiqueta anda pela diferença de ajuste de posição entre as duas impressoras, para sair no mesmo lugar.
 
 Útil quando uma etiqueta saiu fraca (suba a densidade), quando o rolo acabou no meio ou quando o cliente pediu outra etiqueta.
 

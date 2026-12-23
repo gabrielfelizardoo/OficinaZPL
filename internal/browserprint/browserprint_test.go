@@ -1,6 +1,7 @@
 package browserprint
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,6 +21,8 @@ type fake struct {
 	printers []string
 	current  string
 	listed   int // quantas vezes a lista de impressoras foi pedida
+	cooling  map[string]bool
+	recusa   bool // a pessoa recusa o site: ele fica de castigo
 }
 
 func (f *fake) Version() string        { return "9.9.9" }
@@ -30,13 +33,20 @@ func (f *fake) PrintZPL(origin, title string, zpl []byte, printer string, copies
 	return "1 etiqueta enviada para Elgin_L42DT.", nil
 }
 func (f *fake) Allowed(o string) bool { return f.allowed[o] }
-func (f *fake) Approve(o string) bool {
+func (f *fake) Approve(ctx context.Context, o string) bool {
 	f.asked = append(f.asked, o)
 	if f.approve {
 		f.allowed[o] = true
 	}
+	if !f.approve && f.recusa {
+		if f.cooling == nil {
+			f.cooling = map[string]bool{}
+		}
+		f.cooling[o] = true
+	}
 	return f.approve
 }
+func (f *fake) Cooling(o string) bool { return f.cooling[o] }
 
 const site = "https://www.loja-exemplo.com.br"
 

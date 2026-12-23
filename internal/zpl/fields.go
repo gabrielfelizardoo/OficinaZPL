@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"unicode/utf8"
+
+	"golang.org/x/text/encoding/charmap"
 )
 
 // Edição de etiquetas salvas: só o conteúdo dos textos muda.
@@ -50,6 +52,7 @@ type fieldInfo struct {
 	fdPos   int // posição do comando ^FD/^FV em cmds (-1 se não houver)
 	text    string
 	hasFH   bool
+	ind     byte // indicador do ^FH (_ se não diz outro)
 	graphic bool
 	fbPos   int // posição do ^FB (bloco de texto, aceita várias linhas) em cmds (-1 se não houver)
 }
@@ -65,6 +68,7 @@ func inspect(f field) fieldInfo {
 			info.text = strings.TrimRight(c[3:], "\r\n")
 		case strings.HasPrefix(up, "^FH"):
 			info.hasFH = true
+			info.ind = fhIndicator(c)
 		case strings.HasPrefix(up, "^FB"):
 			info.fbPos = i
 		case strings.HasPrefix(up, "^BY"):
@@ -79,8 +83,9 @@ func inspect(f field) fieldInfo {
 		}
 	}
 	if info.hasFH {
-		info.text = decodeFH(info.text)
+		info.text = decodeFHWith(info.text, info.ind)
 	}
+	info.text = readable(info.text)
 	if info.fbPos >= 0 {
 		info.text = strings.ReplaceAll(info.text, "\\&", "\n") // quebra de linha dentro do bloco
 	}
@@ -183,21 +188,30 @@ func SetTexts(raw string, values map[int]string) (string, error) {
 		}
 	}
 	utf := ci28Re.MatchString(raw)
+	oldTable := !anyCIRe.MatchString(ci0Re.ReplaceAllString(raw, "")) // sem ^CI, ou só ^CI0
 	for idx, val := range values {
 		if !allowed[idx] || idx < 0 || idx >= len(p.fields) {
 			continue
 		}
 		val = strings.TrimRight(strings.ReplaceAll(val, "\r", ""), "\n")
-		if !utf && !isASCII(val) {
-			return "", ErrNoAccents
-		}
 		f := &p.fields[idx]
 		info := inspect(*f)
+		if val == strings.TrimRight(strings.ReplaceAll(info.text, "\r", ""), "\n") {
+			continue // a tela manda todos os campos: o que não mudou fica byte a byte como estava
+		}
+		if !utf && !isASCII(val) {
+			// Com ^FH e a tabela padrão da Zebra (850), o acento vai no código dela.
+			enc, err := charmap.CodePage850.NewEncoder().String(val)
+			if err != nil || !oldTable || !info.hasFH {
+				return "", ErrNoAccents
+			}
+			val = enc
+		}
 		cmd := f.cmds[info.fdPos][:3]
 		lines := strings.Split(val, "\n")
 		for i, l := range lines {
 			if info.hasFH {
-				lines[i] = EncodeFH(l)
+				lines[i] = EncodeFHWith(l, info.ind)
 			} else {
 				lines[i] = strings.NewReplacer("^", " ", "~", " ").Replace(l)
 			}
@@ -222,6 +236,24 @@ func SetTexts(raw string, values map[int]string) (string, error) {
 	return build(p.setup, p.fields, 0), nil
 }
 
+var (
+	anyCIRe = regexp.MustCompile(`(?i)\^CI\d+`)
+	ci0Re   = regexp.MustCompile(`(?i)\^CI0(?:\D|$)`)
+)
+
+// readable mostra o texto de uma etiqueta que não está em UTF-8: a tabela padrão da Zebra é a
+// 850, em que "Pre\87o" é "Preço".
+func readable(s string) string {
+	if utf8.ValidString(s) {
+		return s
+	}
+	out, err := charmap.CodePage850.NewDecoder().String(s)
+	if err != nil {
+		return s
+	}
+	return out
+}
+
 func isASCII(s string) bool {
 	for i := 0; i < len(s); i++ {
 		if s[i] >= utf8.RuneSelf {
@@ -232,12 +264,15 @@ func isASCII(s string) bool {
 }
 
 // EncodeFH escreve em hexadecimal (_XX) o que não pode ir direto: acentos, ^, ~ e _.
-func EncodeFH(s string) string {
+func EncodeFH(s string) string { return EncodeFHWith(s, '_') }
+
+// EncodeFHWith é EncodeFH com o indicador do campo (ex.: \ no ^FH\). O próprio indicador também é escapado.
+func EncodeFHWith(s string, ind byte) string {
 	var b strings.Builder
 	for i := 0; i < len(s); i++ {
 		c := s[i]
-		if c < 0x20 || c >= 0x7f || c == '^' || c == '~' || c == '_' {
-			fmt.Fprintf(&b, "_%02X", c)
+		if c < 0x20 || c >= 0x7f || c == '^' || c == '~' || c == ind {
+			fmt.Fprintf(&b, "%c%02X", ind, c)
 		} else {
 			b.WriteByte(c)
 		}

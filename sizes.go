@@ -3,7 +3,9 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/render"
@@ -34,9 +36,11 @@ func (a *App) SaveSize(l store.LabelSize) Result {
 	}
 	a.mu.Lock()
 	found := false
-	for i, s := range a.settings.Sizes {
+	// lista nova: a cópia que GetSettings já devolveu não pode mudar junto
+	sizes := slices.Clone(a.settings.Sizes)
+	for i, s := range sizes {
 		if s.ID == l.ID && l.ID != "" {
-			a.settings.Sizes[i] = l
+			sizes[i] = l
 			found = true
 		} else if strings.EqualFold(s.Name, l.Name) {
 			a.mu.Unlock()
@@ -45,8 +49,9 @@ func (a *App) SaveSize(l store.LabelSize) Result {
 	}
 	if !found {
 		l.ID = "r" + newID()
-		a.settings.Sizes = append(a.settings.Sizes, l)
+		sizes = append(sizes, l)
 	}
+	a.settings.Sizes = sizes
 	st := a.settings
 	a.mu.Unlock()
 	if err := a.store.SaveSettings(st); err != nil {
@@ -65,11 +70,13 @@ func (a *App) DeleteSize(id string) Result {
 		}
 	}
 	a.settings.Sizes = out
-	for k := range a.settings.Calibration {
+	cal := maps.Clone(a.settings.Calibration) // mapa novo (ver SaveSize)
+	for k := range cal {
 		if strings.HasSuffix(k, "|"+id) {
-			delete(a.settings.Calibration, k)
+			delete(cal, k)
 		}
 	}
+	a.settings.Calibration = cal
 	if a.settings.Preset == id {
 		a.settings.Preset = "auto"
 	}
@@ -90,11 +97,16 @@ func (a *App) SetCalibration(printer, sizeID string, c store.Calib) Result {
 	c.RightMM = math.Max(-15, math.Min(15, round1(c.RightMM)))
 	a.mu.Lock()
 	key := store.CalibKey(printer, sizeID)
-	if c == (store.Calib{}) {
-		delete(a.settings.Calibration, key)
-	} else {
-		a.settings.Calibration[key] = c
+	cal := maps.Clone(a.settings.Calibration) // mapa novo (ver SaveSize)
+	if cal == nil {
+		cal = map[string]store.Calib{}
 	}
+	if c == (store.Calib{}) {
+		delete(cal, key)
+	} else {
+		cal[key] = c
+	}
+	a.settings.Calibration = cal
 	st := a.settings
 	a.mu.Unlock()
 	if err := a.store.SaveSettings(st); err != nil {

@@ -34,6 +34,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -75,8 +76,11 @@ type Backend interface {
 	PrintZPL(origin, title string, zpl []byte, printer string, copies int) (string, error)
 	// Allowed diz se o site já foi autorizado.
 	Allowed(origin string) bool
-	// Approve pergunta a quem está no computador se o site pode imprimir (bloqueia até a resposta).
-	Approve(origin string) bool
+	// Approve pergunta a quem está no computador se o site pode imprimir (bloqueia até a
+	// resposta, ou até ctx ser cancelado pelo site que desistiu).
+	Approve(ctx context.Context, origin string) bool
+	// Cooling diz se o site foi recusado há pouco e não pode perguntar de novo ainda.
+	Cooling(origin string) bool
 }
 
 // Event é uma linha do registro que a tela de Configurações mostra.
@@ -113,8 +117,9 @@ func deviceFor(name string) Device {
 
 // Server é o modo Browser Print em funcionamento.
 type Server struct {
-	b      Backend
-	notify func(Event)
+	b       Backend
+	notify  func(Event)
+	closing atomic.Bool // desligando: nenhum pedido novo é atendido
 
 	mu      sync.Mutex
 	servers []*http.Server
@@ -157,6 +162,7 @@ func ipv6Loopback() bool {
 }
 
 func (s *Server) start(certDir string, httpPort, httpsPort int) error {
+	s.closing.Store(false)
 	cert, err := EnsureCert(certDir, time.Now())
 	if err != nil {
 		return fmt.Errorf("não consegui preparar o certificado: %w", err)
@@ -208,16 +214,25 @@ func (s *Server) start(certDir string, httpPort, httpsPort int) error {
 	return nil
 }
 
-// Stop desliga as portas.
+// Refuse para de aceitar pedidos novos, sem fechar os que estão em andamento. Ao desligar:
+// Refuse, cancelar as perguntas abertas (Approvals.CancelAll) e Stop. Nessa ordem nenhum
+// pedido entra na fila de perguntas depois do cancelamento.
+func (s *Server) Refuse() { s.closing.Store(true) }
+
+// Stop desliga as portas. Quem ainda estiver ligado depois de 3 s perde a conexão.
+// Antes de chamar, ver Refuse.
 func (s *Server) Stop() {
 	s.mu.Lock()
 	servers := s.servers
 	s.servers = nil
 	s.mu.Unlock()
+	s.closing.Store(true)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	for _, srv := range servers {
-		_ = srv.Shutdown(ctx)
+		if err := srv.Shutdown(ctx); err != nil {
+			_ = srv.Close()
+		}
 	}
 }
 
@@ -399,6 +414,10 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			http.Error(w, "Origem não reconhecida.", http.StatusForbidden)
 			return
 		}
+		if s.closing.Load() {
+			http.Error(w, bridge.MsgClosing, http.StatusServiceUnavailable)
+			return
+		}
 		if raw == "" {
 			next(w, r, "")
 			return
@@ -409,11 +428,30 @@ func (s *Server) guard(next func(http.ResponseWriter, *http.Request, string)) ht
 			return
 		}
 		if !s.b.Allowed(origin) {
-			allowed := s.b.Approve(origin)
+			if s.b.Cooling(origin) {
+				s.log(r, origin, "Site recusado há pouco: o pedido não foi nem perguntado.", false)
+				http.Error(w, bridge.MsgCooling, http.StatusForbidden)
+				return
+			}
+			bridge.KeepBody(r) // o Go só vê a desistência do site depois de ler o corpo
+			allowed := s.b.Approve(r.Context(), origin)
 			bridge.AfterApproval(w)
+			if r.Context().Err() != nil {
+				// o site desistiu enquanto a pergunta esperava: não imprime, mesmo se for permitido
+				s.log(r, origin, "O site desistiu antes da resposta: o pedido não foi impresso.", false)
+				return
+			}
+			if s.closing.Load() {
+				http.Error(w, bridge.MsgClosing, http.StatusServiceUnavailable)
+				return
+			}
 			if !allowed {
+				msg := bridge.MsgNoAnswer
+				if s.b.Cooling(origin) {
+					msg = bridge.MsgDenied
+				}
 				s.log(r, origin, "Site sem permissão para imprimir: o pedido foi recusado.", false)
-				http.Error(w, "Este site não tem permissão para imprimir pelo OficinaZPL. Libere em Configurações → Integração com sites.", http.StatusForbidden)
+				http.Error(w, msg, http.StatusForbidden)
 				return
 			}
 			bridge.AllowCORS(w, raw)
@@ -594,7 +632,20 @@ func (s *Server) write(w http.ResponseWriter, r *http.Request, origin string) {
 		s.log(r, origin, what, len(answers) > 0)
 		return
 	}
-	msg, err := s.b.PrintZPL(origin, "Browser Print", []byte(data), s.printerFor(req.Device), 1)
+	printer := s.printerFor(req.Device)
+	if req.Device != nil && printer == "" {
+		// a impressora pedida sumiu: o trabalho sai na do app, e a tela tem de dizer isso
+		want := req.Device.Name
+		if want == "" {
+			want = req.Device.UID
+		}
+		if cur := s.b.CurrentPrinter(); cur != "" {
+			s.log(r, origin, fmt.Sprintf("A impressora %s não existe; saiu em %s.", want, cur), true)
+		} else {
+			s.log(r, origin, fmt.Sprintf("A impressora %s não existe, e nenhuma está escolhida no OficinaZPL.", want), false)
+		}
+	}
+	msg, err := s.b.PrintZPL(origin, "Browser Print", []byte(data), printer, 1)
 	if err != nil {
 		s.log(r, origin, "Falhou ao imprimir: "+err.Error(), false)
 		http.Error(w, "Não foi possível imprimir: "+err.Error(), http.StatusInternalServerError)

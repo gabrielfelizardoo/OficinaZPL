@@ -91,7 +91,7 @@ func TestComposeTwoColumnsWithSeparator(t *testing.T) {
 
 func TestAdjustAndJoin(t *testing.T) {
 	adj := Adjust{Size: &Size{WidthMM: 85, HeightMM: 25, Columns: 2}, UpMM: 2.5}
-	out := Join("", []JobItem{{Raw: "^XA^FO1,1^FDx^FS^XZ"}}, adj, 2)
+	out := Join([]JobItem{{Raw: "^XA^FO1,1^FDx^FS^XZ"}}, adj, 2)
 	if strings.Count(out, "^XA^MNY^PW680^LL200^LT-20^LS0") != 2 {
 		t.Fatalf("ajuste ou cópias errados: %s", out)
 	}

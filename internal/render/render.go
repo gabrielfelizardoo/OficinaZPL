@@ -56,11 +56,21 @@ func SizeFor(r Request) *zpl.Size {
 func Image(r Request) (img image.Image, err error) {
 	defer func() {
 		if p := recover(); p != nil {
-			img, err = nil, fmt.Errorf("não consegui desenhar a etiqueta (%v)", p)
+			img, err = nil, &drawFailed{cause: fmt.Errorf("%v", p)}
 		}
 	}()
 	return drawLabel(r)
 }
+
+// drawFailed é o erro de um pânico do desenho. A frase é a que o usuário lê; o detalhe técnico
+// (o texto do pânico) fica só para quem usa errors.Unwrap.
+type drawFailed struct{ cause error }
+
+func (e *drawFailed) Error() string {
+	return "não consegui desenhar a etiqueta: há um conteúdo que o desenho não entende (ex.: acento num código de barras Code 128)"
+}
+
+func (e *drawFailed) Unwrap() error { return e.cause }
 
 func drawLabel(r Request) (image.Image, error) {
 	size := SizeFor(r)
@@ -70,10 +80,18 @@ func drawLabel(r Request) (image.Image, error) {
 	}
 	data := r.Adjust.Apply(r.Raw)
 	if r.Preamble != "" {
+		// O zebrash só acha o gráfico com o nome completo (R:LOGO.GRF); a impressora aceita "LOGO".
+		// Com ^XF ele troca os acentos do dado, ignora o ^LH de antes e não desenha o valor padrão do
+		// modelo: a etiqueta vai com o modelo já dentro dela.
+		data = zpl.InlineGraphics(zpl.ExpandFormats(data, r.Preamble), r.Preamble)
 		data = r.Preamble + "\n" + data
 	}
 	dx, dy := -lastInt(lsRe, data), lastInt(ltRe, data)
 	data = ltRe.ReplaceAllString(lsRe.ReplaceAllString(data, ""), "")
+	data, err := expandSymbols(data)
+	if err != nil {
+		return nil, err
+	}
 	if err := checkLimits(data, canvasDots(w, defaultWidthMM), canvasDots(h, defaultHeightMM)); err != nil {
 		return nil, err
 	}

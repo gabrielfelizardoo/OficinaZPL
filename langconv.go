@@ -2,7 +2,9 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/gabrielfelizardoo/oficinazpl/internal/graphic"
 	"github.com/gabrielfelizardoo/oficinazpl/internal/printer"
@@ -38,11 +40,27 @@ func convertLanguage(data []byte, lang store.PrinterLang, roll *zpl.Size) ([]byt
 	if len(doc.Labels) == 0 {
 		return nil, fmt.Errorf("nada para converter para %s", lang.Lang)
 	}
+	// TSPL sem vão configurado usa 2 mm. EPL sem vão passa 0: graphic.EPL usa os 24 pontos de
+	// sempre (2 mm viraria 16 pontos, pouco para a Zebra).
 	gap := lang.GapMM
-	if gap <= 0 {
+	if gap <= 0 && lang.Lang == "tspl" {
 		gap = 2
 	}
+	for _, l := range doc.Labels {
+		if err := notDrawable(l.Index+1, l.Context+l.Raw, "nesta impressora ("+strings.ToUpper(lang.Lang)+")", "Use uma impressora ZPL."); err != nil {
+			return nil, err
+		}
+	}
 	var out bytes.Buffer
+	// Tamanho de cada etiqueta: o que o arquivo declara; senão o rolo escolhido (a impressora
+	// precisa saber). O separador sem tamanho usa o das etiquetas do trabalho.
+	jobW, jobH := 0.0, 0.0
+	for _, l := range doc.Labels {
+		if !l.IsSeparator && declaresSize(l) {
+			jobW, jobH = l.LabelSizeMM()
+			break
+		}
+	}
 	// Velocidade e densidade pedidas no trabalho (^PR, ~SD) vão nos comandos da outra linguagem.
 	speed, dark := zpl.SpeedDarknessOf(string(data))
 	switch lang.Lang {
@@ -62,20 +80,38 @@ func convertLanguage(data []byte, lang store.PrinterLang, roll *zpl.Size) ([]byt
 		}
 	}
 	for _, l := range doc.Labels {
-		m, err := labelMono(doc.Preamble, l)
+		var size *zpl.Size // nil = o desenho usa o tamanho que a própria etiqueta declara
+		if !declaresSize(l) {
+			switch {
+			case l.IsSeparator && jobW > 0:
+				size = &zpl.Size{WidthMM: jobW, HeightMM: jobH, Columns: 1}
+			case roll != nil:
+				size = roll
+			default:
+				return nil, errors.New(sizeNeededMsg)
+			}
+		}
+		m, err := labelMonoAt(l, size)
 		if err != nil {
 			return nil, fmt.Errorf("não consegui converter a etiqueta %d: %v", l.Index+1, err)
 		}
 		w, h := float64(m.W)/zpl.DotsPerMM, float64(m.H)/zpl.DotsPerMM
 		switch lang.Lang {
 		case "tspl":
-			out.Write(graphic.TSPL(m, w, h, gap, lang.Invert))
+			// ^PQ do próprio arquivo: a impressora solta essas cópias (o mesmo que o driver faz).
+			out.Write(graphic.TSPL(m, w, h, gap, lang.Invert, zpl.Copies(l.Raw)))
 		case "epl":
-			out.Write(graphic.EPL(m, w, h, lang.Invert))
+			out.Write(graphic.EPL(m, w, h, gap, lang.Invert, zpl.Copies(l.Raw)))
 		}
 	}
 	return out.Bytes(), nil
 }
+
+// sizeNeededMsg é o aviso quando a impressora precisa do tamanho e nem o arquivo nem o painel dizem.
+const sizeNeededMsg = "escolha o tamanho da etiqueta (o rolo que está na impressora) no painel ao lado: esta impressora precisa saber"
+
+// declaresSize diz se a etiqueta traz o tamanho no próprio arquivo (^PW e ^LL).
+func declaresSize(l zpl.Label) bool { return l.WidthDots > 0 && l.HeightDots > 0 }
 
 // printByDriver imprime pelo driver normal da impressora: cada etiqueta é desenhada (como na
 // prévia) e vai como uma página do tamanho dela. Etiquetas repetidas são desenhadas uma vez só.
@@ -87,36 +123,65 @@ func printByDriver(queue, title string, data []byte) error {
 	if len(doc.Labels) == 0 {
 		return fmt.Errorf("nenhuma etiqueta para imprimir")
 	}
-	job, err := printer.StartLabels(queue, title)
-	if err != nil {
-		return err
-	}
+	total := 0
 	for _, l := range doc.Labels {
-		key := doc.Preamble + "\x00" + l.Raw
-		if job.Has(key) {
-			if err := job.Add(key, nil); err != nil {
-				job.Abort()
-				return err
-			}
-			continue
-		}
-		m, err := labelMono(doc.Preamble, l)
-		if err != nil {
-			job.Abort()
-			return fmt.Errorf("não consegui desenhar a etiqueta %d: %v", l.Index+1, err)
-		}
-		if err := job.Add(key, &m); err != nil {
-			job.Abort()
+		if err := notDrawable(l.Index+1, l.Context+l.Raw, "nesta impressora (pelo driver)", "Use uma impressora ZPL."); err != nil {
 			return err
 		}
+		total += zpl.Copies(l.Raw)
 	}
-	return job.Close()
+	if err := tooMany(total); err != nil { // cada cópia é uma página desenhada
+		return err
+	}
+	job, err := printer.StartLabels(queue, title)
+	if err != nil {
+		return printerErr(err)
+	}
+	for _, l := range doc.Labels {
+		key := l.Context + "\x00" + l.Raw
+		// Uma etiqueta com ^PQ sai tantas vezes: a imagem é desenhada uma vez e repetida.
+		var m *graphic.Mono
+		if !job.Has(key) {
+			mono, err := labelMono(l)
+			if err != nil {
+				job.Abort()
+				return fmt.Errorf("não consegui desenhar a etiqueta %d: %v", l.Index+1, err)
+			}
+			m = &mono
+		}
+		for k := 0; k < zpl.Copies(l.Raw); k++ {
+			if err := job.Add(key, m); err != nil {
+				job.Abort()
+				return printerErr(err)
+			}
+			m = nil
+		}
+	}
+	return printerErr(job.Close())
+}
+
+// notDrawable recusa a etiqueta que usa código ou comando que o app não sabe desenhar (ex.: GS1
+// DataBar): sem desenho, a impressora ou o PDF sairia sem ele. n é o número da etiqueta, where
+// diz para onde ela iria e tail é o conselho a seguir (vazio = nenhum).
+func notDrawable(n int, raw, where, tail string) error {
+	names := render.Unsupported(raw)
+	if len(names) == 0 {
+		return nil
+	}
+	msg := fmt.Sprintf("a etiqueta %d usa %s, que o app não sabe desenhar; %s ela sairia sem isso.", n, strings.Join(names, ", "), where)
+	if tail != "" {
+		msg += " " + tail
+	}
+	return errors.New(msg)
 }
 
 // labelMono desenha a etiqueta em preto e branco para mandar como imagem,
-// já com o ajuste de posição do painel aplicado.
-func labelMono(preamble string, l zpl.Label) (graphic.Mono, error) {
-	img, err := render.Image(render.Request{Preamble: preamble, Raw: l.Raw, Label: l, Shift: true})
+// já com o ajuste de posição do painel aplicado. Só leva os gráficos e modelos que ela usa.
+func labelMono(l zpl.Label) (graphic.Mono, error) { return labelMonoAt(l, nil) }
+
+// labelMonoAt é o labelMono num tamanho dado (nil = o que a etiqueta declara ou o automático).
+func labelMonoAt(l zpl.Label, size *zpl.Size) (graphic.Mono, error) {
+	img, err := render.Image(render.Request{Preamble: l.Context, Raw: l.Raw, Adjust: zpl.Adjust{Size: size}, Label: l, Shift: true})
 	if err != nil {
 		return graphic.Mono{}, err
 	}

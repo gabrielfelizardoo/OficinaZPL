@@ -114,6 +114,10 @@ export function Files() {
   return window['go']['main']['App']['Files']();
 }
 
+export function ForgiveBridgeOrigin(arg1) {
+  return window['go']['main']['App']['ForgiveBridgeOrigin'](arg1);
+}
+
 export function GetBackupStatus() {
   return window['go']['main']['App']['GetBackupStatus']();
 }
@@ -294,6 +298,10 @@ export function ReprintWith(arg1, arg2) {
   return window['go']['main']['App']['ReprintWith'](arg1, arg2);
 }
 
+export function ResetSeq(arg1) {
+  return window['go']['main']['App']['ResetSeq'](arg1);
+}
+
 export function RestoreBackup(arg1, arg2, arg3) {
   return window['go']['main']['App']['RestoreBackup'](arg1, arg2, arg3);
 }
@@ -364,6 +372,10 @@ export function SetWatchPDFPrinter(arg1) {
 
 export function SizeTestPreview(arg1, arg2) {
   return window['go']['main']['App']['SizeTestPreview'](arg1, arg2);
+}
+
+export function StartupNotices() {
+  return window['go']['main']['App']['StartupNotices']();
 }
 
 export function StationFind(arg1) {

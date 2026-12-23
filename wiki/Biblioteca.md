@@ -18,11 +18,13 @@ A Biblioteca guarda as etiquetas que você imprime sempre: produtos, avisos como
 
 **Colunas:** num rolo de 2 colunas, o app guarda **uma etiqueta só**, e não a linha inteira. Na hora de imprimir, ele monta as linhas de novo no formato do rolo. Se não der para separar as colunas, ele avisa e guarda a linha inteira.
 
+**Modelos e imagens:** uma etiqueta que usa um modelo gravado no arquivo (`^XF`) ou uma imagem ampliada (`^XG` com fator) é guardada com o modelo e a imagem dentro dela, e sai igual. Se ela depende de um modelo ou de uma imagem que está gravada **na impressora** (e não no arquivo), a janela avisa: essa etiqueta só sai certa numa impressora que já tenha o desenho, e a prévia não mostra.
+
 Etiquetas criadas no [Criador](Criador-de-etiquetas) vão para a Biblioteca pelo botão **Salvar na biblioteca…** do próprio Criador.
 
 ## Achar uma etiqueta
 
-- **Buscar por nome ou tag:** a caixa no alto procura enquanto você digita.
+- **Buscar por nome, tag ou pasta:** a caixa no alto procura enquanto você digita. Não faz diferença entre maiúsculas e minúsculas nem acentos ("motos" acha "Motos").
 - **Tags:** clique numa tag, logo abaixo da busca, para ver só as etiquetas dela. **Todas** mostra tudo.
 - **Pastas:** veja abaixo.
 
@@ -46,7 +48,7 @@ A coluna **Pastas**, à esquerda, organiza a Biblioteca em pastas e subpastas.
 
 O app monta as linhas no formato do rolo escolhido em **Tamanho / rolo**. Por exemplo, 6 canecas azuis e 4 verdes num rolo de 2 colunas saem em "10 etiquetas em 6 linhas do rolo", porque cada produto começa numa linha nova. Com o [separador](Separador-entre-produtos) ligado, ele entra entre os produtos.
 
-Se alguma etiqueta da fila tem [variáveis](Variáveis), o app pede os valores antes de imprimir (lote, número inicial da sequência…).
+Se alguma etiqueta da fila tem [variáveis](Variáveis), o app pede os valores antes de imprimir (lote, número inicial da sequência…). Para começar a numeração de novo do 1, clique em **Recomeçar do 1**, ao lado de "Última impressa".
 
 Depois de imprimir, a fila continua lá, com o aviso "Esta fila foi impressa às …". Clique em **Limpar fila** para começar outra.
 

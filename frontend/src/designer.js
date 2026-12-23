@@ -4,7 +4,7 @@ import * as App from '../wailsjs/go/main/App';
 const SYMBOLOGIES = [
   ['ean13', 'EAN-13 (produto / GTIN)'],
   ['upca', 'UPC-A (produto importado)'],
-  ['ean8', 'EAN-8 (sem prévia na tela)'],
+  ['ean8', 'EAN-8 (código curto)'],
   ['code128', 'Code 128 (SKU, lote, logística)'],
   ['code39', 'Code 39 (indústria)'],
   ['itf', 'ITF / 2 de 5 (caixa, ITF-14)'],
@@ -12,12 +12,14 @@ const SYMBOLOGIES = [
   ['pdf417', 'PDF417 (documentos)'],
 ];
 const TYPE_NAMES = { texto: 'Texto', codigo: 'Código de barras', qr: 'QR code', linha: 'Linha', caixa: 'Caixa', imagem: 'Imagem' };
+// Número de campo: 0 é válido; vazio ou inválido usa o padrão.
+const numero = (v, padrao) => { const n = parseInt(v); return Number.isFinite(n) ? n : padrao; };
 const VAR_SNIPPETS = [['{{data}}', 'data'], ['{{data+30}}', 'validade'], ['{{hora}}', 'hora'], ['{{seq}}', 'nº seq.'], ['{{lote}}', 'lote']];
 
 import { icon } from './icons.js';
 
 export function initDesigner(h) {
-  const { $, esc, toast, showResult, openModal, closeModal, busy, confirmPrint, paintPrintButton, printerName } = h;
+  const { $, esc, t, toast, showResult, openModal, closeModal, busy, confirmPrint, paintPrintButton, printerName, settingsSaved } = h;
 
   const blank = () => ({ widthMM: 50, heightMM: 30, columns: 1, pitchMM: 0, elements: [] });
   let design = blank();
@@ -27,6 +29,7 @@ export function initDesigner(h) {
   let editing = { id: '', name: '', tags: '', lastSeq: 0 };
   let test = { vars: {}, seqStart: 1, seqDigits: 3 };
   let boxes = [];
+  let problems = []; // problemas da última prévia: impedimentos e avisos
   let info = { custom: [], usesSeq: false, usesDate: false };
   let scale = 8;
   let nextId = 1;
@@ -98,12 +101,34 @@ export function initDesigner(h) {
     clearTimeout(renderTimer);
     renderTimer = setTimeout(doRender, delay);
   }
+  // Impedimento: a etiqueta não sai. Aviso: sai mesmo assim (ex.: elemento cortado).
+  const blockers = () => problems.filter((p) => !p.warning);
   function designPlan(qty = Math.max(1, parseInt($('#dz-qty').value) || 1)) {
     const cols = design.columns || 1;
     const roll = `${String(design.widthMM).replace('.', ',')} x ${String(design.heightMM).replace('.', ',')} mm` + (cols > 1 ? ` (${cols} colunas)` : '');
-    return { count: design.elements.length ? qty : 0, unit: 'etiqueta', printer: printerName(), roll, warnings: [], separators: 0 };
+    const warnings = problems.filter((p) => p.warning).map((p) => p.message);
+    return { count: design.elements.length && !blockers().length ? qty : 0, unit: 'etiqueta', printer: printerName(), roll, warnings, separators: 0 };
   }
-  function refreshTarget() { paintPrintButton($('#dz-print'), $('#dz-target'), designPlan()); }
+  function refreshTarget() {
+    paintPrintButton($('#dz-print'), $('#dz-target'), designPlan());
+    const bloq = blockers();
+    $('#dz-print').title = bloq.map((p) => p.message).join(' · ');
+  }
+  // Avisos em tom de atenção; impedimentos em vermelho. Clicar num problema seleciona o elemento.
+  function paintProblems() {
+    const box = $('#dz-problems');
+    box.innerHTML = problems.length ? `<div class="dz-problems-list">${problems.map((p) => {
+      const tom = p.warning ? 'warn' : 'err';
+      const rotulo = `${p.warning ? '⚠' : '⛔'} <b>${t(p.warning ? 'Aviso:' : 'Impedimento:')}</b>`;
+      const alvo = p.elementId && design.elements.some((e) => e.id === p.elementId);
+      return alvo
+        ? `<button type="button" class="dz-prob ${tom}" data-el="${esc(p.elementId)}">${rotulo} ${esc(p.message)}</button>`
+        : `<div class="dz-prob ${tom}">${rotulo} ${esc(p.message)}</div>`;
+    }).join('')}</div>` : '';
+    box.querySelectorAll('[data-el]').forEach((b) => {
+      b.onclick = () => { selectedId = b.dataset.el; extra.clear(); drawOverlay(); renderProps(); };
+    });
+  }
   $('#dz-qty').addEventListener('input', refreshTarget);
 
   async function doRender() {
@@ -123,12 +148,15 @@ export function initDesigner(h) {
       boxes = res.boxes;
       info = res.vars;
       drawOverlay();
-      const probs = res.problems || [];
-      $('#dz-problems').innerHTML = probs.map((p) => `<div class="dup small">⚠ ${esc(p.message)}</div>`).join('');
+      problems = res.problems || [];
+      paintProblems();
+      refreshTarget();
       updateVarsSummary();
       if (!selectedId) renderProps();
     } catch (err) {
-      $('#dz-problems').innerHTML = `<div class="dup small">⚠ ${esc(String(err))}</div>`;
+      problems = [];
+      $('#dz-problems').innerHTML = `<div class="dz-prob err">⛔ ${esc(String(err))}</div>`;
+      refreshTarget();
     }
   }
 
@@ -352,7 +380,7 @@ export function initDesigner(h) {
       p.innerHTML = `<h4>Elementos</h4>${elementList()}
         <h4>Valores de teste</h4>
         <p class="hint">A prévia usa estes valores. Na hora de imprimir você confirma ou troca.</p>
-        ${info.custom.length ? info.custom.map((v) => `<label>{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
+        ${info.custom.length ? info.custom.map((v) => `<label translate="no">{{${esc(v)}}}<input type="text" data-var="${esc(v)}"></label>`).join('') : '<p class="muted small">Nenhuma variável livre (como {{lote}}) nesta etiqueta.</p>'}
         ${info.usesSeq ? `<div class="row2">${num('seqStart', 'Seq. começa em', test.seqStart, 1, 0)}${num('seqDigits', 'Dígitos', test.seqDigits, 1, 0)}</div>` : ''}
         `;
       p.querySelectorAll('[data-pick]').forEach((b) => {
@@ -455,7 +483,7 @@ export function initDesigner(h) {
       return t && ['texto', 'codigo', 'qr'].includes(e.type) ? `${TYPE_NAMES[e.type]}: ${t.length > 22 ? t.slice(0, 21) + '…' : t}` : TYPE_NAMES[e.type];
     };
     return `<ol class="dz-layers">${design.elements.map((e, i) =>
-      `<li><button type="button" data-pick="${esc(e.id)}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
+      `<li><button type="button" translate="no" data-pick="${esc(e.id)}"><span class="dz-num">${i + 1}</span>${esc(label(e))}</button></li>`).join('')}</ol>`;
   }
 
   // Lê a imagem escolhida e reduz para no máximo 1000 px (o desenho fica leve).
@@ -498,20 +526,22 @@ export function initDesigner(h) {
     const norm = (x) => x.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_|_$/g, '');
     const guess = (v) => info.headers.find((hd) => norm(hd) === norm(v)) || '';
     const qtyGuess = info.headers.find((hd) => /^(qtd|qtde|quant|quantidade|qty)/i.test(norm(hd))) || '';
-    const opts = (sel) => `<option value="">—</option>` + info.headers.map((hd) => `<option ${hd === sel ? 'selected' : ''}>${esc(hd)}</option>`).join('');
+    const opts = (sel) => `<option value="">—</option>` + info.headers.map((hd) => `<option translate="no" ${hd === sel ? 'selected' : ''}>${esc(hd)}</option>`).join('');
+    // a planilha começa do último número usado (etiqueta da biblioteca); zero é válido
+    const inicioSeq = editing.lastSeq > 0 ? editing.lastSeq + 1 : test.seqStart;
     const box = openModal(`
       <div class="modal-head"><h2>Imprimir de planilha</h2>
-        <p>${esc(info.name)} · ${info.rows} linha(s). Ligue cada variável da etiqueta a uma coluna.</p></div>
+        <p>${esc(info.name)} · ${info.rows} ${info.rows === 1 ? 'linha' : 'linhas'}. Ligue cada variável da etiqueta a uma coluna.</p></div>
       <div class="modal-body form">
-        ${vars.length ? vars.map((v) => `<label>{{${esc(v)}}}<select data-var="${esc(v)}">${opts(guess(v))}</select></label>`).join('')
+        ${vars.length ? vars.map((v) => `<label translate="no">{{${esc(v)}}}<select data-var="${esc(v)}">${opts(guess(v))}</select></label>`).join('')
           : '<p class="dup small">⚠ A etiqueta não tem variáveis. Use, por exemplo, {{sku}}, {{nome}} e {{ean}} nos textos e no código de barras.</p>'}
         <label>Quantidade de cada linha (coluna)<select id="sh-qty">${opts(qtyGuess)}</select></label>
         <p class="hint">Sem coluna de quantidade, sai 1 etiqueta por linha.</p>
         ${info.custom === undefined && design.elements.some((x) => (x.text || '').includes('{{seq')) ? '' : ''}
-        <div class="row2"><label>Nº sequencial começa em<input id="sh-seq" type="number" value="${test.seqStart || 1}"></label>
+        <div class="row2"><label>Nº sequencial começa em<input id="sh-seq" type="number" value="${inicioSeq}"></label>
           <label>Dígitos<input id="sh-dig" type="number" value="${test.seqDigits}"></label></div>
-        <div class="sheet-preview"><table><tr>${info.headers.map((hd) => `<th>${esc(hd)}</th>`).join('')}</tr>
-          ${info.preview.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
+        <div class="sheet-preview"><table><tr><th>${t('Linha na planilha')}</th>${info.headers.map((hd) => `<th translate="no">${esc(hd)}</th>`).join('')}</tr>
+          ${info.preview.map((r, i) => `<tr><td>${esc(String(info.lines?.[i] ?? ''))}</td>${r.map((c) => `<td translate="no">${esc(c)}</td>`).join('')}</tr>`).join('')}</table></div>
         <p id="sh-count" class="hint"></p>
       </div>
       <div class="modal-foot">
@@ -523,22 +553,45 @@ export function initDesigner(h) {
     const job = (action) => {
       const mapping = {};
       box.querySelectorAll('[data-var]').forEach((sel) => { if (sel.value) mapping[sel.dataset.var] = sel.value; });
-      return { design, mapping, qtyColumn: box.querySelector('#sh-qty').value, seqStart: parseInt(box.querySelector('#sh-seq').value) || 1, seqDigits: parseInt(box.querySelector('#sh-dig').value) || 0, action };
+      return { design, mapping, qtyColumn: box.querySelector('#sh-qty').value, seqStart: numero(box.querySelector('#sh-seq').value, 1), seqDigits: numero(box.querySelector('#sh-dig').value, 0), action, itemId: editing.id };
     };
+    // resposta da última contagem: quantidade, avisos e a planilha (linhas escondidas)
+    let ultimo = null;
+    const go = box.querySelector('[data-a=imprimir]');
+    const goText = go.textContent;
+    let ciente = false; // a pessoa já viu os avisos e clicou de novo
     const count = async () => {
+      await settingsSaved();
       const r = await App.RunSheet(job('contar'));
-      box.querySelector('#sh-count').textContent = r.ok ? '✓ ' + r.message : '⚠ ' + r.message;
+      ultimo = r;
+      ciente = false;
+      go.textContent = goText;
+      const linhas = [(r.ok ? '✓ ' : '⚠ ') + t(r.message), ...(r.warnings || []).map((w) => '⚠ ' + t(w))];
+      if (info.hidden) linhas.push(`${t('Linhas escondidas, fora da impressão:')} ${info.hidden}`);
+      box.querySelector('#sh-count').innerHTML = linhas.map((l) => `<div>${esc(l)}</div>`).join('');
     };
     box.querySelectorAll('select, input').forEach((el) => el.addEventListener('change', count));
     count();
     box.querySelector('[data-a=c]').onclick = closeModal;
     ['zpl', 'pdf', 'imprimir'].forEach((a) => {
       box.querySelector(`[data-a=${a}]`).onclick = async (ev) => {
+        // com avisos, o primeiro clique só chama a atenção para eles; o segundo imprime
+        // (outra janela por cima apagaria os campos desta)
+        if (a === 'imprimir' && !ciente && (ultimo?.warnings || []).length) {
+          ciente = true;
+          go.textContent = t('Imprimir mesmo assim');
+          box.querySelector('#sh-count').scrollIntoView({ block: 'nearest' });
+          return;
+        }
         ev.target.disabled = true;
+        await settingsSaved();
         const r = await App.RunSheet(job(a));
         ev.target.disabled = false;
         showResult(r);
-        if (r.ok && a === 'imprimir') closeModal();
+        if (r.ok && a === 'imprimir') {
+          if (editing.id && r.nextSeq > 0) editing.lastSeq = Math.max(editing.lastSeq, r.nextSeq - 1);
+          closeModal();
+        }
       };
     });
   };
@@ -593,14 +646,16 @@ export function initDesigner(h) {
         <div class="modal-head"><h2>${esc(title)}</h2><p>Preencha os valores desta impressão.</p></div>
         <div class="modal-body form">
           <label>Quantidade de etiquetas<input id="pv-qty" type="number" min="1" value="${qty}"></label>
-          ${info.custom.map((v) => `<label>{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
+          ${info.custom.map((v) => `<label translate="no">{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
           ${info.usesSeq ? `<div class="row2"><label>Número inicial<input id="pv-seq" type="number" min="0"></label><label>Dígitos (ex.: 3 = 001)<input id="pv-dig" type="number" min="0" max="12"></label></div>
-          <p class="hint" id="pv-seq-hint"></p>` : ''}
+          <p class="hint" id="pv-seq-hint"></p>
+          <div class="pv-last" id="pv-last"></div>` : ''}
         </div>
         <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small', () => resolve(null));
       box.querySelectorAll('[data-var]').forEach((i) => { i.value = test.vars[i.dataset.var] || ''; });
       if (info.usesSeq) {
-        const start = editing.lastSeq ? editing.lastSeq + 1 : test.seqStart;
+        // etiqueta da biblioteca continua de onde parou; zero é um número válido
+        const start = editing.lastSeq > 0 ? editing.lastSeq + 1 : test.seqStart;
         box.querySelector('#pv-seq').value = start;
         box.querySelector('#pv-dig').value = test.seqDigits;
         const hint = () => {
@@ -608,10 +663,28 @@ export function initDesigner(h) {
           const s = parseInt(box.querySelector('#pv-seq').value) || 0;
           const d = parseInt(box.querySelector('#pv-dig').value) || 0;
           const f = (n) => String(n).padStart(d, '0');
-          box.querySelector('#pv-seq-hint').textContent = `Vai de ${f(s)} até ${f(s + q - 1)}.` + (editing.lastSeq ? ` (Última impressa: ${f(editing.lastSeq)})` : '');
+          box.querySelector('#pv-seq-hint').textContent = `Vai de ${f(s)} até ${f(s + q - 1)}.`;
+        };
+        const paintLast = () => {
+          const linha = box.querySelector('#pv-last');
+          if (!linha) return;
+          linha.innerHTML = editing.id && editing.lastSeq > 0
+            ? `<span>${t('Última impressa:')} ${editing.lastSeq}</span> <button type="button" class="ghost small" id="pv-reset">${t('Recomeçar do 1')}</button>` : '';
+          const b = linha.querySelector('#pv-reset');
+          if (b) b.onclick = async () => {
+            const r = await App.ResetSeq(editing.id);
+            showResult(r);
+            if (!r.ok) return;
+            editing.lastSeq = 0;
+            test.seqStart = 1;
+            box.querySelector('#pv-seq').value = 1;
+            paintLast();
+            hint();
+          };
         };
         box.querySelectorAll('input').forEach((i) => i.addEventListener('input', hint));
         hint();
+        paintLast();
       }
       box.querySelector('[data-a=c]').onclick = () => { resolve(null); closeModal(); };
       box.querySelector('[data-a=ok]').onclick = () => {
@@ -621,7 +694,7 @@ export function initDesigner(h) {
         if (missing.length) { toast('Preencha ' + missing.join(', '), 'error'); return; }
         const out = {
           qty: Math.max(1, parseInt(box.querySelector('#pv-qty').value) || 1),
-          vals: { vars, seqStart: info.usesSeq ? parseInt(box.querySelector('#pv-seq').value) || 0 : 1, seqDigits: info.usesSeq ? parseInt(box.querySelector('#pv-dig').value) || 0 : 0 },
+          vals: { vars, seqStart: info.usesSeq ? parseInt(box.querySelector('#pv-seq').value) || 0 : 1, seqDigits: info.usesSeq ? parseInt(box.querySelector('#pv-dig').value) || 0 : 0, itemId: editing.id },
         };
         $('#dz-qty').value = out.qty;
         refreshTarget();
@@ -633,10 +706,14 @@ export function initDesigner(h) {
 
   async function runOutput(btn, title, okLabel, fn, printing = false) {
     if (!design.elements.length) { toast('A etiqueta está vazia.', 'error'); return; }
+    if (printing && blockers().length) { toast(blockers().map((p) => p.message).join('\n'), 'error'); return; }
     const v = await askValues(title, okLabel);
     if (!v) return;
     if (printing && !(await confirmPrint(designPlan(v.qty)))) return;
-    await busy(btn, () => fn(design, v.qty, v.vals));
+    let res = null;
+    await busy(btn, async () => { await settingsSaved(); res = await fn(design, v.qty, v.vals); return res; });
+    // a biblioteca já guardou o número no Go; aqui só atualiza o que a tela mostra
+    if (printing && res && res.ok && editing.id && info.usesSeq) editing.lastSeq = Math.max(editing.lastSeq, v.vals.seqStart + v.qty - 1);
     refreshTarget();
   }
   $('#dz-print').onclick = (e) => runOutput(e.currentTarget, 'Imprimir', 'Imprimir', App.PrintDesign, true);

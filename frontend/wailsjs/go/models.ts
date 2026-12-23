@@ -183,6 +183,7 @@ export namespace designer {
 	export class Problem {
 	    elementId: string;
 	    message: string;
+	    warning: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Problem(source);
@@ -192,12 +193,14 @@ export namespace designer {
 	        if ('string' === typeof source) source = JSON.parse(source);
 	        this.elementId = source["elementId"];
 	        this.message = source["message"];
+	        this.warning = source["warning"];
 	    }
 	}
 	export class Values {
 	    vars: Record<string, string>;
 	    seqStart: number;
 	    seqDigits: number;
+	    itemId: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Values(source);
@@ -208,6 +211,7 @@ export namespace designer {
 	        this.vars = source["vars"];
 	        this.seqStart = source["seqStart"];
 	        this.seqDigits = source["seqDigits"];
+	        this.itemId = source["itemId"];
 	    }
 	}
 
@@ -292,6 +296,7 @@ export namespace main {
 	    running: boolean;
 	    url: string;
 	    origins: string[];
+	    denied: string[];
 	    error: string;
 	
 	    static createFrom(source: any = {}) {
@@ -304,6 +309,7 @@ export namespace main {
 	        this.running = source["running"];
 	        this.url = source["url"];
 	        this.origins = source["origins"];
+	        this.denied = source["denied"];
 	        this.error = source["error"];
 	    }
 	}
@@ -351,6 +357,7 @@ export namespace main {
 	    count: number;
 	    splittable: boolean;
 	    existingName: string;
+	    warning: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new Candidate(source);
@@ -363,6 +370,7 @@ export namespace main {
 	        this.count = source["count"];
 	        this.splittable = source["splittable"];
 	        this.existingName = source["existingName"];
+	        this.warning = source["warning"];
 	    }
 	}
 	export class DesignPreview {
@@ -575,6 +583,20 @@ export namespace main {
 	        this.current = source["current"];
 	    }
 	}
+	export class Notice {
+	    ok: boolean;
+	    message: string;
+	
+	    static createFrom(source: any = {}) {
+	        return new Notice(source);
+	    }
+	
+	    constructor(source: any = {}) {
+	        if ('string' === typeof source) source = JSON.parse(source);
+	        this.ok = source["ok"];
+	        this.message = source["message"];
+	    }
+	}
 	export class PrintPlan {
 	    count: number;
 	    unit: string;
@@ -605,6 +627,7 @@ export namespace main {
 	    vars: Record<string, string>;
 	    seqStart: number;
 	    seqDigits: number;
+	    seqSet?: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new QueueItem(source);
@@ -617,6 +640,7 @@ export namespace main {
 	        this.vars = source["vars"];
 	        this.seqStart = source["seqStart"];
 	        this.seqDigits = source["seqDigits"];
+	        this.seqSet = source["seqSet"];
 	    }
 	}
 	export class QueueSummary {
@@ -675,6 +699,7 @@ export namespace main {
 	    ok: boolean;
 	    message: string;
 	    id?: string;
+	    partial: boolean;
 	
 	    static createFrom(source: any = {}) {
 	        return new Result(source);
@@ -685,6 +710,7 @@ export namespace main {
 	        this.ok = source["ok"];
 	        this.message = source["message"];
 	        this.id = source["id"];
+	        this.partial = source["partial"];
 	    }
 	}
 	export class SaveDesignResult {
@@ -756,6 +782,7 @@ export namespace main {
 	    running: boolean;
 	    port: number;
 	    hasPin: boolean;
+	    error: string;
 	    pin: string;
 	    urls: string[];
 	    qr: string;
@@ -770,6 +797,7 @@ export namespace main {
 	        this.running = source["running"];
 	        this.port = source["port"];
 	        this.hasPin = source["hasPin"];
+	        this.error = source["error"];
 	        this.pin = source["pin"];
 	        this.urls = source["urls"];
 	        this.qr = source["qr"];
@@ -780,6 +808,8 @@ export namespace main {
 	    headers: string[];
 	    preview: string[][];
 	    rows: number;
+	    hidden: number;
+	    lines: number[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SheetInfo(source);
@@ -791,6 +821,8 @@ export namespace main {
 	        this.headers = source["headers"];
 	        this.preview = source["preview"];
 	        this.rows = source["rows"];
+	        this.hidden = source["hidden"];
+	        this.lines = source["lines"];
 	    }
 	}
 	export class SheetJob {
@@ -800,6 +832,7 @@ export namespace main {
 	    seqStart: number;
 	    seqDigits: number;
 	    action: string;
+	    itemId: string;
 	
 	    static createFrom(source: any = {}) {
 	        return new SheetJob(source);
@@ -813,6 +846,7 @@ export namespace main {
 	        this.seqStart = source["seqStart"];
 	        this.seqDigits = source["seqDigits"];
 	        this.action = source["action"];
+	        this.itemId = source["itemId"];
 	    }
 	
 		convertValues(a: any, classs: any, asMap: boolean = false): any {
@@ -838,6 +872,8 @@ export namespace main {
 	    message: string;
 	    units: number;
 	    rows: number;
+	    nextSeq: number;
+	    warnings: string[];
 	
 	    static createFrom(source: any = {}) {
 	        return new SheetResult(source);
@@ -849,6 +885,8 @@ export namespace main {
 	        this.message = source["message"];
 	        this.units = source["units"];
 	        this.rows = source["rows"];
+	        this.nextSeq = source["nextSeq"];
+	        this.warnings = source["warnings"];
 	    }
 	}
 	export class UpdateInfo {
@@ -880,6 +918,7 @@ export namespace main {
 	    enabled: boolean;
 	    dir: string;
 	    running: boolean;
+	    waiting: boolean;
 	    log: watch.Event[];
 	
 	    static createFrom(source: any = {}) {
@@ -892,6 +931,7 @@ export namespace main {
 	        this.enabled = source["enabled"];
 	        this.dir = source["dir"];
 	        this.running = source["running"];
+	        this.waiting = source["waiting"];
 	        this.log = this.convertValues(source["log"], watch.Event);
 	    }
 	

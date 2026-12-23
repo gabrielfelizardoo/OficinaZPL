@@ -1,6 +1,7 @@
 package bridge
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -18,6 +19,9 @@ type fake struct {
 	printers []string
 	listed   int           // quantas vezes a lista de impressoras foi pedida
 	wait     time.Duration // quanto a pessoa demora para responder
+	cooling  map[string]bool
+	// recusa: a pessoa recusa o site (ele fica de castigo, como no app)
+	recusa bool
 }
 
 func (f *fake) Version() string        { return "9.9.9" }
@@ -35,14 +39,21 @@ func (f *fake) PrintLibrary(origin, code string, q int, printer string, vars map
 	return "ok", nil
 }
 func (f *fake) Allowed(o string) bool { return f.allowed[o] }
-func (f *fake) Approve(o string) bool {
+func (f *fake) Approve(ctx context.Context, o string) bool {
 	f.asked = append(f.asked, o)
 	time.Sleep(f.wait)
 	if f.approve {
 		f.allowed[o] = true
 	}
+	if !f.approve && f.recusa {
+		if f.cooling == nil {
+			f.cooling = map[string]bool{}
+		}
+		f.cooling[o] = true
+	}
 	return f.approve
 }
+func (f *fake) Cooling(o string) bool { return f.cooling[o] }
 
 func do(t *testing.T, h http.Handler, method, path, origin, host, body string) (*httptest.ResponseRecorder, map[string]any) {
 	t.Helper()

@@ -19,7 +19,7 @@ func TestWatchFolderGuardsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(msg, "4 etiqueta(s)") || !strings.Contains(msg, "^JU") || !strings.Contains(msg, "~JR") {
+	if !strings.Contains(msg, "4 etiquetas") || !strings.Contains(msg, "^JU") || !strings.Contains(msg, "~JR") {
 		t.Fatalf("mensagem errada: %q", msg)
 	}
 	jobs := waitJobs(p, 1)

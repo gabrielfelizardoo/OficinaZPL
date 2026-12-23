@@ -14,7 +14,15 @@ import (
 // NetPrefix identifica, no nome da fila, uma impressora de rede cadastrada no app.
 const NetPrefix = "rede:"
 
-// SendTCP envia os dados para host:porta.
+// sendBlock é o tamanho de cada pedaço enviado; antes de cada um o prazo é renovado.
+const sendBlock = 16 << 10
+
+// sendStall é quanto tempo a impressora pode ficar sem aceitar dados antes de o envio falhar.
+// É variável para o teste usar milissegundos.
+var sendStall = 60 * time.Second
+
+// SendTCP envia os dados para host:porta. Um trabalho longo não corta: o prazo é renovado a
+// cada bloco, então só falha se a impressora ficar sem aceitar nada por sendStall.
 func SendTCP(host string, port int, data []byte) error {
 	if port <= 0 {
 		port = 9100
@@ -25,9 +33,18 @@ func SendTCP(host string, port int, data []byte) error {
 		return fmt.Errorf("não consegui conectar em %s: verifique o IP, a porta e se a impressora está ligada na rede", addr)
 	}
 	defer conn.Close()
-	_ = conn.SetWriteDeadline(time.Now().Add(60 * time.Second))
-	if _, err := conn.Write(data); err != nil {
-		return fmt.Errorf("a conexão com %s caiu durante o envio", addr)
+	sent := 0
+	for sent < len(data) {
+		end := sent + sendBlock
+		if end > len(data) {
+			end = len(data)
+		}
+		_ = conn.SetWriteDeadline(time.Now().Add(sendStall))
+		n, err := conn.Write(data[sent:end])
+		sent += n
+		if err != nil {
+			return fmt.Errorf("a conexão com %s caiu durante o envio (foram %d%% dos dados); parte das etiquetas pode ter saído, confira antes de imprimir de novo", addr, sent*100/len(data))
+		}
 	}
 	return nil
 }

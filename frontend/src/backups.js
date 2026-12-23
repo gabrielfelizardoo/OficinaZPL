@@ -57,11 +57,11 @@ export function initBackups(h) {
       extra.innerHTML = `<span class="bk-dot off" aria-hidden="true"></span><span>${esc(t('Nenhuma pasta escolhida. Hoje as cópias ficam só neste computador.'))}</span>`;
     } else if (s.extraError) {
       extra.className = 'bk-extra err';
-      extra.innerHTML = `<span class="bk-dot" aria-hidden="true"></span><span><b class="bk-path" title="${esc(s.extraDir)}">${esc(s.extraDir)}</b>${esc(t('Não consegui copiar para lá:'))} ${esc(s.extraError)}. ${esc(t('Tento de novo na próxima cópia.'))}</span>`;
+      extra.innerHTML = `<span class="bk-dot" aria-hidden="true"></span><span><b class="bk-path" translate="no" title="${esc(s.extraDir)}">${esc(s.extraDir)}</b>${esc(t('Não consegui copiar para lá:'))} ${esc(s.extraError)}. ${esc(t('Tento de novo na próxima cópia.'))}</span>`;
     } else {
       extra.className = 'bk-extra ok';
       const last = s.extraOK && new Date(s.extraOK).getFullYear() > 2000 ? `${t('Última cópia lá')}: ${when(s.extraOK, t)}.` : t('A próxima cópia vai para lá também.');
-      extra.innerHTML = `<span class="bk-dot" aria-hidden="true"></span><span><b class="bk-path" title="${esc(s.extraDir)}">${esc(s.extraDir)}</b>${esc(last)}</span>`;
+      extra.innerHTML = `<span class="bk-dot" aria-hidden="true"></span><span><b class="bk-path" translate="no" title="${esc(s.extraDir)}">${esc(s.extraDir)}</b>${esc(last)}</span>`;
     }
     $('#cfg-bkp-extra-pick').textContent = s.extraDir ? t('Trocar pasta…') : t('Escolher pasta…');
     $('#cfg-bkp-extra-clear').classList.toggle('hidden', !s.extraDir);
@@ -99,7 +99,7 @@ export function initBackups(h) {
       return `<label class="bk-row" data-i="${i}">
         <input type="radio" name="bk-pick" value="${i}"${e === sel ? ' checked' : ''}>
         <span class="bk-when">${esc(when(e.when, t))}</span>
-        <span class="bk-why">${esc(t(REASONS[e.reason] || e.reason))}${tags.map((x) => ` <span class="badge">${esc(x)}</span>`).join('')}</span>
+        <span class="bk-why">${esc(t(REASONS[e.reason] || e.reason))}${tags.map((x) => ` <span class="badge" translate="no">${esc(x)}</span>`).join('')}</span>
         <span class="bk-n">${e.labels} ${e.labels === 1 ? t('etiqueta') : t('etiquetas')}</span>
         <span class="bk-size">${bytes(e.size)}</span>
       </label>`;

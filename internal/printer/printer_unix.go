@@ -6,6 +6,7 @@ package printer
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -27,7 +28,10 @@ func List() ([]string, error) {
 		out2, err2 := exec.Command("lpstat", "-a").Output()
 		if err2 != nil {
 			if err != nil {
-				return nil, fmt.Errorf("não consegui listar as impressoras (o CUPS está instalado?): %w", err)
+				if errors.Is(err, exec.ErrNotFound) {
+					return nil, falhaLP("", err, "")
+				}
+				return nil, &falha{frase: "não consegui listar as impressoras (o CUPS está instalado e funcionando?)", causa: err}
 			}
 			return nil, nil
 		}
@@ -55,11 +59,7 @@ func SendRaw(queue, title string, data []byte) error {
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("%s", msg)
+		return falhaLP(queue, err, stderr.String())
 	}
 	return nil
 }
@@ -123,11 +123,7 @@ func (j *cupsJob) Close() error {
 	cmd := exec.Command("lp", args...)
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("%s", msg)
+		return falhaLP(j.queue, err, stderr.String())
 	}
 	return nil
 }
@@ -152,11 +148,7 @@ func PrintPDF(queue, title string, data []byte) error {
 	cmd := exec.Command("lp", "-d", queue, "-t", title, "-o", "fit-to-page", f.Name())
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		msg := strings.TrimSpace(stderr.String())
-		if msg == "" {
-			msg = err.Error()
-		}
-		return fmt.Errorf("%s", msg)
+		return falhaLP(queue, err, stderr.String())
 	}
 	return nil
 }

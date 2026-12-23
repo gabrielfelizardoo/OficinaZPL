@@ -29,7 +29,7 @@ Arquivos `.zpl`, `.txt`, `.prn` e `.zip`. Outros arquivos na pasta são ignorado
 
 Os arquivos saem com **tudo o que está escolhido no painel da direita**: rolo, ajuste de posição, velocidade, densidade e [separador entre produtos](Separador-entre-produtos).
 
-O app espera o arquivo terminar de ser gravado antes de imprimir. Arquivos grandes, que demoram para chegar, não saem pela metade.
+O app espera o arquivo terminar de ser gravado antes de imprimir. Um arquivo que chega de uma vez sai depois de 3 s parado. Se ele vai crescendo na pasta (arquivo grande, que demora para chegar), o app só imprime depois de 15 s sem mudar, para não sair pela metade. Um arquivo que parece incompleto (um `.zpl` sem `^XZ` no fim, ou um `.zip` que não abre) espera até 60 s sem mudar; passado esse tempo, o `.zpl` vai para `com-erro` sem imprimir. Se o arquivo cresce enquanto está saindo, ele também vai para `com-erro`, com o aviso para conferir antes de imprimir de novo. Depois de impresso, o arquivo continua vigiado por 60 s: se o programa que gravou ainda escrever nele (comum em Mac e Linux), aparece um aviso "o arquivo X continuou sendo gravado depois de impresso: as etiquetas do fim podem não ter saído; confira". O app não imprime de novo sozinho.
 
 ## Para onde vão os arquivos depois
 
@@ -45,6 +45,8 @@ Nada é apagado. Limpe as subpastas de vez em quando, se quiser.
 
 **Para imprimir de novo** um arquivo de `impressos` ou `com-erro`, copie ou mova o arquivo de volta para a pasta monitorada. Também dá para reimprimir pelo [Histórico](Histórico-e-reimpressão).
 
+Um `.zip` sai como **um trabalho só**: uma linha no Histórico, com o nome do `.zip`, e as etiquetas de todos os arquivos dele na ordem. Se um arquivo dentro do `.zip` não puder ser lido, **nada** é impresso e o `.zip` vai para `com-erro` dizendo qual arquivo tem problema. Se a impressora falhar no meio do envio, parte das etiquetas pode ter saído: confira antes de pôr o arquivo de volta na pasta.
+
 ## PDFs dentro de um .zip
 
 Alguns sistemas mandam um `.zip` com as etiquetas e, junto, PDFs como a lista de separação ou a DANFE. Em **PDFs dentro de um .zip**, escolha:
@@ -58,7 +60,7 @@ Se as etiquetas saem e o PDF falha, o arquivo vai para `com-erro` com o aviso "e
 
 ## Acompanhar
 
-Embaixo das opções, o registro mostra as últimas impressões da pasta, com a hora, o nome do arquivo e o resultado, por exemplo "12 etiqueta(s) enviada(s) para Elgin_L42DT". Linhas em vermelho deram erro.
+Embaixo das opções, o registro mostra as últimas impressões da pasta, com a hora, o nome do arquivo e o resultado, por exemplo "12 etiquetas enviadas para Elgin_L42DT". Linhas em vermelho deram erro.
 
 ## Bom saber
 

@@ -16,8 +16,9 @@ Ficam guardadas:
 | Cópia do dia | as dos últimos 30 dias |
 | Depois de uma mudança | as últimas 10 |
 | Antes de importar, restaurar ou apagar uma pasta | as últimas 10 |
+| Feitas à mão (**Fazer cópia agora**) | as últimas 20 |
 
-As mais antigas saem sozinhas. Se as cópias passarem de 500 MB, o app apaga as mais antigas e avisa.
+As mais antigas saem sozinhas. Se as cópias passarem de 500 MB, o app apaga primeiro as automáticas (das mais antigas), depois as de antes de uma ação e só por último as feitas à mão. A mais nova nunca é apagada, e o app avisa.
 
 Em **Configurações → Cópia de segurança**, a linha de status mostra quantas cópias existem, quando foi a última e quanto espaço ocupam.
 

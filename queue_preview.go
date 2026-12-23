@@ -15,7 +15,7 @@ import (
 // contorno de cada etiqueta do rolo. A calibração da impressora não entra: ela só
 // compensa o desvio da impressora para que o papel fique igual a esta prévia.
 func (a *App) QueuePreview(queue []QueueItem, width int) (string, error) {
-	rows, adj, _, err := a.composeQueue(queue)
+	rows, adj, _, err := a.composeQueue(queue, true)
 	if err != nil {
 		return "", err
 	}

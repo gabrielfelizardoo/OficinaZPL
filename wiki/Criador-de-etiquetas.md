@@ -37,7 +37,7 @@ Na coluna da esquerda, em **Adicionar**, clique no que quer pôr na etiqueta. O 
 |---|---|
 | **EAN-13** | Código de produto (GTIN), o mais comum no varejo. |
 | **UPC-A** | Produto importado dos Estados Unidos. |
-| **EAN-8** | Produto pequeno. Não tem prévia na tela, mas sai normal na impressora. |
+| **EAN-8** | Produto pequeno. Aparece na prévia e sai normal na impressora. |
 | **Code 128** | SKU, lote, códigos internos e logística. Aceita letras e números. |
 | **Code 39** | Indústria. Só letras sem acento, números e `- . $ / + %`. |
 | **ITF / 2 de 5** | Caixas de embarque (ITF-14). Só números. |
@@ -82,6 +82,12 @@ Se algo não vai sair certo, um aviso aparece embaixo do desenho. Por exemplo:
 - "o QR code está vazio".
 
 O aviso diz qual elemento tem o problema. Corrija antes de imprimir.
+
+Alguns avisos só avisam, e a etiqueta sai mesmo assim. Por exemplo:
+
+- "tem 12 números: parece um EAN-13 que perdeu o zero da frente": o código tem 12 números e forma um UPC-A válido;
+- "{{descrição}} não é uma variável": use só letras sem acento, números e `_` (o aviso sugere o nome certo);
+- "Código de barras 1 passa 12 mm da borda direita: vai sair cortado": o elemento sai cortado na borda. Mova-o para dentro da etiqueta se quiser o desenho inteiro.
 
 ## Imprimir e salvar
 

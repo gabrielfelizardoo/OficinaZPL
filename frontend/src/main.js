@@ -2,6 +2,7 @@ import './style.css';
 import * as App from '../wailsjs/go/main/App';
 import { OnFileDrop, EventsOn } from '../wailsjs/runtime/runtime';
 import { initDesigner } from './designer.js';
+import { criarGravacao } from './gravacao.js';
 import { initStation } from './station.js';
 import { initConfig } from './config.js';
 import { initSizes, calibText, sizeLabel } from './sizes.js';
@@ -30,11 +31,16 @@ function toast(msg, kind = '') {
   t.textContent = msg;
   t.className = 'toast ' + kind;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : 4500);
+  toastTimer = setTimeout(() => t.classList.add('hidden'), kind === 'error' ? 8000 : kind === 'warn' ? 6000 : 4500);
 }
+// partial: deu certo só em parte (alguns arquivos ou impressões não entraram). Aviso, nem verde nem erro.
 function showResult(r) {
-  if (r && r.message) toast(r.message, r.ok ? 'ok' : 'error');
+  if (r && r.message) toast(r.message, r.partial ? 'warn' : r.ok ? 'ok' : 'error');
 }
+// Número sem "(s)": "1 etiqueta", "3 etiquetas".
+const plural = (n, one, many) => `${Number(n).toLocaleString('pt-BR')} ${n === 1 ? one : many}`;
+// Acentos e maiúsculas não contam na busca.
+const norm = (s) => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
 
 // onDismiss roda quando o modal fecha sem resposta (Esc, clique fora, outro modal por cima),
 // para quem está esperando o diálogo não ficar esperando para sempre.
@@ -103,7 +109,6 @@ function confirmDialog(title, text, okLabel = 'Confirmar', danger = false, bodyH
 // ---------- conferência antes de imprimir ----------
 // Acima disso, ou com rolos misturados, ou repetindo a mesma impressão, o app pergunta antes.
 const BIG_JOB = 50;
-const plural = (n, one, many) => `${Number(n).toLocaleString('pt-BR')} ${n === 1 ? one : many}`;
 const unitWord = (plan, n = plan.count) => (plan.unit === 'linha' ? plural(n, 'linha', 'linhas') : plural(n, 'etiqueta', 'etiquetas'));
 const hhmm = () => new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
 const printerName = () => $('#printer').value || '';
@@ -119,7 +124,16 @@ function targetText(plan) {
   if (plan.roll) parts.push('rolo ' + plan.roll);
   return parts.join(' · ');
 }
+// Impressora salva que não existe mais: não imprime por ela por engano; a pessoa escolhe outra.
+let missingPrinter = '';
 function paintPrintButton(btn, target, plan) {
+  if (missingPrinter) {
+    btn.textContent = 'Imprimir';
+    btn.disabled = true;
+    target.textContent = t('Escolha outra impressora');
+    target.title = target.textContent;
+    return;
+  }
   btn.textContent = printLabel(plan);
   btn.disabled = !plan || !plan.count;
   target.textContent = targetText(plan);
@@ -189,18 +203,42 @@ $('.tabs').addEventListener('keydown', (e) => {
   switchTab(t.dataset.tab);
 });
 
+// Painel de ajustes recolhível: dá espaço à biblioteca em janela pequena. Aberto por padrão.
+const SIDE_KEY = 'oficina.ajustes.recolhido';
+function setSideOpen(open) {
+  document.body.classList.toggle('side-closed', !open);
+  const b = $('#side-toggle');
+  b.setAttribute('aria-expanded', String(open));
+  b.textContent = open ? t('Recolher ajustes') : t('Ajustes');
+  if (open) b.removeAttribute('title'); else b.title = t('Mostrar os ajustes de impressão');
+  localStorage.setItem(SIDE_KEY, open ? '0' : '1');
+}
+$('#side-toggle').onclick = () => setSideOpen($('#side-toggle').getAttribute('aria-expanded') !== 'true');
+setSideOpen(localStorage.getItem(SIDE_KEY) !== '1');
+
 // ---------- impressoras e preferências ----------
 async function loadPrinters() {
   const list = await App.Printers();
   settings = await App.GetSettings();
   const sel = $('#printer');
-  sel.innerHTML = list.length
-    ? list.map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join('')
+  const saved = settings.printer || '';
+  missingPrinter = saved && !list.includes(saved) ? saved : '';
+  // a salva aparece marcada, com aviso, até a pessoa escolher outra
+  const missing = missingPrinter
+    ? `<option value="${esc(missingPrinter)}" translate="no" data-missing="1">${esc(missingPrinter)} ${esc(t('(não encontrada)'))}</option>`
+    : '';
+  sel.innerHTML = list.length || missing
+    ? missing + list.map((p) => `<option value="${esc(p)}" translate="no">${esc(p)}</option>`).join('')
     : '<option value="">Nenhuma impressora encontrada</option>';
-  sel.value = settings.printer || '';
+  sel.value = saved;
 }
 $('#refresh-printers').onclick = loadPrinters;
-$('#printer').onchange = () => { settings.printer = $('#printer').value; save(); refreshPlans(); };
+$('#printer').onchange = () => {
+  settings.printer = $('#printer').value;
+  missingPrinter = '';
+  $('#printer').querySelector('[data-missing]')?.remove();
+  save(); refreshPlans();
+};
 // Tema: "" segue o sistema; "claro" ou "escuro" fixa.
 function applyTheme(v) {
   if (v) document.documentElement.dataset.theme = v;
@@ -228,7 +266,7 @@ function fillSettings() {
 function fillPresets() {
   const sizes = settings.sizes || [];
   $('#preset').innerHTML = `<option value="auto">${esc(t('Usar o do arquivo (automático)'))}</option>` +
-    sizes.map((l) => `<option value="${esc(l.id)}">${esc(l.name)} – ${esc(sizeLabel(l))}</option>`).join('');
+    sizes.map((l) => `<option value="${esc(l.id)}" translate="no">${esc(l.name)} – ${esc(sizeLabel(l))}</option>`).join('');
   if (!sizes.some((l) => l.id === settings.preset)) settings.preset = 'auto';
   $('#preset').value = settings.preset;
 }
@@ -248,12 +286,18 @@ function refreshSettingsUI() {
     : 'O tamanho vai junto com cada etiqueta (o do arquivo, se existir, continua valendo).';
 }
 
+// As preferências são gravadas na hora, em ordem (gravacao.js). Quem imprime, exporta ou
+// confere espera settingsSaved() antes, para não usar o ajuste antigo.
+const gravacao = criarGravacao((copia) => App.SaveSettings(copia), (msg) => toast(msg, 'error'));
+const settingsSaved = () => gravacao.esperar();
 let saveTimer;
 function save(redraw = false) {
   refreshSettingsUI();
+  gravacao.salvar(settings);
+  // só o redesenho espera os 200 ms
   clearTimeout(saveTimer);
   saveTimer = setTimeout(async () => {
-    await App.SaveSettings(settings);
+    await settingsSaved();
     if (redraw) {
       await reloadFiles();
       updateQueue();
@@ -292,9 +336,9 @@ $('#pdf-mode').onchange = () => { settings.pdf.mode = $('#pdf-mode').value; save
   };
 });
 
-$('#tool-test').onclick = async () => showResult(await App.PrintTest());
-$('#tool-feed').onclick = async () => showResult(await App.FeedLabel());
-$('#tool-cal').onclick = async () => showResult(await App.Calibrate());
+$('#tool-test').onclick = async () => { await settingsSaved(); showResult(await App.PrintTest()); };
+$('#tool-feed').onclick = async () => { await settingsSaved(); showResult(await App.FeedLabel()); };
+$('#tool-cal').onclick = async () => { await settingsSaved(); showResult(await App.Calibrate()); };
 
 // ---------- abrir arquivos ----------
 async function afterAdd(res) {
@@ -378,6 +422,7 @@ function showBridgeRequest(origin) {
   requestAnimationFrame(() => box.querySelector('[data-a=no]').focus());
 }
 EventsOn('ponte-pedido', (origin) => {
+  config?.renderBridge?.(); // a lista de recusados pode ter mudado
   bridgeHead = String(origin || '');
   if (bridgeShown === bridgeHead) return; // a mesma pergunta já está na tela (ou nenhuma)
   if (bridgeShown) { // a pergunta da tela acabou (respondida ou sem resposta a tempo)
@@ -435,32 +480,32 @@ function renderFiles() {
   let n = 0;
   $('#files').innerHTML = files.map((f) => {
     const stats = f.columns > 1
-      ? `${f.units} etiquetas em ${f.rows} linhas · ${f.unique} diferente(s) · ${f.columns} colunas`
-      : `${f.rows} etiqueta(s) · ${f.unique} diferente(s)`;
+      ? `${plural(f.units, 'etiqueta', 'etiquetas')} em ${plural(f.rows, 'linha', 'linhas')} · ${plural(f.unique, 'diferente', 'diferentes')} · ${plural(f.columns, 'coluna', 'colunas')}`
+      : `${plural(f.rows, 'etiqueta', 'etiquetas')} · ${plural(f.unique, 'diferente', 'diferentes')}`;
     const seps = f.labels.filter((l) => l.isSeparator).length;
     const cards = f.labels.map((l) => {
       n++;
       const sel = selected.get(f.id)?.has(l.index);
       const title = l.isSeparator ? 'Separador' : (l.sku ? 'SKU ' + l.sku : l.title);
-      return `<div class="card${sel ? ' selected' : ''}" data-file="${esc(f.id)}" data-index="${esc(l.index)}" data-n="${esc(n)}" title="${esc(l.title)}"
+      return `<div class="card${sel ? ' selected' : ''}" translate="no" data-file="${esc(f.id)}" data-index="${esc(l.index)}" data-n="${esc(n)}" title="${esc(l.title)}"
         role="checkbox" tabindex="0" aria-checked="${sel ? 'true' : 'false'}" aria-label="Etiqueta ${n}: ${esc(title)}">
         <div class="check" aria-hidden="true">${sel ? '✓' : ''}</div>
-        <div class="thumb" data-file="${esc(f.id)}" data-index="${esc(l.index)}"><span class="loading">carregando…</span></div>
-        <div class="meta"><span class="num">${n}</span><span class="title">${esc(title)}</span></div>
+        <div class="thumb" data-file="${esc(f.id)}" data-index="${esc(l.index)}"><span class="loading" translate="yes">carregando…</span></div>
+        <div class="meta"><span class="num">${n}</span><span class="title" translate="no">${esc(title)}</span></div>
         <div class="stripe" style="background:${groupColor(l.group)}"></div>
       </div>`;
     }).join('');
     return `<section class="file" data-file="${esc(f.id)}">
       <div class="file-head">
-        <span class="file-name" title="${esc(f.name)}">${esc(f.name)}</span>
+        <span class="file-name" translate="no" title="${esc(f.name)}">${esc(f.name)}</span>
         <span class="file-stats">${stats}</span>
-        ${seps ? `<span class="badge">${seps} separador(es)</span>` : ''}
+        ${seps ? `<span class="badge">${plural(seps, 'separador', 'separadores')}</span>` : ''}
         ${!f.hasSize && settings.preset === 'auto' ? '<span class="badge warn" title="Escolha o tamanho do rolo no painel ao lado">sem tamanho no arquivo</span>' : ''}
         <span class="grow"></span>
         <button data-act="save" data-file="${esc(f.id)}">Salvar na biblioteca…</button>
         <button data-act="remove" data-file="${esc(f.id)}" class="ghost" title="Fechar este arquivo" aria-label="Fechar ${esc(f.name)}">${icon('fechar')}</button>
       </div>
-      <div class="grid">${cards || '<div class="empty">Sem etiquetas</div>'}</div>
+      <div class="grid">${cards || `<div class="empty">Sem etiquetas</div>`}</div>
     </section>`;
   }).join('');
   document.querySelectorAll('.card .thumb').forEach((el) => observer.observe(el));
@@ -501,7 +546,7 @@ $('#files').addEventListener('dblclick', async (e) => {
   if (!card) return;
   const f = files.find((x) => x.id === card.dataset.file);
   const l = f.labels[parseInt(card.dataset.index)];
-  const box = openModal(`<div class="modal-head"><h2>Etiqueta ${card.dataset.n}</h2><p>${esc(f.name)}${l.sku ? ' · SKU ' + esc(l.sku) : ''}</p></div>
+  const box = openModal(`<div class="modal-head"><h2>Etiqueta ${card.dataset.n}</h2><p translate="no">${esc(f.name)}${l.sku ? ' · SKU ' + esc(l.sku) : ''}</p></div>
     <div class="modal-body"><div class="muted">desenhando…</div></div>
     <div class="modal-foot"><button data-a="close">Fechar</button></div>`, 'preview');
   box.querySelector('[data-a=close]').onclick = closeModal;
@@ -541,6 +586,7 @@ function updateSummary() {
       paintPrintButton($('#act-print'), $('#act-target'), null);
       return;
     }
+    await settingsSaved();
     const [s, plan] = await Promise.all([App.Summary(sel), App.PlanPrint(sel, copies())]);
     $('#sel-summary').textContent = `${count} ${count === 1 ? 'selecionada' : 'selecionadas'}` +
       (s.separators ? ` · ${plural(s.separators, 'separador', 'separadores')} entre produtos` : '');
@@ -553,16 +599,29 @@ $('#sel-all').onclick = () => { files.forEach((f) => selected.set(f.id, new Set(
 $('#sel-none').onclick = () => { files.forEach((f) => selected.set(f.id, new Set())); syncCards(); };
 $('#sel-range-apply').onclick = applyRange;
 $('#sel-range').addEventListener('keydown', (e) => { if (e.key === 'Enter') applyRange(); });
+// Números e intervalos: "1-5", "1 a 5", "3-1", "8", com vírgula, ponto e vírgula ou espaço.
+// O limite é o total de etiquetas: um intervalo enorme não trava a tela.
+function parseRange(txt, total) {
+  const want = new Set(), bad = [];
+  let passou = false;
+  const joined = txt.trim().replace(/\s+a\s+/gi, '-').replace(/\s*[–—-]\s*/g, '-');
+  for (const part of joined.split(/[,;\s]+/).filter(Boolean)) {
+    const m = part.match(/^(\d+)(?:-(\d+))?$/);
+    if (!m) { bad.push(part); continue; }
+    const a = parseInt(m[1]), b = m[2] !== undefined ? parseInt(m[2]) : a;
+    if (Math.max(a, b) > total) passou = true;
+    const hi = Math.min(Math.max(a, b), total);
+    for (let i = Math.max(1, Math.min(a, b)); i <= hi; i++) want.add(i);
+  }
+  return { want, bad, passou };
+}
 function applyRange() {
   const txt = $('#sel-range').value.trim();
   if (!txt) return;
-  const want = new Set();
-  for (const part of txt.split(/[,;\s]+/).filter(Boolean)) {
-    const m = part.match(/^(\d+)(?:-(\d+))?$/);
-    if (!m) { toast(`Não entendi "${part}". Use algo como 1-5, 8`, 'error'); return; }
-    const a = parseInt(m[1]), b = m[2] ? parseInt(m[2]) : a;
-    for (let i = Math.min(a, b); i <= Math.max(a, b); i++) want.add(i);
-  }
+  const total = files.reduce((k, f) => k + f.labels.length, 0);
+  const { want, bad, passou } = parseRange(txt, total);
+  if (bad.length) { toast(`Não entendi "${bad[0]}". Use algo como 1-5, 8`, 'error'); return; }
+  if (passou) toast('Passou do total de etiquetas; o que sobrou foi ignorado.', 'warn');
   let n = 0;
   files.forEach((f) => {
     const set = new Set();
@@ -580,6 +639,7 @@ async function busy(btn, fn) {
 $('#act-print').onclick = async (e) => {
   const btn = e.currentTarget;
   const sel = selection(), n = copies();
+  await settingsSaved();
   const plan = await App.PlanPrint(sel, n);
   if (plan.error) { toast(plan.error, 'error'); return; }
   const sig = filePrintSig(sel, n);
@@ -587,13 +647,15 @@ $('#act-print').onclick = async (e) => {
   if (!(await confirmPrint(plan, again))) return;
   btn.disabled = true;
   try {
+    await settingsSaved();
     const r = await App.Print(sel, n);
     showResult(r);
-    if (r.ok) lastFilePrint = { sig, at: hhmm() };
+    // saiu só uma parte: conta como feita, para o app perguntar antes de imprimir tudo de novo
+    if (r.ok || r.partial) lastFilePrint = { sig, at: hhmm() };
   } finally { updateSummary(); }
 };
-$('#act-pdf').onclick = (e) => busy(e.target, () => App.ExportPDF(selection()));
-$('#act-zpl').onclick = (e) => busy(e.target, () => App.ExportZPL(selection(), copies()));
+$('#act-pdf').onclick = (e) => busy(e.target, async () => { await settingsSaved(); return App.ExportPDF(selection()); });
+$('#act-zpl').onclick = (e) => busy(e.target, async () => { await settingsSaved(); return App.ExportZPL(selection(), copies()); });
 
 // ---------- salvar na biblioteca ----------
 async function openSaveDialog(fileId) {
@@ -608,7 +670,7 @@ async function openSaveDialog(fileId) {
   const fresh = cands.filter((c) => !c.existingName).length;
   const box = openModal(`
     <div class="modal-head"><h2>Salvar na biblioteca</h2>
-      <p>${cands.length} etiqueta(s) diferente(s) ${useSel ? 'nas linhas selecionadas' : 'neste arquivo'}${f.columns > 1 ? ' (colunas já separadas)' : ''}. Marque as que quer salvar.</p></div>
+      <p>${plural(cands.length, 'etiqueta diferente', 'etiquetas diferentes')} ${useSel ? 'nas linhas selecionadas' : 'neste arquivo'}${f.columns > 1 ? ' (colunas já separadas)' : ''}. Marque as que quer salvar.</p></div>
     <div class="modal-body">
       <div class="field-row"><span class="muted small">Tags para todas:</span><input id="all-tags" placeholder="ex.: produto, moto"/></div>
       ${cands.map((c) => `
@@ -620,12 +682,13 @@ async function openSaveDialog(fileId) {
             <input class="name" value="${esc(c.name)}" placeholder="Nome da etiqueta" ${c.existingName ? 'disabled' : ''}>
             <input class="tags" placeholder="Tags (separe por vírgula)" ${c.existingName ? 'disabled' : ''}>
             <div class="info">Aparece ${c.count}x${c.splittable ? '' : ' · não deu para separar as colunas; a linha inteira será salva'}</div>
+            ${c.warning ? `<div class="dup">⚠ ${esc(c.warning)}</div>` : ''}
             <div class="result small"></div>
           </div>
         </div>`).join('')}
     </div>
     <div class="modal-foot">
-      <span class="muted small grow">${fresh} nova(s) · ${cands.length - fresh} já salva(s)</span>
+      <span class="muted small grow">${plural(fresh, 'nova', 'novas')} · ${plural(cands.length - fresh, 'já salva', 'já salvas')}</span>
       <button data-a="cancel">Cancelar</button>
       <button data-a="save" class="primary" ${fresh ? '' : 'disabled'}>Salvar marcadas</button>
     </div>`);
@@ -659,7 +722,7 @@ async function openSaveDialog(fileId) {
       }
     });
     e.target.disabled = false;
-    toast(`${okN} etiqueta(s) salva(s) na biblioteca.`, okN ? 'ok' : 'error');
+    toast(`${plural(okN, 'etiqueta salva', 'etiquetas salvas')} na biblioteca.`, okN ? 'ok' : 'error');
     if (okN === reqs.length) setTimeout(closeModal, 900);
   };
 }
@@ -675,7 +738,7 @@ async function loadLibrary() {
   if (libTag && !tags.includes(libTag)) libTag = '';
   $('#lib-tags').innerHTML = tags.length
     ? [`<button class="chip${libTag ? '' : ' active'}" data-tag="">Todas</button>`,
-       ...tags.map((t) => `<button class="chip${t === libTag ? ' active' : ''}" data-tag="${esc(t)}">${esc(t)}</button>`)].join('')
+       ...tags.map((t) => `<button class="chip${t === libTag ? ' active' : ''}" translate="no" data-tag="${esc(t)}">${esc(t)}</button>`)].join('')
     : '';
   queue = queue.filter((q) => libItems.find((i) => i.id === q.id));
   renderLibrary(true);
@@ -692,15 +755,15 @@ let libMore = null;
 
 const libCard = (it) => `
     <div class="card lib-card" data-id="${esc(it.id)}">
-      <div class="thumb" data-lib="${esc(it.id)}"><span class="loading">carregando…</span></div>
+      <div class="thumb" data-lib="${esc(it.id)}"><span class="loading" translate="yes">carregando…</span></div>
       <div class="name-row">
-        <div class="name">${esc(it.name)}</div>
+        <div class="name" translate="no">${esc(it.name)}</div>
         <div class="card-tools">
           <button data-a="edit" class="ghost" title="Editar nome, tags e textos" aria-label="Editar ${esc(it.name)}">${icon('editar')}</button>
           <button data-a="del" class="ghost danger" title="Excluir da biblioteca" aria-label="Excluir ${esc(it.name)}">${icon('excluir')}</button>
         </div>
       </div>
-      <div class="tags">${it.folder && it.folder !== folders.current() ? `<span class="badge folder" title="${esc(it.folder.replaceAll('/', ' › '))}">${icon('pasta')}${esc(it.folder.slice(it.folder.lastIndexOf('/') + 1))}</span>` : ''}${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
+      <div class="tags">${it.folder && it.folder !== folders.current() ? `<span class="badge folder" translate="no" title="${esc(it.folder.replaceAll('/', ' › '))}">${icon('pasta')}${esc(it.folder.slice(it.folder.lastIndexOf('/') + 1))}</span>` : ''}${hasVars(it) ? '<span class="badge var" title="Tem variáveis: valores pedidos ao imprimir">variáveis</span>' : ''}${it.hasDesign ? '<span class="badge">criador</span>' : ''}${it.tags.map((t) => `<span class="badge">${esc(t)}</span>`).join('')}
         ${it.widthMM && it.heightMM ? `<span class="badge">${mm(it.widthMM)} x ${mm(it.heightMM)} mm</span>` : ''}</div>
       <div class="actions">
         <input type="number" min="1" value="1" class="qty" title="Quantidade" aria-label="Quantidade de ${esc(it.name)}">
@@ -710,7 +773,7 @@ const libCard = (it) => `
 
 // keep = manter quantas já estavam à mostra (depois de editar ou excluir, a grade não encolhe).
 function renderLibrary(keep = false) {
-  const q = $('#lib-search').value.trim().toLowerCase();
+  const q = norm($('#lib-search').value.trim());
   const before = libShown;
   libThumbs?.disconnect();
   libMore?.disconnect();
@@ -722,7 +785,7 @@ function renderLibrary(keep = false) {
   libList = libItems.filter((it) =>
     folders.matches(it) &&
     (!libTag || it.tags.includes(libTag)) &&
-    (!q || it.name.toLowerCase().includes(q) || it.tags.some((t) => t.includes(q))));
+    (!q || norm(it.name).includes(q) || it.tags.some((t) => norm(t).includes(q)) || norm(it.folder || '').includes(q)));
   if (!libList.length) {
     $('#lib-grid').innerHTML = folders.current() !== '*' && !q && !libTag
       ? '<div class="empty">Esta pasta está vazia.<br>Arraste etiquetas até ela, ou escolha a pasta na janela de editar (lápis).</div>'
@@ -924,21 +987,13 @@ async function openEditor(it) {
   box.querySelector('[data-a=new]').onclick = () => save(true);
 }
 
-// Para contar linhas antes de saber os valores reais, usa valores de exemplo.
-function sampleVars(q) {
-  const it = libItems.find((i) => i.id === q.id);
-  const out = { ...(q.vars || {}) };
-  if (it && it.hasDesign) it.vars.custom.forEach((v) => { if (!out[v]) out[v] = v.toUpperCase(); });
-  return out;
-}
-
 let queueTimer;
 let queueDone = null; // { sig, at }: a fila exatamente como estava quando saiu
 const queueSig = () => JSON.stringify([queueArg(), printerName()]);
 function updateQueue() {
   $('#queue-list').innerHTML = queue.length
     ? queue.map((q, i) => `<div class="queue-item" data-i="${i}">
-        <span class="name" title="${esc(q.name)}">${esc(q.name)}</span>
+        <span class="name" translate="no" title="${esc(q.name)}">${esc(q.name)}</span>
         <input type="number" min="1" value="${q.quantity}">
         <button class="ghost" data-a="rm" title="Tirar da fila" aria-label="Tirar ${esc(q.name)} da fila">${icon('fechar')}</button></div>`).join('')
     : '<div class="muted small">Escolha etiquetas ao lado, a quantidade e clique em “Adicionar”.</div>';
@@ -955,14 +1010,16 @@ function updateQueue() {
       paintPrintButton($('#queue-print'), $('#queue-target'), null);
       return;
     }
-    const sample = queueArg().map((q) => ({ ...q, vars: sampleVars(q) }));
-    App.QueuePreview(sample, 520)
+    // a fila vai como está: o Go inventa exemplos só para contar e desenhar; os valores são pedidos ao imprimir
+    const fila = queueArg();
+    await settingsSaved();
+    App.QueuePreview(fila, 520)
       .then((src) => {
         $('#queue-preview .queue-preview-img').innerHTML = `<img src="${src}" alt="Prévia da primeira linha do rolo, com o ajuste de posição">`;
         $('#queue-preview').classList.remove('hidden');
       })
       .catch(() => $('#queue-preview').classList.add('hidden'));
-    const s = await App.QueueSummary(sample);
+    const s = await App.QueueSummary(fila);
     let line = '';
     if (s.error) line = '⚠ ' + s.error;
     else if (s.rows < s.units) line = `${plural(s.units, 'etiqueta', 'etiquetas')} em ${plural(s.rows, 'linha', 'linhas')} do rolo`;
@@ -996,11 +1053,11 @@ function askQueueValues(okLabel) {
     const box = openModal(`
       <div class="modal-head"><h2>Valores das variáveis</h2><p>Algumas etiquetas da fila mudam a cada impressão.</p></div>
       <div class="modal-body form">
-        ${need.map(({ q, it }) => `<fieldset class="qv" data-id="${esc(it.id)}"><legend>${esc(it.name)} · ${q.quantity} un.</legend>
-          ${it.vars.custom.map((v) => `<label>{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
+        ${need.map(({ q, it }) => `<fieldset class="qv" data-id="${esc(it.id)}"><legend translate="no">${esc(it.name)} · ${q.quantity} un.</legend>
+          ${it.vars.custom.map((v) => `<label translate="no">{{${esc(v)}}}<input data-var="${esc(v)}"></label>`).join('')}
           ${it.vars.usesSeq ? `<div class="row2"><label>Número inicial<input type="number" min="0" data-k="seqStart" value="${(it.lastSeq || 0) + 1}"></label>
             <label>Dígitos<input type="number" min="0" max="12" data-k="seqDigits" value="3"></label></div>
-            ${it.lastSeq ? `<p class="hint">Última impressa: ${it.lastSeq}</p>` : ''}` : ''}
+            ${it.lastSeq ? `<p class="hint">Última impressa: ${it.lastSeq} <button type="button" class="linkish" data-reset="${esc(it.id)}">Recomeçar do 1</button></p>` : ''}` : ''}
         </fieldset>`).join('')}
       </div>
       <div class="modal-foot"><button data-a="c">Cancelar</button><button data-a="ok" class="primary">${esc(okLabel)}</button></div>`, 'small', () => resolve(false));
@@ -1009,6 +1066,19 @@ function askQueueValues(okLabel) {
       fs.querySelectorAll('[data-var]').forEach((i) => { i.value = (q.vars || {})[i.dataset.var] || ''; });
     });
     box.querySelector('[data-a=c]').onclick = () => { resolve(false); closeModal(); };
+    box.querySelectorAll('[data-reset]').forEach((b) => {
+      b.onclick = async () => {
+        const id = b.dataset.reset;
+        const r = await App.ResetSeq(id);
+        showResult(r);
+        if (!r.ok) return;
+        const it = libItems.find((i) => i.id === id);
+        if (it) it.lastSeq = 0;
+        const fs = b.closest('fieldset');
+        fs.querySelector('[data-k=seqStart]').value = 1;
+        b.parentElement.remove();
+      };
+    });
     box.querySelector('[data-a=ok]').onclick = () => {
       let missing = [];
       need.forEach(({ q, it }) => {
@@ -1031,6 +1101,7 @@ $('#queue-clear').onclick = () => { queue = []; queueDone = null; updateQueue();
 $('#queue-print').onclick = async (e) => {
   const btn = e.currentTarget;
   if (!(await askQueueValues('Imprimir'))) return;
+  await settingsSaved();
   const { plan } = await App.QueueSummary(queueArg());
   if (plan.error) { toast(plan.error, 'error'); return; }
   const sig = queueSig();
@@ -1038,14 +1109,15 @@ $('#queue-print').onclick = async (e) => {
   if (!(await confirmPrint(plan, again))) return;
   btn.disabled = true;
   try {
+    await settingsSaved();
     const r = await App.PrintQueue(queueArg());
     showResult(r);
-    if (r.ok) queueDone = { sig, at: hhmm() };
+    if (r.ok || r.partial) queueDone = { sig, at: hhmm() };
   } finally { updateQueue(); }
   loadLibrary();
 };
-$('#queue-pdf').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Gerar PDF')) busy(btn, () => App.QueuePDF(queueArg())); };
-$('#queue-zpl').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Salvar ZPL')) busy(btn, () => App.QueueZPL(queueArg())); };
+$('#queue-pdf').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Gerar PDF')) busy(btn, async () => { await settingsSaved(); return App.QueuePDF(queueArg()); }); };
+$('#queue-zpl').onclick = async (e) => { const btn = e.target; if (await askQueueValues('Salvar ZPL')) busy(btn, async () => { await settingsSaved(); return App.QueueZPL(queueArg()); }); };
 $('#lib-export').onclick = async () => showResult(await App.ExportLibrary());
 $('#lib-import').onclick = async () => { showResult(await App.ImportLibrary()); loadLibrary(); };
 
@@ -1061,8 +1133,8 @@ async function loadHistory() {
     const how = [h.speed ? `${h.speed} pol/s` : '', h.darkness ? `densidade ${h.darkness}` : ''].filter(Boolean).join(' · ');
     return `${head}<div class="hist-row" data-row="${esc(h.id)}" title="Clique para reimprimir, com ou sem mudanças">
       <span class="time">${esc(h.time)}</span>
-      <span class="name">${esc(h.name)}</span>
-      <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · ${esc(h.printer)}${how ? ' · ' + esc(how) : ''}</span>
+      <span class="name" translate="no">${esc(h.name)}</span>
+      <span class="muted small">${plural(h.labels, 'etiqueta', 'etiquetas')}${h.copies > 1 ? ` × ${h.copies} cópias` : ''} · <span translate="no">${esc(h.printer)}</span>${how ? ' · ' + esc(how) : ''}</span>
       <button data-id="${esc(h.id)}">Reimprimir…</button></div>`;
   }).join('');
 }
@@ -1104,10 +1176,12 @@ $('#history').addEventListener('click', async (e) => {
   if (!row) return;
   const h = historyList.find((x) => x.id === row.dataset.row);
   if (!h) return;
+  if (missingPrinter) { toast('Escolha outra impressora', 'error'); return; }
   const opts = await reprintDialog(h);
   if (!opts) return;
   const btn = row.querySelector('button');
   btn.disabled = true;
+  await settingsSaved();
   showResult(await App.ReprintWith(h.id, opts));
   btn.disabled = false;
   loadHistory();
@@ -1121,7 +1195,7 @@ $('#hist-clear').onclick = async () => {
 
 // ---------- criador ----------
 const helpers = { $, esc, toast, showResult, openModal, closeModal, busy, confirmDialog, confirmPrint, paintPrintButton, printerName, switchTab,
-  setTheme: (v) => { settings.theme = v; applyTheme(v); save(); }, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary() };
+  setTheme: (v) => { settings.theme = v; applyTheme(v); save(); }, t, reloadPrinters: loadPrinters, loadLibrary: () => loadLibrary(), settingsSaved };
 designer = initDesigner(helpers);
 station = initStation(helpers);
 config = initConfig(helpers);
@@ -1131,6 +1205,17 @@ initUpdate(helpers);
 const news = initNews(helpers);
 
 // ---------- início ----------
+// Avisos guardados de antes (arquivos que não entraram, servidor que não ligou, pasta indisponível):
+// um por vez, em sequência. O de erro fica mais tempo na tela.
+async function showStartupNotices() {
+  let list = [];
+  try { list = (await App.StartupNotices()) || []; } catch { return; }
+  for (const n of list) {
+    if (!n.message) continue;
+    toast(n.message, n.ok ? 'ok' : 'error');
+    await new Promise((done) => setTimeout(done, n.ok ? 4800 : 8800));
+  }
+}
 (async () => {
   const st0 = await App.GetSettings();
   applyTheme(st0.theme);
@@ -1141,6 +1226,7 @@ const news = initNews(helpers);
   $('#version').textContent = 'OficinaZPL ' + ver;
   $('#app-version').textContent = ver === 'dev' ? 'versão de teste' : 'versão ' + ver;
   await reloadFiles(true);
+  showStartupNotices();
   const pend = await App.PendingPDFs();
   // quem abriu o app por um PDF vai direto para ele; as novidades ficam para a próxima vez
   if (pend.length) openPaths(pend);

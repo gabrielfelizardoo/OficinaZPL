@@ -72,11 +72,15 @@ func (l *Library) AddDesign(name string, tags []string, d designer.Design) (Item
 	fromDesign(&it, d)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.antesDeMudarLocked(); err != nil {
+		return Item{}, err
+	}
 	if ex, ok := l.findByKeyLocked(it.Key); ok {
 		return Item{}, ErrDuplicate{Existing: ex}
 	}
+	items, folders := l.copiaLocked()
 	l.items = append(l.items, it)
-	return it, l.saveLocked()
+	return it, l.gravaOuDesfazLocked(items, folders)
 }
 
 // UpdateDesign troca o desenho, o nome e as tags de uma etiqueta do Criador.
@@ -87,6 +91,9 @@ func (l *Library) UpdateDesign(id, name string, tags []string, d designer.Design
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.antesDeMudarLocked(); err != nil {
+		return Item{}, err
+	}
 	for i := range l.items {
 		if l.items[i].ID != id {
 			continue
@@ -99,23 +106,54 @@ func (l *Library) UpdateDesign(id, name string, tags []string, d designer.Design
 			}
 		}
 		it.Name, it.Tags = name, CleanTags(tags)
+		items, folders := l.copiaLocked()
 		l.items[i] = it
-		return it, l.saveLocked()
+		return it, l.gravaOuDesfazLocked(items, folders)
 	}
 	return Item{}, errors.New("etiqueta não encontrada")
 }
 
-// SetLastSeq guarda o último número sequencial usado.
+// SetLastSeq guarda o último número sequencial usado. Só sobe: refazer uma etiqueta antiga
+// não pode fazer a próxima numeração voltar (para voltar de propósito, use ResetSeq).
 func (l *Library) SetLastSeq(id string, n int) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	for i := range l.items {
 		if l.items[i].ID == id {
-			l.items[i].LastSeq = n
-			_ = l.saveLocked()
+			if n > l.items[i].LastSeq {
+				l.items[i].LastSeq = n
+				_ = l.saveLocked()
+			}
 			return
 		}
 	}
+}
+
+// ResetSeq grava exatamente o último número usado, inclusive um número menor (ou 0: a próxima é 1).
+func (l *Library) ResetSeq(id string, last int) error {
+	if last < 0 {
+		return errors.New("o número não pode ser negativo")
+	}
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	for i := range l.items {
+		if l.items[i].ID != id {
+			continue
+		}
+		antes := l.items[i].LastSeq
+		l.items[i].LastSeq = last
+		if err := l.saveLocked(); err != nil {
+			// A gravação pode ter relido o disco e mudado a ordem: procura pelo ID de novo.
+			for j := range l.items {
+				if l.items[j].ID == id {
+					l.items[j].LastSeq = antes
+				}
+			}
+			return err
+		}
+		return nil
+	}
+	return errors.New("etiqueta não encontrada")
 }
 
 // ErrDuplicate é devolvido ao tentar salvar uma etiqueta que já existe.
@@ -136,6 +174,9 @@ type Library struct {
 	Recovered string
 	// Fresh indica que a biblioteca ainda não existia (primeira vez que o app abre).
 	Fresh bool
+	// blocked: o arquivo existe mas não pôde ser lido ao abrir. Antes de gravar, tenta ler de novo
+	// e junta o que está no disco (ver saveLocked).
+	blocked bool
 	// onSave é avisado depois de cada gravação.
 	onSave func()
 }
@@ -148,16 +189,39 @@ type fileFormat struct {
 	Folders []string `json:"folders,omitempty"`
 }
 
+// readFile e retryPause existem para os testes simularem leitura que falha.
+var (
+	readFile   = os.ReadFile
+	retryPause = 150 * time.Millisecond
+)
+
+// readRetry tenta ler de novo algumas vezes: antivírus ou outro programa podem segurar o arquivo por um instante.
+func readRetry(path string) ([]byte, error) {
+	var data []byte
+	var err error
+	for i := 0; i < 3; i++ {
+		if i > 0 {
+			time.Sleep(retryPause)
+		}
+		if data, err = readFile(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			return data, err
+		}
+	}
+	return nil, err
+}
+
 // Open carrega a biblioteca da pasta indicada. Se o arquivo estiver estragado, ele é guardado
 // à parte (nunca sobrescrito) e a biblioteca volta da cópia de segurança mais recente.
+// Se o arquivo existe mas não pode ser lido, a biblioteca fica bloqueada: nada é gravado por cima.
 func Open(dir string) *Library {
 	l := &Library{path: filepath.Join(dir, "biblioteca.json")}
-	data, err := os.ReadFile(l.path)
+	data, err := readRetry(l.path)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
 		l.Fresh = true
 	case err != nil:
-		l.Recovered = "não consegui ler a biblioteca: " + err.Error()
+		l.blocked = true
+		l.Recovered = "não consegui ler a biblioteca: " + fsx.Reason(err) + ". Ela não será gravada por cima até o app conseguir lê-la."
 	default:
 		if items, perr := parse(data); perr == nil {
 			l.items = items
@@ -188,7 +252,16 @@ func parse(data []byte) ([]Item, error) {
 		return nil, errors.New("arquivo não é da OficinaZPL")
 	}
 	cleanIDs(f.Items)
+	rekeyAll(f.Items)
 	return f.Items, nil
+}
+
+// rekeyAll recalcula as chaves: as salvas em disco podem ter sido feitas por uma versão antiga,
+// com outra regra de comparação. O arquivo não é regravado só por isso.
+func rekeyAll(items []Item) {
+	for i := range items {
+		items[i].Key = keyFor(items[i])
+	}
 }
 
 // cleanIDs garante que os IDs vindos do disco ou de uma cópia sejam seguros para a janela
@@ -213,7 +286,15 @@ func (l *Library) SetOnSave(fn func()) {
 	l.onSave = fn
 }
 
+var errNaoLida = errors.New("a biblioteca não pôde ser lida ao abrir o app; para não apagar as etiquetas, nada foi gravado. Feche o app, confira a pasta e abra de novo")
+
 func (l *Library) saveLocked() error {
+	if l.blocked {
+		// Antes de gravar por cima, lê o disco de novo: se não der, não grava nada.
+		if err := l.juntaDoDiscoLocked(); err != nil {
+			return errNaoLida
+		}
+	}
 	data, err := json.MarshalIndent(fileFormat{App: "OficinaZPL", Version: 1, Items: l.items, Folders: l.folders}, "", "  ")
 	if err != nil {
 		return err
@@ -221,8 +302,68 @@ func (l *Library) saveLocked() error {
 	if err := fsx.WriteAtomic(l.path, data, 0o600); err != nil {
 		return err
 	}
+	l.blocked = false
 	if l.onSave != nil {
 		l.onSave()
+	}
+	return nil
+}
+
+// antesDeMudarLocked: numa biblioteca bloqueada, relê o disco antes de conferir duplicatas, para a
+// etiqueta nova ser comparada com o que já está salvo (senão a junção no salvar a descartaria).
+func (l *Library) antesDeMudarLocked() error {
+	if !l.blocked {
+		return nil
+	}
+	if err := l.juntaDoDiscoLocked(); err != nil {
+		return errNaoLida
+	}
+	return nil
+}
+
+// juntaDoDiscoLocked relê a biblioteca bloqueada e põe nela as etiquetas desta sessão que não
+// existem no disco (pela chave). Se o arquivo sumiu, não há o que juntar.
+func (l *Library) juntaDoDiscoLocked() error {
+	data, err := readRetry(l.path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	disco, err := parse(data)
+	if err != nil {
+		return err
+	}
+	sessao, pastas := l.items, l.folders
+	l.items = disco
+	for _, it := range sessao {
+		if _, ok := l.findByKeyLocked(it.Key); !ok {
+			l.items = append(l.items, it)
+		}
+	}
+	l.folders = parseFolders(data)
+	for _, f := range pastas {
+		l.addFolderLocked(f)
+	}
+	for _, it := range l.items {
+		if it.Folder != "" {
+			l.addFolderLocked(it.Folder)
+		}
+	}
+	return nil
+}
+
+// copiaLocked guarda o estado atual, para desfazer a mudança se a gravação falhar.
+func (l *Library) copiaLocked() ([]Item, []string) {
+	return append([]Item{}, l.items...), append([]string{}, l.folders...)
+}
+
+// gravaOuDesfazLocked grava. Se falhar, a memória volta ao que era antes (o disco ficou como estava).
+func (l *Library) gravaOuDesfazLocked(items []Item, folders []string) error {
+	if err := l.saveLocked(); err != nil {
+		l.items, l.folders = items, folders
+		return err
 	}
 	return nil
 }
@@ -309,12 +450,16 @@ func (l *Library) Add(name string, tags []string, raw string, wmm, hmm float64, 
 	key := zpl.ContentKey(raw)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.antesDeMudarLocked(); err != nil {
+		return Item{}, err
+	}
 	if ex, ok := l.findByKeyLocked(key); ok {
 		return Item{}, ErrDuplicate{Existing: ex}
 	}
 	it := Item{ID: newID(), Name: name, Tags: CleanTags(tags), Raw: raw, Key: key, WidthMM: wmm, HeightMM: hmm, Columns: cols, PitchMM: pitchMM, CreatedAt: time.Now()}
+	items, folders := l.copiaLocked()
 	l.items = append(l.items, it)
-	return it, l.saveLocked()
+	return it, l.gravaOuDesfazLocked(items, folders)
 }
 
 // Update muda nome e tags.
@@ -327,9 +472,10 @@ func (l *Library) Update(id, name string, tags []string) error {
 	defer l.mu.Unlock()
 	for i := range l.items {
 		if l.items[i].ID == id {
+			items, folders := l.copiaLocked()
 			l.items[i].Name = name
 			l.items[i].Tags = CleanTags(tags)
-			return l.saveLocked()
+			return l.gravaOuDesfazLocked(items, folders)
 		}
 	}
 	return errors.New("etiqueta não encontrada")
@@ -340,6 +486,9 @@ func (l *Library) UpdateContent(id, raw string) (Item, error) {
 	key := zpl.ContentKey(raw)
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.antesDeMudarLocked(); err != nil {
+		return Item{}, err
+	}
 	for _, it := range l.items {
 		if it.Key == key && it.ID != id {
 			return Item{}, ErrDuplicate{Existing: it}
@@ -347,9 +496,11 @@ func (l *Library) UpdateContent(id, raw string) (Item, error) {
 	}
 	for i := range l.items {
 		if l.items[i].ID == id {
+			items, folders := l.copiaLocked()
 			l.items[i].Raw = raw
 			l.items[i].Key = key
-			return l.items[i], l.saveLocked()
+			out := l.items[i]
+			return out, l.gravaOuDesfazLocked(items, folders)
 		}
 	}
 	return Item{}, errors.New("etiqueta não encontrada")
@@ -361,8 +512,9 @@ func (l *Library) Delete(id string) error {
 	defer l.mu.Unlock()
 	for i := range l.items {
 		if l.items[i].ID == id {
+			items, folders := l.copiaLocked()
 			l.items = append(l.items[:i], l.items[i+1:]...)
-			return l.saveLocked()
+			return l.gravaOuDesfazLocked(items, folders)
 		}
 	}
 	return errors.New("etiqueta não encontrada")
@@ -414,13 +566,31 @@ func (l *Library) Import(path string) (ImportResult, error) {
 
 // ImportData é o Import a partir do conteúdo (usado ao restaurar uma cópia "trazendo só o que falta").
 func (l *Library) ImportData(data []byte) (ImportResult, error) {
+	return l.importa(data, false)
+}
+
+// RestoreMissing traz de uma cópia só o que falta. Igual ao ImportData, mas as etiquetas cujo ID
+// já existe são puladas (a versão editada fica), e as que entram mantêm o ID original.
+func (l *Library) RestoreMissing(data []byte) (ImportResult, error) {
+	return l.importa(data, true)
+}
+
+func (l *Library) importa(data []byte, mantemIDs bool) (ImportResult, error) {
 	var res ImportResult
 	var f fileFormat
 	if err := json.Unmarshal(data, &f); err != nil || f.App != "OficinaZPL" {
 		return res, errors.New("este arquivo não é uma biblioteca da OficinaZPL")
 	}
+	if mantemIDs {
+		// IDs inválidos ou repetidos na cópia ganham ID novo; os bons são mantidos.
+		cleanIDs(f.Items)
+	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	if err := l.antesDeMudarLocked(); err != nil {
+		return res, err
+	}
+	items, folders := l.copiaLocked()
 	for _, fo := range f.Folders {
 		if c := CleanFolder(fo); c != "" {
 			l.addFolderLocked(c)
@@ -435,11 +605,19 @@ func (l *Library) ImportData(data []byte) (ImportResult, error) {
 		} else {
 			it.Key = zpl.ContentKey(it.Raw)
 		}
+		if mantemIDs {
+			if ex, ok := l.porIDLocked(it.ID); ok {
+				res.Duplicates = append(res.Duplicates, fmt.Sprintf("%s (já salva como %q)", it.Name, ex.Name))
+				continue
+			}
+		}
 		if ex, ok := l.findByKeyLocked(it.Key); ok {
 			res.Duplicates = append(res.Duplicates, fmt.Sprintf("%s (já salva como %q)", it.Name, ex.Name))
 			continue
 		}
-		it.ID = newID()
+		if !mantemIDs {
+			it.ID = newID()
+		}
 		it.Tags = CleanTags(it.Tags)
 		it.Folder = CleanFolder(it.Folder)
 		if it.Folder != "" {
@@ -451,10 +629,21 @@ func (l *Library) ImportData(data []byte) (ImportResult, error) {
 		l.items = append(l.items, it)
 		res.Added++
 	}
-	return res, l.saveLocked()
+	return res, l.gravaOuDesfazLocked(items, folders)
+}
+
+// porIDLocked busca pelo ID (ao restaurar, o ID de uma etiqueta igual não pode repetir).
+func (l *Library) porIDLocked(id string) (Item, bool) {
+	for _, it := range l.items {
+		if it.ID == id {
+			return it, true
+		}
+	}
+	return Item{}, false
 }
 
 // Replace troca a biblioteca inteira pelo conteúdo de uma cópia ("voltar tudo para aquele momento").
+// Antes, o arquivo atual é guardado ao lado com outro nome.
 func (l *Library) Replace(data []byte) (int, error) {
 	items, err := parse(data)
 	if err != nil {
@@ -465,6 +654,11 @@ func (l *Library) Replace(data []byte) (int, error) {
 	}
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	aside, err := l.guardaAtualLocked()
+	if err != nil {
+		return 0, err
+	}
+	oldItems, oldFolders := l.copiaLocked()
 	l.items = items
 	l.folders = parseFolders(data)
 	for _, it := range l.items {
@@ -472,7 +666,34 @@ func (l *Library) Replace(data []byte) (int, error) {
 			l.addFolderLocked(it.Folder)
 		}
 	}
-	return len(items), l.saveLocked()
+	if err := l.gravaOuDesfazLocked(oldItems, oldFolders); err != nil {
+		if aside != "" {
+			_ = os.Rename(aside, l.path) // volta o arquivo que foi posto de lado
+		}
+		return 0, err
+	}
+	return len(items), nil
+}
+
+// guardaAtualLocked põe o arquivo atual de lado (com outro nome), antes de uma troca feita pela
+// pessoa. Devolve o novo nome ("" se não havia arquivo).
+func (l *Library) guardaAtualLocked() (string, error) {
+	base := filepath.Join(filepath.Dir(l.path), "biblioteca-antes-de-restaurar-"+time.Now().Format("2006-01-02-150405"))
+	aside := base + ".json"
+	for n := 2; ; n++ { // não sobrescreve a guardada no mesmo segundo
+		if _, err := os.Stat(aside); errors.Is(err, os.ErrNotExist) {
+			break
+		}
+		aside = fmt.Sprintf("%s-%d.json", base, n)
+	}
+	err := os.Rename(l.path, aside)
+	if errors.Is(err, os.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.New("não consegui guardar a biblioteca atual antes de restaurar; nada foi trocado: " + err.Error())
+	}
+	return aside, nil
 }
 
 // CleanTags tira espaços, repetidas e vazias; tags ficam em minúsculas.

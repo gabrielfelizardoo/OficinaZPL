@@ -14,13 +14,16 @@ package server
 import (
 	"context"
 	"crypto/rand"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"net"
 	"net/http"
 	"regexp"
+	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -38,15 +41,45 @@ type Item struct {
 }
 
 // PrintRequest é um pedido de impressão de uma etiqueta da biblioteca.
-// SeqStart 0 quer dizer "continuar do último número guardado": quem decide o
-// número é o Backend, com o pedido já na vez dele (um por vez), para que dois
-// aparelhos imprimindo juntos não repitam a numeração.
+//
+// Número inicial: SeqAuto é verdadeiro quando o pedido quer "continuar do último
+// número guardado" (a página não mandou número, mandou null, ou mandou 0 sem
+// seqSet, como uma página antiga em cache). Nesse caso quem escolhe o número é o
+// Backend, com o pedido já na vez dele (um por vez), para que dois aparelhos
+// imprimindo juntos não repitam a numeração. Com SeqAuto falso, SeqStart é o
+// número digitado, inclusive 0 (a página manda seqSet: true).
+//
+// SeqSet não vem para o Backend: existe só no JSON que a página envia.
 type PrintRequest struct {
 	ID        string            `json:"id"`
 	Quantity  int               `json:"quantity"`
 	Vars      map[string]string `json:"vars"`
 	SeqStart  int               `json:"seqStart"`
 	SeqDigits int               `json:"seqDigits"`
+	SeqSet    bool              `json:"seqSet,omitempty"`
+	SeqAuto   bool              `json:"-"`
+}
+
+// UnmarshalJSON preenche SeqAuto a partir de seqStart e seqSet (ver PrintRequest).
+func (r *PrintRequest) UnmarshalJSON(b []byte) error {
+	var w struct {
+		ID        string            `json:"id"`
+		Quantity  int               `json:"quantity"`
+		Vars      map[string]string `json:"vars"`
+		SeqStart  *int              `json:"seqStart"`
+		SeqDigits int               `json:"seqDigits"`
+		SeqSet    bool              `json:"seqSet"`
+	}
+	if err := json.Unmarshal(b, &w); err != nil {
+		return err
+	}
+	*r = PrintRequest{ID: w.ID, Quantity: w.Quantity, Vars: w.Vars, SeqDigits: w.SeqDigits, SeqSet: w.SeqSet}
+	if w.SeqStart == nil || (!w.SeqSet && *w.SeqStart == 0) {
+		r.SeqAuto = true
+	} else {
+		r.SeqStart = *w.SeqStart
+	}
+	return nil
 }
 
 // Backend é implementado pelo aplicativo de desktop.
@@ -55,7 +88,7 @@ type PrintRequest struct {
 type Backend interface {
 	Items() []Item
 	Thumb(id string, width int) ([]byte, error) // bytes PNG
-	Print(req PrintRequest) (string, error)     // mensagem legível, ex.: "5 etiqueta(s) enviadas para X"
+	Print(req PrintRequest) (string, error)     // mensagem legível, ex.: "5 etiquetas enviadas para X"
 	// PrintRaw imprime um .zpl/.txt/.prn enviado pela página. maxLabels é quantas
 	// etiquetas o limite por minuto ainda deixa sair: se o arquivo pedir mais
 	// (contando o ^PQ), nada é impresso e o erro é um *LabelLimitError.
@@ -69,7 +102,11 @@ type Backend interface {
 type LabelLimitError struct{ Labels int }
 
 func (e *LabelLimitError) Error() string {
-	return fmt.Sprintf("o arquivo pede %d etiqueta(s), mais do que o limite deixa sair agora", e.Labels)
+	s := ""
+	if e.Labels != 1 {
+		s = "s"
+	}
+	return fmt.Sprintf("o arquivo pede %d etiqueta%s, mais do que o limite deixa sair agora", e.Labels, s)
 }
 
 const (
@@ -116,6 +153,10 @@ const (
 	// Quanto um pedido espera a vez de imprimir antes de receber "ocupada".
 	defaultPrintWait = 15 * time.Second
 
+	// Envios de arquivo lidos ao mesmo tempo. Cada um pode ter até maxUploadBytes na
+	// memória: com 3, no pior caso, são 60 MB.
+	maxUploads = 3
+
 	shutdownTimeout = 5 * time.Second
 )
 
@@ -155,7 +196,8 @@ type Server struct {
 	recentFails []time.Time // erros de PIN de qualquer IP, dentro de globalWindow
 	pausedUntil time.Time   // login pausado para todos até aqui
 
-	printSem chan struct{} // um pedido de impressão por vez
+	printSem  chan struct{} // um pedido de impressão por vez
+	uploadSem chan struct{} // envios de arquivo sendo lidos (até maxUploads)
 
 	rateMu      sync.Mutex
 	labelTokens float64
@@ -184,6 +226,7 @@ func New(b Backend) *Server {
 		sessions:  map[string]session{},
 		failures:  map[string]*failure{},
 		printSem:  make(chan struct{}, 1),
+		uploadSem: make(chan struct{}, maxUploads),
 	}
 	s.handler = s.routes()
 	return s
@@ -193,8 +236,9 @@ func New(b Backend) *Server {
 // autenticação e limite de corpo). Útil para testes ou para embutir em outro servidor.
 func (s *Server) Handler() http.Handler { return s.handler }
 
-// SetPIN troca o PIN (6 a 8 dígitos) e encerra todas as sessões abertas. Não
-// existe "sem PIN": string vazia é recusada. Start já chama SetPIN; use isto
+// SetPIN troca o PIN (6 a 8 dígitos), encerra todas as sessões abertas e zera os
+// bloqueios por PIN errado: o PIN novo tem que funcionar já, em todos os aparelhos.
+// Não existe "sem PIN": string vazia é recusada. Start já chama SetPIN; use isto
 // para trocar o PIN com o servidor rodando.
 func (s *Server) SetPIN(pin string) error {
 	if !ValidPIN(pin) {
@@ -205,6 +249,9 @@ func (s *Server) SetPIN(pin string) error {
 	defer s.authMu.Unlock()
 	s.pinHash = h[:]
 	s.sessions = map[string]session{}
+	s.failures = map[string]*failure{}
+	s.recentFails = nil
+	s.pausedUntil = time.Time{}
 	return nil
 }
 
@@ -310,13 +357,13 @@ func (s *Server) URLs() []string {
 }
 
 // LocalIPv4 lista os endereços IPv4 não-loopback (e não link-local) das
-// interfaces de rede ativas.
+// interfaces de rede ativas, na ordem de preferência (ver ordenaIPv4).
 func LocalIPv4() []string {
 	ifaces, err := net.Interfaces()
 	if err != nil {
 		return nil
 	}
-	var out []string
+	var list []ifaceIPv4
 	for _, ifc := range ifaces {
 		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
 			continue
@@ -337,8 +384,61 @@ func LocalIPv4() []string {
 			if ip4 == nil || ip4.IsLoopback() || ip4.IsLinkLocalUnicast() {
 				continue
 			}
-			out = append(out, ip4.String())
+			list = append(list, ifaceIPv4{Name: ifc.Name, Flags: ifc.Flags, IP: ip4.String()})
 		}
+	}
+	return ordenaIPv4(list)
+}
+
+// ifaceIPv4 é um endereço IPv4 de uma interface, como ordenaIPv4 precisa dele.
+type ifaceIPv4 struct {
+	Name  string
+	Flags net.Flags
+	IP    string
+}
+
+// prefixosVirtuais são nomes de interfaces de VPN e de máquina virtual (em minúsculas).
+// Quando o celular ganha o endereço de uma dessas, o QR aponta para uma rede que não é a da loja.
+var prefixosVirtuais = []string{
+	"utun", "tun", "tap", "ppp", "ipsec", "wg", "tailscale", "zt", "docker", "br-", "bridge",
+	"veth", "virbr", "vmnet", "vboxnet",
+}
+
+// trechosVirtuais marcam VPN e máquina virtual no meio do nome ("Ethernet (VPN)", "vEthernet (WSL)").
+var trechosVirtuais = []string{"vpn", "wsl", "hyper-v"}
+
+// ordenaIPv4 põe primeiro o endereço da rede local comum (interface que não é de VPN nem de
+// máquina virtual, com IP privado: 192.168, 10 ou 172.16-31). Depois vêm as outras comuns.
+// Por último ficam as ponto a ponto e as de VPN ou máquina virtual, pelo nome. Dentro de
+// cada grupo vale a ordem do sistema. Função pura, para teste.
+func ordenaIPv4(list []ifaceIPv4) []string {
+	rank := func(x ifaceIPv4) int {
+		nome := strings.ToLower(x.Name)
+		virtual := x.Flags&net.FlagPointToPoint != 0
+		for _, p := range prefixosVirtuais {
+			if strings.HasPrefix(nome, p) {
+				virtual = true
+			}
+		}
+		for _, p := range trechosVirtuais {
+			if strings.Contains(nome, p) {
+				virtual = true
+			}
+		}
+		if virtual {
+			return 2
+		}
+		if ip := net.ParseIP(x.IP); ip != nil && ip.To4() != nil && ip.To4().IsPrivate() {
+			return 0
+		}
+		return 1
+	}
+	ordem := make([]ifaceIPv4, len(list))
+	copy(ordem, list)
+	sort.SliceStable(ordem, func(i, j int) bool { return rank(ordem[i]) < rank(ordem[j]) })
+	out := make([]string, 0, len(ordem))
+	for _, x := range ordem {
+		out = append(out, x.IP)
 	}
 	return out
 }

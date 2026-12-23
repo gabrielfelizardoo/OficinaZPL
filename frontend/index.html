@@ -72,7 +72,7 @@
             <!-- BIBLIOTECA -->
             <section id="tab-biblioteca" class="pane" role="tabpanel">
                 <div class="toolbar">
-                    <input id="lib-search" class="grow" placeholder="Buscar por nome ou tag…"/>
+                    <input id="lib-search" class="grow" placeholder="Buscar por nome, tag ou pasta…"/>
                     <button id="lib-import">Importar…</button>
                     <button id="lib-export">Exportar…</button>
                 </div>
@@ -180,8 +180,9 @@
                         <input id="st-qty" type="number" min="1" value="1">
                         <button id="st-plus" class="big">+</button>
                     </div>
-                    <div id="st-vars" class="station-vars"></div>
-                    <div id="st-last" class="station-last"></div>
+                    <div id="st-fixos" class="station-fixos" aria-live="polite"></div>
+                    <div id="st-vars" class="station-vars" aria-live="polite"></div>
+                    <div id="st-last" class="station-last" aria-live="polite"></div>
                     <h3>Últimas leituras</h3>
                     <div id="st-log" class="station-log"></div>
                 </div>
@@ -282,6 +283,7 @@
                         <p class="hint">Todo arquivo .zpl, .txt, .prn ou .zip salvo nesta pasta (pelo ERP ou outro sistema) é impresso sozinho, com o tamanho, ajustes e separadores do painel ao lado. Depois vai para a subpasta "impressos" (ou "com-erro").</p>
                         <div class="row-path"><input id="cfg-watch-dir" placeholder="Nenhuma pasta escolhida" readonly><button id="cfg-watch-choose">Escolher…</button></div>
                         <label class="check-row"><input type="checkbox" id="cfg-watch-on"> Monitorar esta pasta</label>
+                        <p id="cfg-watch-wait" class="hint watch-wait hidden" role="status">A pasta não está disponível. O app começa assim que ela voltar.</p>
                         <label>PDFs dentro de um .zip (lista de separação, DANFE)<select id="cfg-watch-pdf"></select></label>
                         <p class="hint">As etiquetas vão para a impressora de etiquetas. Os PDFs que vierem junto no .zip podem sair numa impressora comum, pelo driver.</p>
                         <div id="cfg-watch-log" class="mini-log"></div>
@@ -294,6 +296,7 @@
                         <div class="row-path"><input id="cfg-srv-pin" type="password" readonly autocomplete="off" spellcheck="false"><button id="cfg-srv-pin-show" type="button">Mostrar</button><button id="cfg-srv-pin-new" type="button">Criar outro</button></div>
                         <p class="hint">Cada celular pede este PIN na primeira vez. Se alguém de fora souber, clique em “Criar outro”.</p>
                         <label class="check-row"><input type="checkbox" id="cfg-srv-on"> Ligar servidor</label>
+                        <p id="cfg-srv-err" class="field-err" role="alert"></p>
                         <p id="cfg-srv-warn" class="field-err" role="alert"></p>
                         <div id="cfg-srv-info"></div>
                         <p class="hint">Na primeira vez o sistema pode pedir para permitir conexões. A conexão usa HTTP, sem criptografia: o PIN e as etiquetas passam abertos pela rede. Use só na rede da loja, nunca em Wi-Fi público, e não libere esta porta para a internet.</p>
@@ -376,6 +379,8 @@
         </main>
 
         <aside class="side">
+            <button id="side-toggle" type="button" class="linkish side-toggle" aria-expanded="true" aria-controls="side-body">Recolher ajustes</button>
+            <div id="side-body">
             <h3>Etiqueta</h3>
             <label>Tamanho / rolo
                 <select id="preset"></select>
@@ -432,6 +437,7 @@
             </div>
             <p class="hint">Calibre sempre que trocar o rolo. Se não funcionar, segure FEED na impressora até a luz piscar.</p>
             <p class="version" id="version"></p>
+            </div>
         </aside>
     </div>
 
