@@ -695,31 +695,38 @@ func (a *App) queueName(queue []QueueItem) string {
 	return name
 }
 
-// pdfJob é uma etiqueta a desenhar no PDF.
-type pdfJob struct{ preamble, raw string }
+// pdfJob é uma etiqueta a desenhar no PDF. serial é o passo da numeração do próprio arquivo.
+type pdfJob struct {
+	preamble, raw string
+	serial        int
+}
 
 func jobsFor(preamble string, raws []string) []pdfJob {
 	jobs := make([]pdfJob, len(raws))
 	for i, r := range raws {
-		jobs[i] = pdfJob{preamble, r}
+		jobs[i] = pdfJob{preamble: preamble, raw: r}
 	}
 	return jobs
 }
 
-func renderOne(preamble, raw string, adj zpl.Adjust) (image.Image, error) {
+func renderOne(j pdfJob, adj zpl.Adjust) (image.Image, error) {
 	var l zpl.Label
-	if doc := zpl.Parse(raw); len(doc.Labels) > 0 {
+	if doc := zpl.Parse(j.raw); len(doc.Labels) > 0 {
 		l = doc.Labels[0]
 	}
-	return render.Image(render.Request{Preamble: preamble, Raw: raw, Adjust: adj, Label: l})
+	return render.Image(render.Request{Preamble: j.preamble, Raw: j.raw, Adjust: adj, Label: l, Serial: j.serial})
 }
 
-// pagesFor põe cada etiqueta do PDF tantas vezes quanto o ^PQ dela pede (o PDF não tem ^PQ).
+// pagesFor põe cada etiqueta do PDF tantas vezes quanto o ^PQ dela pede (o PDF não tem ^PQ), com a
+// numeração do próprio arquivo (^SN e ^SF) andando.
 func pagesFor(jobs []pdfJob) []pdfJob {
 	var pages []pdfJob
 	for _, j := range jobs {
-		for k := 0; k < zpl.Copies(j.raw); k++ {
-			pages = append(pages, j)
+		for _, run := range zpl.SerialRuns(j.raw, j.preamble) {
+			j.serial = run.Step
+			for k := 0; k < run.Copies; k++ {
+				pages = append(pages, j)
+			}
 		}
 	}
 	return pages
@@ -775,7 +782,7 @@ func (a *App) savePDF(jobs []pdfJob, adj zpl.Adjust, defaultName string) Result 
 	if err != nil {
 		return abort("%v", err)
 	}
-	key := func(j pdfJob) string { return j.preamble + "\x00" + j.raw }
+	key := func(j pdfJob) string { return fmt.Sprintf("%d\x00%s\x00%s", j.serial, j.preamble, j.raw) }
 	for start := 0; start < len(jobs); start += pdfChunk {
 		chunk := jobs[start:min(start+pdfChunk, len(jobs))]
 		// desenha em paralelo só o que ainda não está no PDF
@@ -795,7 +802,7 @@ func (a *App) savePDF(jobs []pdfJob, adj zpl.Adjust, defaultName string) Result 
 				defer wg.Done()
 				a.sem <- struct{}{}
 				defer func() { <-a.sem }()
-				img, err := renderOne(j.preamble, j.raw, adj)
+				img, err := renderOne(j, adj)
 				mu.Lock()
 				defer mu.Unlock()
 				if err != nil && firstErr == nil {
@@ -839,7 +846,7 @@ func (a *App) ExportPDF(sel []Selection) Result {
 	var jobs []pdfJob
 	for _, p := range parts {
 		for _, it := range p.items {
-			jobs = append(jobs, pdfJob{it.Context, it.Raw})
+			jobs = append(jobs, pdfJob{preamble: it.Context, raw: it.Raw})
 		}
 	}
 	return a.savePDF(jobs, adj, "etiquetas.pdf")

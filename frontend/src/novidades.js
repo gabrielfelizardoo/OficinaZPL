@@ -9,6 +9,19 @@ import * as App from '../wailsjs/go/main/App';
 
 const NEWS = [
   {
+    version: '0.2.14',
+    items: [
+      {
+        title: 'Numeração do arquivo em TSPL, EPL e pelo driver',
+        text: 'Quando o arquivo pede para o número avançar a cada etiqueta, agora sai 001, 002, 003 também em impressoras TSPL, EPL, pelo driver e no PDF. Antes, todas saíam com o primeiro número. Em impressoras ZPL nada muda.',
+      },
+      {
+        title: 'Numeração: o que observar',
+        text: 'Se o arquivo não pede para manter os zeros à esquerda, sai 1, 2, 3 em vez de 001, como na Zebra. Se a contagem for passar de zero, ou se forem números demais para um envio só, o app avisa antes e não imprime nada.',
+      },
+    ],
+  },
+  {
     version: '0.2.13',
     items: [
       {

@@ -12,9 +12,9 @@ import (
 
 // O zebrash ignora alguns códigos de barras e comandos. Aqui eles são trocados antes do desenho:
 //   - ^BU (UPC-A) vira ^BE (EAN-13 com 0 na frente), que o zebrash desenha;
-//   - ^SN (número de série) vira ^FD com o primeiro valor;
 //   - ^B8 (EAN-8) e ^B9 (UPC-E) são gerados aqui como imagem (^GFA) na posição que o zebrash usaria.
 //
+// A numeração (^SN e ^SF) já foi trocada antes, por zpl.SerialStep.
 // O que não tem troca continua sem desenho e aparece em Unsupported.
 
 // symState guarda o que vale para os próximos comandos: ^BY (módulo e altura) e ^FW (orientação).
@@ -70,9 +70,6 @@ func expandSymbols(raw string) (string, error) {
 	var el *symElement
 	symbols := 0
 	for _, t := range splitTokens(raw) {
-		if tokCode(t) == "^SN" {
-			t = "^FD" + strings.SplitN(paramsOf(t), ",", 2)[0]
-		}
 		st.observe(t)
 		c := tokCode(t)
 		if c == "^FO" || c == "^FT" {
