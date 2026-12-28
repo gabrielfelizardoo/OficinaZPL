@@ -91,20 +91,47 @@ func convertLanguage(data []byte, lang store.PrinterLang, roll *zpl.Size) ([]byt
 				return nil, errors.New(sizeNeededMsg)
 			}
 		}
-		m, err := labelMonoAt(l, size)
-		if err != nil {
-			return nil, fmt.Errorf("não consegui converter a etiqueta %d: %v", l.Index+1, err)
+		if err := checkSerial(l); err != nil {
+			return nil, err
 		}
-		w, h := float64(m.W)/zpl.DotsPerMM, float64(m.H)/zpl.DotsPerMM
-		switch lang.Lang {
-		case "tspl":
-			// ^PQ do próprio arquivo: a impressora solta essas cópias (o mesmo que o driver faz).
-			out.Write(graphic.TSPL(m, w, h, gap, lang.Invert, zpl.Copies(l.Raw)))
-		case "epl":
-			out.Write(graphic.EPL(m, w, h, gap, lang.Invert, zpl.Copies(l.Raw)))
+		runs := zpl.SerialRuns(l.Raw, l.Context)
+		for i, run := range runs {
+			m, err := labelMonoAt(l, size, run.Step)
+			if err != nil {
+				return nil, fmt.Errorf("não consegui converter a etiqueta %d: %v", l.Index+1, err)
+			}
+			// Cada número é uma imagem à parte, e o trabalho inteiro fica na memória.
+			if i == 0 && len(runs) > 1 && out.Len()+len(runs)*m.BytesPerRow()*m.H > maxSerialBytes {
+				return nil, fmt.Errorf("a etiqueta %d pede %d números diferentes, demais para esta impressora de uma vez: imprima em partes", l.Index+1, len(runs))
+			}
+			w, h := float64(m.W)/zpl.DotsPerMM, float64(m.H)/zpl.DotsPerMM
+			switch lang.Lang {
+			case "tspl":
+				// ^PQ do próprio arquivo: a impressora solta essas cópias (o mesmo que o driver faz).
+				out.Write(graphic.TSPL(m, w, h, gap, lang.Invert, run.Copies))
+			case "epl":
+				out.Write(graphic.EPL(m, w, h, gap, lang.Invert, run.Copies))
+			}
 		}
 	}
 	return out.Bytes(), nil
+}
+
+// maxSerialBytes limita o trabalho em TSPL ou EPL de uma etiqueta que numera sozinha (^SN e ^SF).
+const maxSerialBytes = 256 << 20
+
+// checkSerial confere a numeração do próprio arquivo antes de sair qualquer etiqueta: a quantidade,
+// e se o último número existe (uma contagem para baixo pode passar de zero no meio).
+func checkSerial(l zpl.Label) error {
+	if !zpl.Serialized(l.Raw, l.Context) {
+		return nil
+	}
+	if err := tooMany(zpl.Copies(l.Raw)); err != nil {
+		return err
+	}
+	runs := zpl.SerialRuns(l.Raw, l.Context)
+	_, err := zpl.SerialStep(zpl.ExpandFormats(l.Raw, l.Context), runs[len(runs)-1].Step)
+	return err
 }
 
 // sizeNeededMsg é o aviso quando a impressora precisa do tamanho e nem o arquivo nem o painel dizem.
@@ -128,6 +155,9 @@ func printByDriver(queue, title string, data []byte) error {
 		if err := notDrawable(l.Index+1, l.Context+l.Raw, "nesta impressora (pelo driver)", "Use uma impressora ZPL."); err != nil {
 			return err
 		}
+		if err := checkSerial(l); err != nil {
+			return err
+		}
 		total += zpl.Copies(l.Raw)
 	}
 	if err := tooMany(total); err != nil { // cada cópia é uma página desenhada
@@ -138,23 +168,26 @@ func printByDriver(queue, title string, data []byte) error {
 		return printerErr(err)
 	}
 	for _, l := range doc.Labels {
-		key := l.Context + "\x00" + l.Raw
-		// Uma etiqueta com ^PQ sai tantas vezes: a imagem é desenhada uma vez e repetida.
-		var m *graphic.Mono
-		if !job.Has(key) {
-			mono, err := labelMono(l)
-			if err != nil {
-				job.Abort()
-				return fmt.Errorf("não consegui desenhar a etiqueta %d: %v", l.Index+1, err)
+		// Uma etiqueta com ^PQ sai tantas vezes: a imagem é desenhada uma vez e repetida. Se o arquivo
+		// numera sozinho (^SN e ^SF), cada número é um desenho.
+		for _, run := range zpl.SerialRuns(l.Raw, l.Context) {
+			key := fmt.Sprintf("%d\x00%s\x00%s", run.Step, l.Context, l.Raw)
+			var m *graphic.Mono
+			if !job.Has(key) {
+				mono, err := labelMonoAt(l, nil, run.Step)
+				if err != nil {
+					job.Abort()
+					return fmt.Errorf("não consegui desenhar a etiqueta %d: %v", l.Index+1, err)
+				}
+				m = &mono
 			}
-			m = &mono
-		}
-		for k := 0; k < zpl.Copies(l.Raw); k++ {
-			if err := job.Add(key, m); err != nil {
-				job.Abort()
-				return printerErr(err)
+			for k := 0; k < run.Copies; k++ {
+				if err := job.Add(key, m); err != nil {
+					job.Abort()
+					return printerErr(err)
+				}
+				m = nil
 			}
-			m = nil
 		}
 	}
 	return printerErr(job.Close())
@@ -175,13 +208,11 @@ func notDrawable(n int, raw, where, tail string) error {
 	return errors.New(msg)
 }
 
-// labelMono desenha a etiqueta em preto e branco para mandar como imagem,
-// já com o ajuste de posição do painel aplicado. Só leva os gráficos e modelos que ela usa.
-func labelMono(l zpl.Label) (graphic.Mono, error) { return labelMonoAt(l, nil) }
-
-// labelMonoAt é o labelMono num tamanho dado (nil = o que a etiqueta declara ou o automático).
-func labelMonoAt(l zpl.Label, size *zpl.Size) (graphic.Mono, error) {
-	img, err := render.Image(render.Request{Preamble: l.Context, Raw: l.Raw, Adjust: zpl.Adjust{Size: size}, Label: l, Shift: true})
+// labelMonoAt desenha a etiqueta em preto e branco para mandar como imagem, já com o ajuste de
+// posição do painel aplicado. Só leva os gráficos e modelos que ela usa. size é o tamanho (nil = o que
+// a etiqueta declara ou o automático) e serial, o passo da numeração do próprio arquivo (0 = primeira).
+func labelMonoAt(l zpl.Label, size *zpl.Size, serial int) (graphic.Mono, error) {
+	img, err := render.Image(render.Request{Preamble: l.Context, Raw: l.Raw, Adjust: zpl.Adjust{Size: size}, Label: l, Shift: true, Serial: serial})
 	if err != nil {
 		return graphic.Mono{}, err
 	}

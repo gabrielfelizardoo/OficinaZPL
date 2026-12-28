@@ -34,6 +34,8 @@ type Request struct {
 	// movendo o desenho, como a impressora faria. O zebrash não aplica esses
 	// comandos; sem Shift eles são ignorados (ex.: PDF para outra impressora).
 	Shift bool
+	// Serial é o passo da numeração do próprio arquivo (^SN e ^SF): 0 é a primeira etiqueta.
+	Serial int
 }
 
 // SizeFor decide o tamanho do desenho: escolhido pelo usuário, o do arquivo, ou automático (nil).
@@ -86,9 +88,13 @@ func drawLabel(r Request) (image.Image, error) {
 		data = zpl.InlineGraphics(zpl.ExpandFormats(data, r.Preamble), r.Preamble)
 		data = r.Preamble + "\n" + data
 	}
+	data, err := zpl.SerialStep(data, r.Serial)
+	if err != nil {
+		return nil, err
+	}
 	dx, dy := -lastInt(lsRe, data), lastInt(ltRe, data)
 	data = ltRe.ReplaceAllString(lsRe.ReplaceAllString(data, ""), "")
-	data, err := expandSymbols(data)
+	data, err = expandSymbols(data)
 	if err != nil {
 		return nil, err
 	}

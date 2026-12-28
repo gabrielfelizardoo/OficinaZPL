@@ -239,16 +239,6 @@ func sameImage(a, b image.Image) bool {
 	return true
 }
 
-func TestSNBecomesFD(t *testing.T) {
-	got, err := expandSymbols("^FO10,10^SN123,1,Y^FS")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got != "^FO10,10^FD123^FS" {
-		t.Fatalf("^SN: %q", got)
-	}
-}
-
 func TestSymbolDataErrors(t *testing.T) {
 	for _, raw := range []string{
 		"^XA^FO10,10^B8N,50,N,N^FDABC^FS^XZ",
